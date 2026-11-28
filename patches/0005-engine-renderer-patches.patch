@@ -87107,7 +87107,7 @@ index bd1eb7ad824..0ae131aeba3 100644
  			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
  			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
-index 623c24fef56..9a522f25bc0 100644
+index 623c24fef56..7a8e2a1a705 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 @@ -42,13 +42,12 @@
@@ -87125,6 +87125,20 @@ index 623c24fef56..9a522f25bc0 100644
  	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
  
  	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
+@@ -374,9 +373,11 @@ RendererCompositorRD::RendererCompositorRD() {
+ 	String rendering_method = OS::get_singleton()->get_current_rendering_method();
+ 	uint64_t textures_per_stage = RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE);
+ 
+-	if (rendering_method == "mobile" || textures_per_stage < 48) {
++	if (rendering_method == "mobile" || textures_per_stage < 44) {
+ 		if (rendering_method == "forward_plus") {
+-			WARN_PRINT_ONCE("Platform supports less than 48 textures per stage which is less than required by the Clustered renderer. Attempting to fallback to the Mobile renderer.");
++			// Apple WebGPU (Safari) exposes 44 sampled textures per stage, which is
++			// enough for the clustered renderer (Chrome/Dawn exposes 48).
++			WARN_PRINT_ONCE("Platform supports less than 44 textures per stage which is less than required by the Clustered renderer. Attempting to fallback to the Mobile renderer.");
+ 		}
+ #ifdef MOBILE_RD_ENABLED
+ 		scene = memnew(RendererSceneRenderImplementation::RenderForwardMobile());
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.h b/servers/rendering/renderer_rd/renderer_compositor_rd.h
 index 506190968ab..4fa4514405d 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.h

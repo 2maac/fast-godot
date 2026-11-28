@@ -568,7 +568,7 @@ index d78f1e61fc4..b8cd0624e1a 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..a56fa0237ec 100644
+index 592a97f9e90..95fa9390c4b 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
 @@ -207,11 +207,26 @@ const Engine = (function () {
@@ -603,7 +603,7 @@ index 592a97f9e90..a56fa0237ec 100644
  				});
  			},
  
-@@ -293,9 +308,140 @@ const Engine = (function () {
+@@ -293,9 +308,149 @@ const Engine = (function () {
  		return new Engine(initConfig);
  	}
  
@@ -680,6 +680,13 @@ index 592a97f9e90..a56fa0237ec 100644
 +			desc.requiredLimits = desc.requiredLimits || {};
 +			var limitsToMax = [
 +				'maxStorageBuffersPerShaderStage',
++				// 2025+ WebGPU spec splits the storage limits per stage; browsers such
++				// as Safari validate the per-stage values (default 8/4) even though the
++				// aggregate limit advertises much more. Request the per-stage maxima
++				// the adapter offers, otherwise Forward+ pipeline layouts using 9
++				// storage buffers in one stage are rejected as invalid.
++				'maxStorageBuffersInVertexStage',
++				'maxStorageBuffersInFragmentStage',
 +				'maxStorageBufferBindingSize',
 +				'maxBufferSize',
 +				'maxUniformBufferBindingSize',
@@ -696,6 +703,8 @@ index 592a97f9e90..a56fa0237ec 100644
 +				'maxInterStageShaderComponents',
 +				'maxVertexAttributes',
 +				'maxStorageTexturesPerShaderStage',
++				'maxStorageTexturesInVertexStage',
++				'maxStorageTexturesInFragmentStage',
 +				// Dynamic offset counts: Forward+ binds more of these than the spec
 +				// defaults (8 uniform / 4 storage) allow.
 +				'maxDynamicUniformBuffersPerPipelineLayout',

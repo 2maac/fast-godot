@@ -1,8 +1,10 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
-Resume doc. Last updated 2026-11-28 ~13:42. **The stack is rebased onto Godot
-4.8-rc1** — upstream `godotengine/godot` master **`7c97c29779`** ("Bump version
-to 4.8-rc", `version.py` status `rc`), 86 commits ahead of the previous
+Resume doc. Last updated 2026-11-29 ~00:30 (Safari Forward+ support; the
+18:31 LightmapGI fix commit below is history). **The stack is rebased onto Godot
+4.8-rc1** — upstream `godotengine/godot` master
+**`7c97c29779`** ("Bump version to 4.8-rc", `version.py` status `rc`), 86
+commits ahead of the previous
 4.8.0-beta pin `67421f36e5`. Upstream has **no git tag named `4.8-rc1`** (its
 tags stop at `4.7.2-stable`), so "4.8-rc1" is our name for that master rc-state
 commit. The repo is **tag-free**: **all tags were deleted on 2026-11-28**, and
@@ -29,9 +31,12 @@ verified (opt-in: it needs COOP/COEP hosting, so the shipped TPS preset keeps
 
 Repo state: the 4.8-rc1 rebase is **stack commit `76d82e9993`**
 (it is the commit that carries the regenerated
-`patches/` + `patches/upstream.lock` re-pin), with a docs commit above it.
-When the lead pushes, branch **`4.8-rc1`** carries that stack commit. Fresh
-toolchain installs fetch the patch-stack archive from that **branch**
+`patches/` + `patches/upstream.lock` re-pin). Branch **`4.8-rc1`** is pushed;
+its tip is the 2026-11-29 Safari-support commit ("webgpu: support Forward+
+on Safari"), above the 2026-11-28 18:31 fix commit **`ac4e214f066`**
+("webgpu: fix shadow comparison sampler (dynamic objects unlit), fix stale
+template packaging"), the docs commits and the rebase. Fresh toolchain
+installs fetch the patch-stack archive from that **branch**
 (`refs/heads/4.8-rc1`; the bootstrap URL in patch `0001` names it) — the
 repository has **no tags at all** since 2026-11-28. The old `4.8-beta5`
 branch and tag were removed the same day (last tag `a7a5aefbe2`, the threads
@@ -55,9 +60,9 @@ Current state in one screen:
   `4.8.rc.custom_build.7c97c2977`. Verified: default rc1 TPS Forward+ WebGPU
   59-60 fps VSync (draws/f ≈5.5-5.6k), pmndrs spatial active, no occlusion
   warning, 0 GPU validation errors, 0 shader errors; threaded rc1 also clean
-  (0 GPU/shader/worker errors), uncapped threaded 131.3 fps. Branch/tag
-  `4.8-rc1` created with the rebase; see the rc1 section and the environment
-  snapshot.
+  (0 GPU/shader/worker errors), uncapped threaded 131.3 fps. Branch
+  `4.8-rc1` created with the rebase (the repo is tag-free — all tags were
+  deleted later that day); see the rc1 section and the environment snapshot.
 - Forward Mobile: TPS boots with 0 validation errors (baseline from 2026-11-26).
 - Forward+: TPS boots, full 3D level, 0 validation errors, 0 SPIR-V→WGSL
   failures, ~5.8k draws/frame at 60 fps (see `docs/webgpu_forward_plus_tps.png`).
@@ -123,10 +128,30 @@ Current state in one screen:
   COEP `require-corp` hosting, so the shipped preset keeps
   `variant/thread_support=false`; threading is an opt-in preset option. See the
   web-platform section.
-- The Godot Web Server site export is regenerated after each build (last
-  written 2026-11-28 12:36:00, the 4.8-rc1 default nothreads build; wasm
-  sha256 `f28e7f77…`); browsers need a hard reload to pick it up. The threaded
-  rc1 build is opt-in and is not published to the default site.
+- **LightmapGI dynamic objects are lit again on WebGPU (2026-11-28, patch
+  `0004`)**: the driver replaced Godot's real `COMPARE_OP_GREATER` shadow
+  comparison sampler with the `Less` dummy comparison sampler, which inverted
+  the shadow test in Forward+, so dynamic (GI_MODE_DYNAMIC) objects in
+  lightmapped scenes were fully shadowed/unlit; samplers created with
+  `enable_compare` are now tracked and bound as-is. `0007` also fixes stale
+  template packaging: a `threads=no` export could silently package a stale
+  threaded/other-project template. The controlled Forward+ LightmapGI repro
+  matches native Metal pixel-for-pixel in all five phases. **The staged
+  web-template zips are still the pre-fix (12:36) artifacts**; the site was
+  re-exported later with this fix and the Safari fixes (2026-11-28 23:54,
+  threads+baked — see the Safari section).
+- **Safari now runs Forward+ (2026-11-29)**: Safari's WebGPU exposes 44 sampled
+  textures per shader stage (Godot's clustered gate required 48) and validates
+  the 2025+ per-stage storage limits (default 8 storage buffers/stage), which
+  `engine.js` was not requesting. Patch `0005` lowers the gate to 44 and patch
+  `0003` requests the per-stage storage limits; with bilinear scaling, no AA and
+  LightmapGI, the owner-verified threads=yes + shader_baker build runs Forward+
+  in Safari (see the Safari section). The published site serves that build.
+- The Godot Web Server site export (`/Users/orangetek/site`) was re-exported
+  2026-11-28 **23:54** as a **threads=yes + shader_baker** build with the Safari
+  fixes (wasm 51,126,872 B sha256 `e374c78c…`, pck 987,140,736 B); it is served
+  publicly at `godotexamples.com` with COOP/COEP. Browsers need a hard reload;
+  the earlier default nothreads build (12:36, wasm `f28e7f77…`) is history.
 
 **2026-11-27 (later) — browser-reported validation error fixed.** A real-Chrome
 report showed `Filtering sampler ... is incompatible with non-filtering sampler
@@ -156,7 +181,7 @@ for what changed and the remaining limitations.
 | doc | status |
 |---|---|
 | `README.md` | repo mechanics (patch stack, tools, rules) |
-| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), pmndrs spatial upscaler (mode 6), web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
+| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (staged web-template zips still pre-fix), pmndrs spatial upscaler (mode 6), web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
 | `PATCH_STACK.md` (same folder) | what every patch layer contains; apply/regenerate commands |
 | `WGSL_COMPUTE_PATH.md` (same folder) | raw-WGSL compute path in the WebGPU driver/RD: API, binding convention, as-built notes |
 | `PMNDRS_UPSCALER_SPATIAL.md` (same folder) | pmndrs/upscaler spatial-path port spec: vendored WGSL provenance, constants layout, per-pass bindings, integration plan (shipped, mode 6) |
@@ -195,10 +220,10 @@ The repo is a **patch stack**, not a Godot fork checkout:
 
 | ref | commit | notes |
 |---|---|---|
-| branch `4.8-rc1` = `origin/4.8-rc1` | 4.8-rc1 stack commit `76d82e9993` | **current stack branch** (a docs commit sits above it) and the **only stack ref** — the repo is tag-free since 2026-11-28, so fresh toolchain installs fetch the stack archive from this branch (`refs/heads/4.8-rc1`; patch `0001`'s provisioner names it). Base: upstream master `7c97c29779` (4.8-rc1 rc state). Also the repo default branch (switched 2026-11-28) |
+| branch `4.8-rc1` = `origin/4.8-rc1` | rebase stack commit `76d82e9993`; branch tip carries the **2026-11-29 Safari-support commit** (above the 2026-11-28 18:31 fix commit `ac4e214f066` and the docs commits) | **current stack branch** and the **only stack ref** — the repo is tag-free since 2026-11-28, so fresh toolchain installs fetch the stack archive from this branch (`refs/heads/4.8-rc1`; patch `0001`'s provisioner names it). Base: upstream master `7c97c29779` (4.8-rc1 rc state). Also the repo default branch (switched 2026-11-28) |
 | ~~branch + tag `4.8-beta5`~~ — **both removed 2026-11-28** | was branch `5da498f468f`, tag `a7a5aefbe2` | previous stack refs (branch + lightweight tag sharing one name), deleted locally and on `origin` on 2026-11-28 because the beta5 stack is fully superseded by `4.8-rc1`. All stack, bootstrap and doc references now point at **`4.8-rc1`**. Their commits are **ancestors of `4.8-rc1`**, so nothing was lost: the threads fix `a7a5aefbe2` (last tag value) plus docs (`ed3dbf540e9`, `5da498f468f`). Earlier history: temporal revert, `cb0aa639c7` (superseded), `91a0a3e8e4` spatial mode 6, `d8b3d583ae` raw-WGSL + pmndrs spatial. Was the repo default branch until 2026-11-28 |
 | `origin/4.7.2` | `d8cb1fd77c` | full-source **Godot 4.7.2** snapshot (single parentless commit), history only, not maintained |
-| ~~tag `4.8-beta5-source`~~ | — | **release + tag removed 2026-11-26.** It held a parentless 4.8 source snapshot (`35e42f7d`, re-cut from the wrong 4.7.2 tree earlier that day) and the `fast-godot-4.8-beta5-src.zip` asset. Editors built before 2026-11-26 hardcoded that asset URL for first-use provisioning and can no longer bootstrap a fresh toolchain. New builds use Godot's repo + the `4.8-rc1` patch tag |
+| ~~tag `4.8-beta5-source`~~ | — | **release + tag removed 2026-11-26.** It held a parentless 4.8 source snapshot (`35e42f7d`, re-cut from the wrong 4.7.2 tree earlier that day) and the `fast-godot-4.8-beta5-src.zip` asset. Editors built before 2026-11-26 hardcoded that asset URL for first-use provisioning and can no longer bootstrap a fresh toolchain. New builds use Godot's repo + the `4.8-rc1` patch **branch** (the repo is tag-free since 2026-11-28) |
 
 **Toolchain bootstrap (2026-11-26) no longer uses a source release.** New editor
 builds download the patch stack **branch** archive (~8 MB), read `godot_commit` from its
@@ -210,24 +235,24 @@ subsection under Build / toolchain. The old release asset and its tag were
 and can no longer provision a fresh toolchain (exports from machines that
 already have a toolchain are unaffected).
 
-## Environment snapshot (verified on this machine, 2026-11-28 ~12:40)
+## Environment snapshot (verified on this machine, 2026-11-28; artifact rows as of ~13:25, patch sizes re-checked after the 18:31 fix commit)
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (stack commit `76d82e9993`; a docs commit sits above it). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` 46,094 B, `0004` **893,686 B**, `0005` 5,941,786 B, `0006` 15,133,768 B, `0007` 3,541,650 B, `0099` 29,738 B; 1,790 layer paths total (`0004` 34, `0005` 160) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the tip is the 2026-11-29 Safari-support commit, above the 2026-11-28 18:31 fix commit `ac4e214f066` and the docs commits). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` **46,620 B**, `0004` **894,675 B**, `0005` **5,942,821 B**, `0006` 15,133,768 B, `0007` 3,542,292 B, `0099` 29,738 B (`0004`/`0007` after the 18:31 fix regeneration; `0003`/`0005` after the 2026-11-29 Safari fix); 1,790 layer paths total (`0004` 34, `0005` 160) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
-| build worktree | **`/tmp/godot48-rc1`** — detached at upstream `7c97c297793` with the whole stack applied as working-tree changes (**1,790 changed paths = the 1,790 layer-listed paths**; 161 modified / 1,615 added / 12 deleted / 2 added-then-modified at the index level after `git add`). The rebase was applied with `git apply --3way`; the patch stack was regenerated from it 2026-11-28 ~12:30, so a fresh checkout of `7c97c29779` + `tools/apply.sh` reproduces it. The old `/tmp/godot48` beta worktree (`port48` @ `582d619026`) is retained as history |
-| patch round-trip | 2026-11-28 ~12:31: applying the full regenerated rc1 stack to a pristine checkout of `7c97c29779` (`/tmp/applytest-rc1`, all **1,790** layer paths staged) and re-diffing each layer with its `patches/layers/*.files` path list reproduces **all 8 `patches/*.patch` files byte-identically** (independently re-checked; sizes as in the row above). The rebase had exactly **one conflict**, in `servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl`: resolved by keeping our `batch_instance_index` rename and taking rc1's new `.xyz` on `prev_data.inv_view_precision` / `data.inv_view_precision` (rc1 made those precision-aware vec4 accesses); every other stack file applied cleanly |
-| layer completeness | all **1,790/1,790** changed paths are covered by the union of `patches/layers/*.files` (the worktree status set exactly matches the layer union after the rebase). `0004`'s layer list gained `tint_cli/core/os/os.h` and `tint_cli/core/string/ustring.h` (**34** paths, was 32). The per-layer round-trip check only diffs the *listed* paths, so still cross-check `git status` against the union |
-| other worktrees | `/tmp/godot48` (old 4.8-beta5 build tree, detached at `582d619026`, history), `/tmp/ref472` (detached `d8cb1fd77c`, 4.7.2 reference only) and the verification trees `/tmp/applytest-rc1`, `/tmp/applytest`, `/tmp/revert` |
+| build worktree | **`/tmp/godot48-rc1`** — detached at upstream `7c97c297793` with the whole stack applied as working-tree changes (**1,790 layer-tracked changed paths = the 1,790 layer-listed paths**; 161 modified / 1,615 added / 12 deleted / 2 added-then-modified at the index level after `git add`; plus 5 untracked editor-regenerated `test_project/.godot` cache files that are not layer-listed and never enter `patches/`). The rebase was applied with `git apply --3way`; the patch stack was regenerated from it 2026-11-28 ~12:30, so a fresh checkout of `7c97c29779` + `tools/apply.sh` reproduces it; on 2026-11-29 the Safari fixes were applied there and the stack was regenerated from it (1,790 paths). The old `/tmp/godot48` beta worktree (`port48` @ `582d619026`) is retained as history |
+| patch round-trip | 2026-11-28 ~12:31: applying the full regenerated rc1 stack to a pristine checkout of `7c97c29779` (`/tmp/applytest-rc1`, all **1,790** layer paths staged) and re-diffing each layer with its `patches/layers/*.files` path list reproduces **all 8 `patches/*.patch` files byte-identically** (independently re-checked; that test used the 12:31 patch set, before the 18:31 fix regeneration). The rebase had exactly **one conflict**, in `servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl`: resolved by keeping our `batch_instance_index` rename and taking rc1's new `.xyz` on `prev_data.inv_view_precision` / `data.inv_view_precision` (rc1 made those precision-aware vec4 accesses); every other stack file applied cleanly. **Re-verified 2026-11-29** for the Safari fix: the regenerated bundle applies to a pristine `7c97c29779` (`/tmp/applytest-safari`, 1,790 paths) and re-diffing every layer reproduces all 8 patches byte-identically |
+| layer completeness | all **1,790/1,790** layer-tracked changed paths are covered by the union of `patches/layers/*.files` (the tracked worktree status set exactly matches the layer union after the rebase; the 5 untracked `test_project/.godot` caches are outside the layer lists by design). `0004`'s layer list gained `tint_cli/core/os/os.h` and `tint_cli/core/string/ustring.h` (**34** paths, was 32). The per-layer round-trip check only diffs the *listed* paths, so still cross-check `git status` against the union |
+| other worktrees | `/tmp/godot48` (old 4.8-beta5 build tree, detached at `582d619026`, history), `/tmp/ref472` (detached `d8cb1fd77c`, 4.7.2 reference only) and the verification trees `/tmp/applytest-rc1`, `/tmp/applytest-safari`, `/tmp/applytest`, `/tmp/revert` |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
-| toolchain (single SDK) | `~/fast_godot_toolchain`, 6.4 GB: Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current stack, **re-synced for the rc1 builds, then for the tag-free bootstrap at 2026-11-28 13:24** (`version.py` on disk 11:57:40 with status `rc`; the tint_cli shims on disk 12:14:26; the branch-URL provisioner file on disk 13:24) |
+| toolchain (single SDK) | `~/fast_godot_toolchain`, 6.4 GB: Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current stack, **re-synced for the rc1 builds, then for the tag-free bootstrap at 2026-11-28 13:24** (`version.py` on disk 11:57:40 with status `rc`; the tint_cli shims on disk 12:14:26; the branch-URL provisioner file on disk 13:24); **2026-11-29: `engine/source` carries the Safari fixes** (per-stage storage limits in `platform/web/js/engine/engine.js`, clustered gate 44) and built the current site export |
 | staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt from the rc1 tree 2026-11-28 13:24:38** (`/tmp/editor_tagfree_build.log`: `scons: done building targets.`, 6.96 s) so the embedded provisioner fetches the branch archive; `Contents/MacOS/Godot` **111,257,056 B**, sha256 **`9499ffae…`** (= `9499ffaebb253bbc…`). `Fast_Godot_4.8-macos.zip` written 13:25:26 (58,382,609 B, sha256 `381b4c3c…`) |
 | installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the same rebuilt binary** (sha256 `9499ffae…`; boots `4.8.rc.custom_build.7c97c2977`) |
-| web template | **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` written 12:36:01, **14,358,369 B**, zip sha256 **`c61caa74…`**; `godot.wasm` **51,648,673 B**, sha256 **`f28e7f77…`** (the wasm the site runs). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` written 12:37:49, **14,357,917 B**, zip sha256 **`f80d59e6…`**; its TPS export wasm is 51,133,278 B (`/tmp/site-rc1-final-threaded`). Both contain 12 `RaycastOcclusionCull` strings, 12 pmndrs strings (spatial mode 6), no temporal code, and no `[WGPU-DBG]` instrumentation strings |
-| export test site | `~/Library/Application Support/Godot/app_userdata/Godot Web Server/site/` — default **nothreads** TPS HTML5 Fast Forward+ export published 2026-11-28 **12:36:00** (`/tmp/export_rc1_default_final3.log`): `index.wasm` 51,648,673 B sha256 **`f28e7f77…`**, `index.pck` 987,358,944 B. Runtime check (`/tmp/rc1_final_default_console.log`): `Godot Engine v4.8.rc.custom_build.7c97c2977`, 59-60 fps VSync, draws/f ≈5.5-5.6k, pmndrs spatial active, **no** "Occlusion culling is disabled at build-time", 0 GPU validation errors, 0 shader errors. The **threaded** rc1 export (`/tmp/site-rc1-final-threaded`, wasm 51,133,278 B) was served with COOP/COEP on `127.0.0.1:8225` (`/tmp/rc1_threaded_final_server.log`): 59-60 fps, draws/f ≈5.2-5.3k, 0 GPU validation/shader/worker errors, no occlusion warning (`/tmp/rc1_final_threaded_console.log`); uncapped threaded **131.3 fps** (`/tmp/rc1_threaded_uncap2_console.log`; the previous beta stack measured 137.3 threaded vs 124 single-threaded). The default rc1 uncapped figure is **112 fps** (`/tmp/rc1_default_uncap_console.log`) |
-| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is **refreshed for the tag-free rebuild** (mtime 2026-11-28 13:25:32, 8,505 B): `Fast Godot 4.8-rc1 build`, editor `4.8.rc.custom_build.7c97c2977`, editor sha256 `9499ffae…`, base `7c97c29779`, branch-archive bootstrap, both template zip hashes, site wasm `f28e7f77…`; it is not part of `patches/` |
+| web template | **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` written 12:36:01, **14,358,369 B**, zip sha256 **`c61caa74…`**; `godot.wasm` **51,648,673 B**, sha256 **`f28e7f77…`** (the wasm the site runs). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` written 12:37:49, **14,357,917 B**, zip sha256 **`f80d59e6…`**; its TPS export wasm is 51,133,278 B (`/tmp/site-rc1-final-threaded`). Both contain 12 `RaycastOcclusionCull` strings, 12 pmndrs strings (spatial mode 6), no temporal code, and no `[WGPU-DBG]` instrumentation strings; these zips **predate the 2026-11-29 Safari fixes** and need a rebuild |
+| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — current build is the **threads=yes + shader_baker** TPS HTML5 Fast Forward+ export written 2026-11-28 **23:54**: `index.html` threads=true, `index.wasm` 51,126,872 B sha256 **`e374c78c…`**, `index.pck` 987,140,736 B (337 baked steps). The public site serves it with COOP/COEP (verified with `curl`: root serves `index.html`, wasm/pck sizes match) and the owner verified the build in Safari 27.2 (Forward+, no per-stage-limit errors). The previous default nothreads rc1 build (2026-11-28 12:36, wasm 51,648,673 B sha256 `f28e7f77…`, pck 987,358,944 B) and its Chrome checks are history (`/tmp/rc1_final_default_console.log`, `/tmp/rc1_final_threaded_console.log`) |
+| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the **tag-free 13:25:32** record (8,505 B; editor `4.8.rc.custom_build.7c97c2977`, editor sha256 `9499ffae…`, base `7c97c29779`, branch-archive bootstrap, both template zip hashes, site wasm `f28e7f77…`). It **predates the LightmapGI and Safari fixes**; the staged editor and template zips need a refresh (the live site was exported directly from the patched toolchain). Not part of `patches/` |
 | source release | **removed 2026-11-26** (was tag `4.8-beta5-source` = `35e42f7d` + `fast-godot-4.8-beta5-src.zip`). New builds bootstrap from Godot's repo + the current patch **branch** (`4.8-rc1`; all tags are gone since 2026-11-28); editors built before the removal can no longer provision a fresh toolchain |
 
 ## 4.8 layer map
@@ -255,12 +280,21 @@ already have a toolchain are unaffected).
    `-sMAXIMUM_MEMORY=2048MB`, plus the existing `PTHREAD_NO_RENAME` define and
    DEFAULT_PTHREAD_STACK_SIZE); the fork's legacy `-sUSE_PTHREADS=1` +
    `PTHREAD_POOL_SIZE=0` scheme had caused the threaded-startup wedge.
+   **Safari support (2026-11-29):** `platform/web/js/engine/engine.js` now also
+   requests the per-stage storage limits
+   (`maxStorageBuffersIn{Vertex,Fragment}Stage`,
+   `maxStorageTexturesIn{Vertex,Fragment}Stage`) alongside the legacy aggregate
+   names; Safari validates the per-stage values (defaults 8/4) even though the
+   adapter's aggregate limit is 44, so Forward+ pipeline layouts with 9 storage
+   buffers in one stage were rejected. `0003` is now **46,620 B**.
 4. `0004-webgpu-driver` — komm64/4.7 WebGPU driver rebased to 4.8
    (`buffer_flush(used_size)`, `buffer_map_ready`, `buffer_create_with_data`,
    readback/upload conversion, layered copy/init, per-stage SPIR-V version).
    Forward+ additions: compute-pass usage-scope splitting, Tint-risk bake
    pre-scan/`OpBitcast` rewrite, per-binding required sampler types
-   (`sampler_binding_types`), texture-format/sample-type/fallback-view fixes,
+   (`sampler_binding_types`), real comparison samplers tracked and bound as-is
+   instead of the `Less` dummy (2026-11-28; fixed unlit LightmapGI dynamic
+   objects), texture-format/sample-type/fallback-view fixes,
    B10G11R11→RGBA16F storage promotion + WGSL rewrite (FSR 2 history), SDFGI
    integer sample-type pin for `GiShaderRD` binding 28 (Tint drops that unused
    declaration). **Raw-WGSL compute path** (pmndrs milestone 1): container
@@ -278,8 +312,9 @@ already have a toolchain are unaffected).
    latent fresh-build failure of `tint_convert_cli`: `spirv_preprocess.cpp`
    includes `core/os/os.h`/`core/string/ustring.h` and `spirv_preprocess.h`
    uses `String`, which the shim tree did not provide — old trees only worked
-   because `bin/tint_convert_cli` was prebuilt. `0004` is now **893,686 B**
-   and its layer list is **34** paths (was 32).
+   because `bin/tint_convert_cli` was prebuilt. `0004` is now **894,675 B**
+   (893,686 B at the rc1 rebase; the 18:31 comparison-sampler fix added the
+   sampler tracking) and its layer list is **34** paths (was 32).
 5. `0005-engine-renderer-patches` — batching (`batch_instance_index`), shader
    container format override, driver traits, GDScript native-call hooks, export
    window, WGSL shader baker plugin, icons/splash, frame profiler. Forward+:
@@ -319,9 +354,15 @@ already have a toolchain are unaffected).
    `shaders/environment/sdfgi_integrate.glsl`), added so the stack can
    reproduce the SDFGI build, + `renderer_compositor_rd.h` for the threads fix
    (`0005` is 5,941,474 B for that reason). The M2 temporal effect/mode-7
-   entries were removed with the revert.
+   entries were removed with the revert. **Safari support (2026-11-29):** the
+   clustered-renderer texture gate in `renderer_compositor_rd.cpp` is lowered
+   from 48 to 44 sampled textures per stage so Apple WebGPU (Safari) selects
+   Forward+ instead of the Mobile fallback; `0005` is now **5,942,821 B**.
 6. `0006-thirdparty-vendored` — Tint + SPIRV-Tools.
-7. `0007-tools-fixtures-docs` — tools/, toolchain, test_project, docs.
+7. `0007-tools-fixtures-docs` — tools/, toolchain, test_project, docs; the
+   2026-11-28 fix keeps threaded and `.nothreads.` template spellings separate
+   in `grit_build.py` (a `threads=no` export could silently package a stale
+   threaded template).
 8. `0099-misc`.
 
 ## Build / toolchain
@@ -377,7 +418,8 @@ Consequences:
   that date lose fresh-toolchain provisioning (existing toolchains keep working);
 - **the `4.8-rc1` branch is what fresh installs fetch** (since the 2026-11-28
   tag-free switch): the provisioner downloads the branch archive
-  (`refs/heads/4.8-rc1`, stack tip `76d82e9993`) via patch `0001`. The old
+  (`refs/heads/4.8-rc1`; current tip `ac4e214f066`, the 18:31 fix commit, above
+  the rebase stack commit `76d82e9993`) via patch `0001`. The old
   `4.8-beta5` branch and tag were removed 2026-11-28 (last tag value
   `a7a5aefbe2`, the threads fix; it was
   moved several times earlier that day: `529407b9fc` SDFGI tip → `91a0a3e8e4`
@@ -1269,8 +1311,10 @@ because it needs cross-origin-isolation hosting.
 
 - The rc1 stack is regenerated and round-trip-verified on a pristine
   `7c97c29779` checkout (all 8 patches byte-identical, coverage **1,790/1,790**;
-  `0003` 46,094 B, `0004` 893,686 B, `0005` 5,941,786 B — full sizes in the
-  environment snapshot). Patch `0004` carries the tint_cli host shims that fix
+  `0003` 46,094 B, `0004` 893,686 B, `0005` 5,941,786 B at that point; current
+  sizes are in the environment snapshot, after the 18:31 regeneration). The
+  18:31 fix commit took `0004` to 894,675 B and `0007` to 3,542,292 B. Patch
+  `0004` carries the tint_cli host shims that fix
   a latent fresh-build failure; `0005`'s layer list is 160 paths (`0004`'s is
   34 after gaining the two shim files).
 - Templates (rc1): nothreads `godot.web.template_release.wasm32.nothreads.zip`
@@ -1310,8 +1354,9 @@ because it needs cross-origin-isolation hosting.
   `drivers/webgpu/tint_cli/core/string/ustring.h` shims (a small `String` over
   `std::string` + `itos`), and the existing
   `drivers/webgpu/tint_cli/core/templates/vector.h` shim now includes
-  `core/string/ustring.h`. `0004` is **893,686 B** (was 891,250) and its layer
-  list is **34** paths (was 32).
+  `core/string/ustring.h`. `0004` became **893,686 B** at the rebase (was
+  891,250; the 18:31 comparison-sampler fix took it to **894,675 B**) and its
+  layer list is **34** paths (was 32).
 - **Provisioner / bootstrap ref.** `modules/grit/editor/grit_provisioner.cpp`
   (patch `0001`) sets `PATCH_STACK_REF = "4.8-rc1"` and
   `PATCH_STACK_ARCHIVE_URL = https://github.com/2maac/fast-godot/archive/refs/heads/4.8-rc1.tar.gz`
@@ -1337,11 +1382,13 @@ because it needs cross-origin-isolation hosting.
   deleted-tag replacement (the branch archive) was re-verified with
   `GRIT_ENGINE_PROBE=1` on an isolated HOME (`/tmp/grit_engine_probe5.log`,
   ~13:37: "prepared engine source … + 4.8-rc1 patches", "engine probe ok").
-- **Regenerated stack.** `0001` **508,875 B**, `0002` 203,698 B, `0003` 46,094 B,
-  `0004` 893,686 B, `0005` 5,941,786 B, `0006` 15,133,768 B, `0007` 3,541,650 B,
-  `0099` 29,738 B; 1,790 layer paths total (1,790 changed worktree paths, all
-  covered). Round-trip on a pristine `7c97c29779` reproduces all 8 patches
-  byte-identically.
+- **Regenerated stack (rebase state).** `0001` **508,875 B**, `0002` 203,698 B,
+  `0003` 46,094 B, `0004` 893,686 B, `0005` 5,941,786 B, `0006` 15,133,768 B,
+  `0007` 3,541,650 B, `0099` 29,738 B; 1,790 layer paths total (1,790
+  layer-tracked worktree paths, all covered; the later 18:31 fix commit
+  regenerated `0004` → **894,675 B** and `0007` → **3,542,292 B**). Round-trip
+  on a pristine `7c97c29779` reproduces all 8 patches byte-identically (that
+  check was run on the rebase regeneration).
 - **Builds/artifacts.** Editor `4.8.rc.custom_build.7c97c2977` (sha
   `9499ffae…`, rebuilt 13:24:38 for the tag-free bootstrap); nothreads template
   zip `c61caa74…` (wasm `f28e7f77…`), site published 12:36:00; threaded
@@ -1400,10 +1447,10 @@ shadowing.
 (threaded) file won the last-write; a `threads=no` export could therefore silently
 package a **stale threaded template built earlier for another project** (or an
 older engine build). The packaging now keeps the two spellings apart and selects
-the one matching the requested mode. `0007` is now **3,502,327 B** (was
-3,541,650; the drop is because the noisy, editor-generated `test_project/.godot`
-cache files committed earlier are no longer rewritten by this regeneration — the
-only intentional change is the `grit_build.py` fix).
+the one matching the requested mode. `0007` is now **3,542,292 B** (was
+3,541,650; +642 B, and the only intentional change is the `grit_build.py` fix —
+the noisy, editor-generated `test_project/.godot` cache files committed earlier
+are still packaged).
 
 **Residual.** After the fix the TPS demo's dynamic character is lit again, but the
 TPS frame still differs slightly from native Metal (the WebGPU character is
@@ -1413,6 +1460,86 @@ coverage for the fully lightmapped TPS scene (web appears to miss some
 self-/environment shadowing on the dynamic object). The probe-capture path itself
 matches native exactly, so this is tracked as a follow-up, not a LightmapGI data
 problem.
+
+**Build/staging state after these fixes (2026-11-28 18:31).** The patch stack
+carries both fixes — commit `ac4e214f066` regenerated `0004` (894,675 B) and
+`0007` (3,542,292 B) — and the toolchain's `engine/source` was re-synced (driver
+18:26, `grit_build.py` 18:30). The staged editor, web templates and the
+published site are still the **pre-fix** 12:36-13:25 artifacts, so they do not
+contain the comparison-sampler fix: a nothreads template rebuild + TPS Forward+
+re-export to the Web Server site is still required. A first post-fix export went
+only to a throwaway folder (threaded build, `/tmp/tpsfixsite`, 18:36; wasm
+51,126,889 B, sha256 `095265cd…`) and was smoke-tested headless (menu → gameplay,
+0 `GPUValidationError`); that is not a substitute for the full browser check
+(full level, 60 fps, LightmapGI dynamic objects lit) or for publishing the
+default nothreads site export. Later on 2026-11-29 the Safari fixes landed in
+`0003`/`0005` and the site was re-exported as a threads+baked build (see the
+Safari section); the staged web-template zips are still the 12:36 artifacts.
+
+## Safari support — Forward+ works (2026-11-28/29)
+
+Safari on macOS 27.2 / Apple M5 (WebKit WebGPU) now runs the TPS demo on the
+**Forward+ (clustered)** renderer, owner-verified with the published
+threads=yes + shader_baker build. Two WebGPU capability mismatches had to be
+fixed; both were found by probing Safari's WebGPU limits directly in the
+browser (adapter/device limits + `pushErrorScope` validation captures):
+
+- **Clustered gate vs Safari's 44 textures/stage.** `renderer_compositor_rd.cpp`
+  required 48 sampled textures per stage (the Chrome/Dawn number); Apple WebGPU
+  reports **44**, so the engine silently fell back to Mobile
+  (`WARNING: Platform supports less than 48 textures per stage …`). Patch
+  `0005` lowers the gate to 44. This is safe: the failing TPS Forward+ layout
+  only used **17** sampled textures (the 48 figure was conservative).
+- **Per-stage storage limits (the real blocker).** The 2025+ WebGPU spec splits
+  storage limits per stage. Safari validates the per-stage values
+  (`maxStorageBuffersIn{Vertex,Fragment}Stage`, defaults 8/4), even though the
+  legacy aggregate `maxStorageBuffersPerShaderStage` advertises 44.
+  `engine.js` only requested the legacy names, so once the gate was relaxed the
+  Forward+ pipeline layout with **9** storage buffers in one stage was
+  invalid: every draw spammed `GPUValidationError: setPipeline: invalid
+  RenderPipeline` (first error: `Resource usage limits exceeded: …
+  storageBufferCount(9) > maxStorageBuffers(8) …`). Patch `0003` now requests
+  the four per-stage storage limits next to the aggregate ones.
+
+**Validated configuration** (TPS demo, external test project at
+`~/Downloads/tps-demo-4.5-90f2e38`):
+
+- Forward+ web method, `variant/thread_support=true` (threaded builds require
+  COOP/COEP hosting — the Godot Web Server app sends the headers),
+  `shader_baker/enabled=true`.
+- Demo defaults changed for the web/Safari target: **bilinear** 3D scaling
+  (`rendering/scaling_3d/mode=0`, `Scaling3DMode` default `BILINEAR`), **no
+  antialiasing** (`use_taa=false`, `msaa_3d=0`, `screen_space_aa=0`; demo
+  TAA/MSAA/FXAA defaults were already off) and **LightmapGI** (the TPS baked
+  lightmap; `GIType` default `LIGHTMAP_GI` instead of `VOXEL_GI`). This also
+  cuts the shader variant count (shader bake 1,524 → 337 steps) and the runtime
+  Tint load.
+- Instrumented non-baked run with the same fixes/settings: Forward+ selected,
+  the TPS level rendering at **44–45 fps** with `draws/f ≈ 5.3–5.6k` on a
+  1600×1050 canvas, **0** WebGPU validation/uncaptured errors and 0 shader
+  errors; only benign audio-sample warnings plus the pointer-lock rejection
+  caused by the synthetic PLAY input (a real click supplies the gesture).
+- The threaded+baked build (pck 987,140,736 B) is the build published at
+  `godotexamples.com`; the owner confirmed it works in Safari.
+- Chrome is unaffected: the extra per-stage limit requests are additive and
+  Chrome/Dawn reports 48 textures/stage, so it stays on Clustered with the same
+  shaders. (A post-fix Chrome run is still to be recorded here.)
+
+**Caveats:** threaded builds only work on COOP/COEP hosts; baking grows the
+TPS pck 596,833,460 → 987,140,736 B; the demo's saved `user://settings.ini`
+overrides the new defaults in existing browser profiles (clear site data when
+re-testing); if `godotexamples.com` stops responding, check the Godot Web
+Server app is still listening on 8443/HTTPS (the app can stay running with the
+listener stopped).
+
+**Patch bookkeeping (2026-11-29):** `0003` **46,620 B** (was 46,094) and
+`0005` **5,942,821 B** (was 5,941,786); the other six patches unchanged; layer
+paths stay **1,790** (`0003` 17, `0005` 160). Round-trip: the regenerated
+bundle applies to a pristine `7c97c29779` checkout (`/tmp/applytest-safari`,
+1,790 paths) and re-diffing every layer reproduces **all 8 patches
+byte-identically**. Current live build (`/Users/orangetek/site`, 2026-11-28
+23:54): `index.wasm` 51,126,872 B sha256 `e374c78c…`,
+`index.pck` 987,140,736 B.
 
 ## Open issues / next steps
 
@@ -1441,7 +1568,8 @@ problem.
    baseline unless an old 4.7.2 build turns up.
 5. The **4.7.2 stack is dropped** (2026-11-26): one toolchain, one engine line.
    No fixes are mirrored there; `patches/4.7.2` is frozen for history only
-   (`origin/4.7.2` = `d8cb1fd77c`; a stale local `fresh` branch points there).
+   (`origin/4.7.2` = `d8cb1fd77c`; the stale local `fresh` branch that pointed
+   there was deleted 2026-11-28).
 6. Bake-time noise: `Index p_pass out of bounds (draw_passes.size() = 1)` for
    particle shaders and a few leaked particle shader RIDs at editor exit; the
    exported build is unaffected so far.
@@ -1492,17 +1620,17 @@ problem.
     records `WGShader::sampler_binding_types` and enforces it at creation and in
     cross-shader rebinds. TAA's RG16F previous-velocity buffer (no WebGPU storage
     format) was changed to RGBA16F. Both re-verified with 0 validation errors.
-12. The Forward+ / pmndrs exports are verified with the editor/template built
-    from `/tmp/godot48` at HEAD `582d619026` plus the working-tree changes now
-    captured in the regenerated patch stack. The current stack is the **revert
-    stack** (spatial-only mode 6 + SDFGI layer-completeness fix; tag
-    `4.8-beta5` force-moved from the temporal commit `cb0aa639c7` to it). The
-    staged editor reports `4.8.beta.custom_build.582d61902` (reverted-tree build
-    2026-11-28 00:52:28); the web template was rebuilt from the reverted tree
-    and the site export written 00:54:36 runs that template's wasm byte-for-byte
-    (`98ac9e82…`). If a distinct version stamp is wanted, commit the stack
-    changes in the build tree and rebuild (see the
-    `GODOT_VERSION_HASH_OVERRIDE`/`version_hash` note at the end).
+12. **Stack/artifact stamp (rc1, 2026-11-28).** The current stack is the rc1
+    rebase (`/tmp/godot48-rc1` at upstream `7c97c29779`), spatial-only mode 6 +
+    SDFGI layer-completeness fix, plus the 18:31 comparison-sampler and
+    template-packaging fixes (commit `ac4e214f066`). Artifacts report
+    `4.8.rc.custom_build.7c97c2977`: staged editor sha `9499ffae…` (built
+    13:24:38), nothreads template zip `c61caa74…` (wasm `f28e7f77…`) and the
+    site export written 12:36 — **all pre-fix**; see the LightmapGI section for
+    the post-fix export that still has to be rebuilt/published. If a distinct
+    version stamp is wanted, commit the stack changes in the build tree and
+    rebuild (see the `GODOT_VERSION_HASH_OVERRIDE`/`version_hash` note at the
+    end).
 13. **WebGPU-native upscaler (pmndrs/upscaler) — milestone 1 (spatial) DONE and
     shipped; milestone 2 (temporal) ATTEMPTED, GHOSTED, REVERTED; next task is
     milestone 2b (temporal retry).** The spatial EASU+RCAS path is the
@@ -1546,8 +1674,9 @@ problem.
     the stack. The GitHub repo **default branch** was switched from `4.8-beta5`
     to `4.8-rc1` on 2026-11-28 (`gh api -X PATCH repos/2maac/fast-godot -f
     default_branch=4.8-rc1`; remote `HEAD` now resolves to the `4.8-rc1` tip).
-    The `4.8-rc1` branch (stack commit `76d82e9993`) is pushed; **all tags
-    were deleted on 2026-11-28**, so the bootstrap fetches the branch archive
+    The `4.8-rc1` branch is pushed (rebase stack commit `76d82e9993`; tip
+    `ac4e214f066` after the 18:31 fix commit); **all tags were deleted on
+    2026-11-28**, so the bootstrap fetches the branch archive
     (`refs/heads/4.8-rc1`). Fresh bootstrap was verified end-to-end on an
     isolated HOME with `GRIT_ENGINE_PROBE=1` (`/tmp/grit_engine_probe4.log`):
     *"Grit: prepared engine source from Godot 7c97c297793c + 4.8-rc1 patches"*
@@ -1559,9 +1688,26 @@ problem.
     design — if
     `spirv_preprocess.cpp` starts using more of `String`/`OS`, extend the shims
     rather than pulling in the full engine headers.
+17. **Safari: Forward+ works (2026-11-29), owner-verified with the threaded +
+    baked site build.** Requires the 44-texture clustered gate (patch `0005`)
+    and the per-stage storage-limit requests in `engine.js` (patch `0003`); the
+    TPS demo defaults were changed to bilinear scaling, no AA and LightmapGI
+    (external test project). Threading and baking are what the owner verified;
+    threads need COOP/COEP hosting. Historic: before these fixes Safari fell
+    back to Mobile (`less than 48 textures per stage`), and relaxing the gate
+    alone produced thousands of `setPipeline: invalid RenderPipeline` errors
+    because Safari validates per-stage storage limits (9 > 8). Remaining:
+    record a clean Chrome run on the same export and refresh the staged
+    web-template zips.
 
 ## Practical notes
 
+- **Safari support (2026-11-29)**: Forward+ requires the 44-texture gate
+  (patch `0005`) and the per-stage storage limits in `engine.js` (patch
+  `0003`); the live site build is threads=yes + shader_baker with the TPS demo
+  defaults set to bilinear scaling, no AA and LightmapGI. Threaded exports need
+  COOP/COEP hosting; the demo's saved `user://settings.ini` overrides those
+  defaults in existing browser profiles.
 - Never run two exports concurrently (they used to stampede the machine; now
   serialized by the tint-cli lock, but still).
 - Building/staging inside Dropbox triggers FileProvider/Spotlight churn; keep
@@ -1583,9 +1729,10 @@ problem.
   editors built before the removal can no longer provision a fresh toolchain,
   so keep their existing toolchains or reinstall from a current build.
 - **Keep the `4.8-rc1` branch pointing at the stack you ship**: fresh
-  toolchain installs download it. The stack commit is `76d82e9993` (patch
-  `0001`'s provisioner fetches `refs/heads/4.8-rc1`); the docs commit sits
-  above it. The old **`4.8-beta5` branch and tag were removed 2026-11-28**
+  toolchain installs download it. The rebase stack commit is `76d82e9993`;
+  docs commits and the 2026-11-28 18:31 fix commit (`ac4e214f066`) sit above
+  it (patch `0001`'s provisioner fetches `refs/heads/4.8-rc1`). The old
+  **`4.8-beta5` branch and tag were removed 2026-11-28**
   (last tag value `a7a5aefbe2`, the threads fix; earlier moves that day:
   `529407b9fc` → `91a0a3e8e4` → `cb0aa639c7` → revert stack). Never
   force-push the `4.8-rc1` branch silently — its tip is the patch-stack
@@ -1625,8 +1772,9 @@ problem.
 - **Round-trip check after regenerating**: apply the full `patches/` bundle to a
   pristine checkout of the pinned commit and re-diff each layer with its
   `layers/*.files` list; the 2026-11-28 ~12:31 rc1 round trip is byte-identical
-  for all 8 layers (`0003` 46,094 B, `0004` 893,686 B, `0005` 5,941,786 B — full
-  sizes in the Environment snapshot; 1,790 layer paths).
+  for all 8 layers (`0003` 46,094 B, `0004` 893,686 B, `0005` 5,941,786 B at
+  that point — current sizes are in the Environment snapshot, after the 18:31
+  fix regeneration; 1,790 layer paths).
 - **Host `tint_convert_cli` shims (rc1, 2026-11-28)**: a **fresh** worktree
   could not build the build-time `tint_convert_cli` host tool because
   `drivers/webgpu/spirv_preprocess.cpp` includes `core/os/os.h` /

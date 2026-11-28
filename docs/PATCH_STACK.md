@@ -5,7 +5,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the stack commit is **`76d82e9993`**, with a docs commit above it). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the tip carries the **2026-11-29 Safari-support commit** above docs commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -61,7 +61,9 @@ revert** (layer list 156 → 159 paths, `0005` 5,936,829 → 5,940,065 B). The
 threads fix then added `servers/rendering/renderer_rd/renderer_compositor_rd.h`
 to `0005` (→ **160** paths, `0005` **5,941,474 B**). After the 2026-11-28 rc1
 rebase the totals are **1,790 layer paths** (`0004` **34**, `0005` 160) and
-**1,790/1,790** worktree-changed paths covered. Regeneration must cross-check
+**1,790/1,790** layer-tracked worktree-changed paths covered (5 untracked,
+editor-regenerated `test_project/.godot` cache files are not layer-listed and
+never enter the patches). Regeneration must cross-check
 `git -C /tmp/godot48-rc1 status` paths against the union of all layer lists in
 addition to the round-trip.
 
@@ -170,7 +172,8 @@ worktree could not build the build-time host tool. Fix: added minimal
 `drivers/webgpu/tint_cli/core/os/os.h` + `core/string/ustring.h` shims (a small
 `String` over `std::string` + `itos`) and made the shim
 `core/templates/vector.h` include `core/string/ustring.h`. Both shims are in
-the `0004` layer list (32 → 34 paths); `0004` grew 891,250 → **893,686 B**.
+the `0004` layer list (32 → 34 paths); `0004` grew 891,250 → **893,686 B**
+(the later 2026-11-28 18:31 comparison-sampler fix took it to **894,675 B**).
 
 **Provisioner/bootstrap ref (patch `0001`).** `modules/grit/editor/grit_provisioner.cpp`
 uses `PATCH_STACK_REF = "4.8-rc1"` and
@@ -195,8 +198,9 @@ editor-only code).
 
 **Verified 2026-11-28 ~12:31 for the 4.8-rc1 rebase:** the regenerated stack
 (`0001` 508,734 B, `0002` 203,698, `0003` 46,094, `0004` **893,686**, `0005`
-**5,941,786**, `0006` 15,133,768, `0007` 3,541,650, `0099` 29,738 B; 1,790
-layer paths) applied to a pristine `7c97c29779` checkout
+**5,941,786**, `0006` 15,133,768, `0007` 3,541,650, `0099` 29,738 B at the
+rebase; the 18:31 fix commit took `0004` → **894,675** and `0007` →
+**3,542,292**; 1,790 layer paths) applied to a pristine `7c97c29779` checkout
 (`/tmp/applytest-rc1`, all 1,790 layer paths staged) and re-diffed per layer
 reproduces **all 8 `patches/*.patch` files byte-identically** (independently
 re-checked), with **1,790/1,790** changed worktree paths covered. Editor
@@ -207,6 +211,18 @@ for the tag-free bootstrap, sha `9499ffae…`); nothreads template zip
 WebGPU 59-60 fps VSync, pmndrs spatial active, no occlusion warning, 0 GPU
 validation/shader errors; threaded rc1 likewise (0 GPU/shader/worker errors),
 uncapped threaded 131.3 fps.
+
+**Verified 2026-11-29 for the Safari fix:** the regenerated stack (`0003`
+**46,620 B**, `0005` **5,942,821 B**; the other six patches unchanged; 1,790
+layer paths) applied to a pristine `7c97c29779` checkout
+(`/tmp/applytest-safari`, all 1,790 layer paths applied) and re-diffed per layer
+reproduces **all 8 `patches/*.patch` files byte-identically**. `0003` adds the
+per-stage storage-limit requests in `platform/web/js/engine/engine.js`; `0005`
+lowers the clustered gate in `renderer_compositor_rd.cpp` from 48 to 44.
+Runtime: Safari 27.2 (Apple M5) selects Forward+ and renders the TPS level in
+the owner-verified threads=yes + shader_baker build; an instrumented non-baked
+run measured 44-45 fps at 1600x1050 with 0 WebGPU validation errors. Chrome is
+unaffected (additive limit requests; Dawn reports 48 textures/stage).
 
 Layout change 2026-11-26: the stack moved from `patches/4.8-beta5/` to the
 self-contained `patches/` bundle (patch files + `layers/` + `upstream.lock`,
@@ -221,11 +237,11 @@ current tag, so the editor and the layout are updated together.
 |---|---:|---|
 | `0001-modules-grit` | 39 | Fast/Grit AOT export compiler, runtime and editor plugins (adapted to 4.8 GDScript internals: `GDType` member maps, const `MethodBind` codegen, parser `resolved_type`/`type_constraint`). **4.8-rc1 rebase (2026-11-28)**: the provisioner uses `PATCH_STACK_REF = "4.8-rc1"` and the branch archive URL `…/archive/refs/heads/4.8-rc1.tar.gz` (the repo is tag-free; it was a tag URL until 2026-11-28), so fresh toolchain boots fetch the rc1 branch |
 | `0002-modules-cffi` | 53 | CFFI module |
-| `0003-web-html5-fast-export` | 17 | "HTML5 Fast" export platform + web platform hooks (detect.py, js/engine, display server, export options). **Web occlusion culling enabled (2026-11-28)**: overrides upstream's `detect.py` `module_raycast_enabled: False` to `True` so the `raycast`/Embree CPU culler is compiled into web builds and `rendering/occlusion_culling/use_occlusion_culling` is honoured (upstream disables it for memory reasons, GH-70621 / commit `8c40edf8c0`; cost ≈+1.18 MB wasm + Embree memory; remove the override to return to the upstream stub + build-time warning). **HTML5 threads fix (2026-11-28)**: `env["threads"]` restored to upstream's config (`-pthread` in CCFLAGS/LINKFLAGS, `-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||8\"`, `-sMAXIMUM_MEMORY=2048MB`; the legacy `-sUSE_PTHREADS`/`-sPTHREAD_POOL_SIZE=0` scheme had wedged threaded startup) |
-| `0004-webgpu-driver` | 34 | komm64/4.7 WebGPU driver (MIT) rebased onto 4.8: `buffer_flush(used_size)`, `buffer_map_ready`, `buffer_create_with_data`, readback/upload conversion, layered copy/initialize, per-stage SPIR-V version; push-constant ring (8 MB), sRGB view siblings, per-frame debug counters and the `rendering/webgpu/*` diagnostic settings. Forward+ additions: compute-pass usage-scope splitting (per-subresource writable+read conflicts), Tint-risk pre-scan/`OpBitcast` rewrite in `spirv_preprocess`, storage-texture format table (`rgb10a2unorm/uint`, integer 8-bit, B10G11R11→RGBA16F promotion + `rg11b10ufloat` WGSL rewrite), WGSL component-driven sample types, physical-format texture views, dimension/sample-type-correct fallback views, `depth32float-stencil8` feature gating, fragment-stage `read_write` storage buffers, unused-colour-target handling, non-negative LOD clamps; per-binding required sampler type map (combined sampler+texture layouts) so NonFiltering MSAA/depth samplers are always satisfied, in both bind-group creation and cross-shader rebinds. **Raw-WGSL compute path** (pmndrs milestone 1): `set_code_from_wgsl_compute()` container factory (fills reflection + per-stage WGSL, mechanically rewrites authored `@binding(N)` → `@binding(2*N)`, checks reflection↔WGSL pairs), and `_shader_build()` recognises the raw-stage marker (WGSL present, SPIR-V empty) and skips the Tint-output WGSL rewrites for it. **4.8-rc1 host-build fix (2026-11-28)**: added standalone shims `drivers/webgpu/tint_cli/core/os/os.h` + `drivers/webgpu/tint_cli/core/string/ustring.h` (the shim `core/templates/vector.h` now includes the ustring shim) so a **fresh** worktree can build the build-time `tint_convert_cli` host tool (`spirv_preprocess.cpp`/`.h` need `os.h`, `ustring.h` and `String`); `0004` grew 891,250 → 893,686 B |
-| `0005-engine-renderer-patches` | 160 | engine/renderer/editor patches the driver needs: batching (`batch_instance_index`), shader container format override, driver traits, GDScript native-call hooks, export window, WGSL shader baker plugin, frame profiler, **white-box PCK encryption** (`core_builders.py` table network, `FileAccessEncrypted::open_and_parse_keystream`, pack loader keystream branches), icons/splash. Forward+: HTML5 Fast accepts `forward_plus`; cluster builder renders with plain atomics and a real colour attachment (`USE_ATTACHMENT` variant) when side-effect-only passes are unsupported; scene shader identity subgroup macros + `NO_IMAGE_ATOMICS`; FSR1/FSR2 fp16 variant gating; FSR2 WebGPU paths (B10G11R11→RGBA16F via the driver, no image atomics, no-subgroup SPD, rgba16f output); FSR1 upscales through a storage-capable intermediate; SDFGI enabled on WebGPU (RGBA16F light/probe storage+sample textures, dummy occlusion binding with occlusion disabled, integer voxel-GI default + GI binding pin, colour-framebuffer SDF pipeline with an explicit pass); volumetric-fog dead binding removed; TAA previous-velocity buffer uses RGBA16F on WebGPU (RG16F has no storage format). **pmndrs milestone 1**: raw-WGSL RenderingDevice API (`WGSLUniform`/`WGSLShaderData`, `RenderingDevice::shader_create_from_wgsl()`, shared private `_shader_register()`, default-failing non-pure `RenderingDeviceDriver::shader_create_from_wgsl()`, `SUPPORTS_RAW_WGSL_COMPUTE` feature), the `RendererRD::PmndrsSpatial` spatial upscaler (EASU+RCAS WGSL vendored from pmndrs/upscaler v0.6.0 commit `f6e52098…`, new `effects/pmndrs_upscaler*` files) and the **first-class pmndrs scaling mode** (`Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL` / `RenderingServer.VIEWPORT_SCALING_3D_MODE_PMNDRS_SPATIAL` = 6, appended after `SCALING_3D_MODE_NEAREST` so old values are unchanged, `*_MAX` = 7; `rendering/scaling_3d/mode` hint `pmndrs (Spatial - Fast):6`; enum docs in `doc/classes/{Viewport,RenderingServer}.xml`; Forward+-only guard + spatial fallback semantics in `renderer_viewport.cpp`; mode-6 → PmndrsSpatial selection with FSR1 fallback in `renderer_scene_render_rd.cpp`; the old `rendering/scaling_3d/pmndrs_spatial` bool was removed. **HTML5 threads fix (2026-11-28)**: `renderer_compositor_rd.h` `can_create_resources_async()` returns false under `WEBGPU_ENABLED`, so texture/buffer creation during threaded scene loading is queued to the render/main thread instead of running emdawnwebgpu on a pthread (which failed with "Cannot read properties of undefined (reading 'createTexture')"). Layer list is 160 paths: the 156 above + the three SDFGI completeness files `environment/gi.h`, `shaders/environment/gi.glsl`, `shaders/environment/sdfgi_integrate.glsl` + `renderer_compositor_rd.h` for the threads fix; the M2 temporal entries were removed by the revert) |
+| `0003-web-html5-fast-export` | 17 | "HTML5 Fast" export platform + web platform hooks (detect.py, js/engine, display server, export options). **Web occlusion culling enabled (2026-11-28)**: overrides upstream's `detect.py` `module_raycast_enabled: False` to `True` so the `raycast`/Embree CPU culler is compiled into web builds and `rendering/occlusion_culling/use_occlusion_culling` is honoured (upstream disables it for memory reasons, GH-70621 / commit `8c40edf8c0`; cost ≈+1.18 MB wasm + Embree memory; remove the override to return to the upstream stub + build-time warning). **HTML5 threads fix (2026-11-28)**: `env["threads"]` restored to upstream's config (`-pthread` in CCFLAGS/LINKFLAGS, `-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||8\"`, `-sMAXIMUM_MEMORY=2048MB`; the legacy `-sUSE_PTHREADS`/`-sPTHREAD_POOL_SIZE=0` scheme had wedged threaded startup). **2026-11-29 Safari fix**: `platform/web/js/engine/engine.js` also requests `maxStorageBuffersIn{Vertex,Fragment}Stage` / `maxStorageTexturesIn{Vertex,Fragment}Stage` alongside the legacy aggregate limits; Safari validates the per-stage values (defaults 8/4) even though the adapter's aggregate limit is 44, so Forward+ pipeline layouts with 9 storage buffers per stage are invalid without them; `0003` is **46,620 B** |
+| `0004-webgpu-driver` | 34 | komm64/4.7 WebGPU driver (MIT) rebased onto 4.8: `buffer_flush(used_size)`, `buffer_map_ready`, `buffer_create_with_data`, readback/upload conversion, layered copy/initialize, per-stage SPIR-V version; push-constant ring (8 MB), sRGB view siblings, per-frame debug counters and the `rendering/webgpu/*` diagnostic settings. Forward+ additions: compute-pass usage-scope splitting (per-subresource writable+read conflicts), Tint-risk pre-scan/`OpBitcast` rewrite in `spirv_preprocess`, storage-texture format table (`rgb10a2unorm/uint`, integer 8-bit, B10G11R11→RGBA16F promotion + `rg11b10ufloat` WGSL rewrite), WGSL component-driven sample types, physical-format texture views, dimension/sample-type-correct fallback views, `depth32float-stencil8` feature gating, fragment-stage `read_write` storage buffers, unused-colour-target handling, non-negative LOD clamps; per-binding required sampler type map (combined sampler+texture layouts) so NonFiltering MSAA/depth samplers are always satisfied, in both bind-group creation and cross-shader rebinds; **real comparison samplers** (`enable_compare`) are tracked and bound as-is instead of the `Less` dummy (2026-11-28 fix: the substitution inverted Godot's reverse-Z shadow comparison, leaving dynamic objects unlit in lightmapped Forward+ scenes). **Raw-WGSL compute path** (pmndrs milestone 1): `set_code_from_wgsl_compute()` container factory (fills reflection + per-stage WGSL, mechanically rewrites authored `@binding(N)` → `@binding(2*N)`, checks reflection↔WGSL pairs), and `_shader_build()` recognises the raw-stage marker (WGSL present, SPIR-V empty) and skips the Tint-output WGSL rewrites for it. **4.8-rc1 host-build fix (2026-11-28)**: added standalone shims `drivers/webgpu/tint_cli/core/os/os.h` + `drivers/webgpu/tint_cli/core/string/ustring.h` (the shim `core/templates/vector.h` now includes the ustring shim) so a **fresh** worktree can build the build-time `tint_convert_cli` host tool (`spirv_preprocess.cpp`/`.h` need `os.h`, `ustring.h` and `String`); `0004` grew 891,250 → 893,686 B, and the 2026-11-28 comparison-sampler fix took it to **894,675 B** |
+| `0005-engine-renderer-patches` | 160 | engine/renderer/editor patches the driver needs: batching (`batch_instance_index`), shader container format override, driver traits, GDScript native-call hooks, export window, WGSL shader baker plugin, frame profiler, **white-box PCK encryption** (`core_builders.py` table network, `FileAccessEncrypted::open_and_parse_keystream`, pack loader keystream branches), icons/splash. Forward+: HTML5 Fast accepts `forward_plus`; cluster builder renders with plain atomics and a real colour attachment (`USE_ATTACHMENT` variant) when side-effect-only passes are unsupported; scene shader identity subgroup macros + `NO_IMAGE_ATOMICS`; FSR1/FSR2 fp16 variant gating; FSR2 WebGPU paths (B10G11R11→RGBA16F via the driver, no image atomics, no-subgroup SPD, rgba16f output); FSR1 upscales through a storage-capable intermediate; SDFGI enabled on WebGPU (RGBA16F light/probe storage+sample textures, dummy occlusion binding with occlusion disabled, integer voxel-GI default + GI binding pin, colour-framebuffer SDF pipeline with an explicit pass); volumetric-fog dead binding removed; TAA previous-velocity buffer uses RGBA16F on WebGPU (RG16F has no storage format). **pmndrs milestone 1**: raw-WGSL RenderingDevice API (`WGSLUniform`/`WGSLShaderData`, `RenderingDevice::shader_create_from_wgsl()`, shared private `_shader_register()`, default-failing non-pure `RenderingDeviceDriver::shader_create_from_wgsl()`, `SUPPORTS_RAW_WGSL_COMPUTE` feature), the `RendererRD::PmndrsSpatial` spatial upscaler (EASU+RCAS WGSL vendored from pmndrs/upscaler v0.6.0 commit `f6e52098…`, new `effects/pmndrs_upscaler*` files) and the **first-class pmndrs scaling mode** (`Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL` / `RenderingServer.VIEWPORT_SCALING_3D_MODE_PMNDRS_SPATIAL` = 6, appended after `SCALING_3D_MODE_NEAREST` so old values are unchanged, `*_MAX` = 7; `rendering/scaling_3d/mode` hint `pmndrs (Spatial - Fast):6`; enum docs in `doc/classes/{Viewport,RenderingServer}.xml`; Forward+-only guard + spatial fallback semantics in `renderer_viewport.cpp`; mode-6 → PmndrsSpatial selection with FSR1 fallback in `renderer_scene_render_rd.cpp`; the old `rendering/scaling_3d/pmndrs_spatial` bool was removed. **HTML5 threads fix (2026-11-28)**: `renderer_compositor_rd.h` `can_create_resources_async()` returns false under `WEBGPU_ENABLED`, so texture/buffer creation during threaded scene loading is queued to the render/main thread instead of running emdawnwebgpu on a pthread (which failed with "Cannot read properties of undefined (reading 'createTexture')"). Layer list is 160 paths: the 156 above + the three SDFGI completeness files `environment/gi.h`, `shaders/environment/gi.glsl`, `shaders/environment/sdfgi_integrate.glsl` + `renderer_compositor_rd.h` for the threads fix; the M2 temporal entries were removed by the revert). **2026-11-29 Safari fix**: `renderer_compositor_rd.cpp` lowers the clustered texture gate from 48 to 44 sampled textures per stage so Apple WebGPU (Safari) selects Forward+ instead of the Mobile fallback; `0005` is **5,942,821 B** |
 | `0006-thirdparty-vendored` | 1217 | vendored Tint + SPIRV-Tools for the export-time SPIR-V→WGSL bake |
-| `0007-tools-fixtures-docs` | 251 | tools/ (grit_build.py, toolchain provisioning), test_project/, docs, webgpu notes/tests, SPIR-V fixtures |
+| `0007-tools-fixtures-docs` | 251 | tools/ (grit_build.py, toolchain provisioning), test_project/, docs, webgpu notes/tests, SPIR-V fixtures. **2026-11-28 packaging fix**: `grit_build.py` keeps the plain (threaded) and `.nothreads.` template spellings apart and selects the one the export asked for (a `threads=no` export could silently package a stale threaded/other-project template); `0007` is now **3,542,292 B** |
 | `0099-misc` | 19 | remaining touched files |
 
 Binary assets are included (`git diff --binary`): Fast Godot app icon
@@ -287,6 +303,29 @@ latent fresh `tint_convert_cli` build failure. Round-trip on a pristine
 `7c97c29779` reproduces all 8 patches byte-identically. See
 `WEBGPU_HANDOFF.md`.
 
+**Late fixes (2026-11-28 18:31, commit `ac4e214f066`).** `0004` fixes the
+shadow comparison sampler: samplers created with `enable_compare` are bound
+as-is instead of being replaced by the `Less` dummy, whose substitution had
+inverted Godot's reverse-Z shadow comparison and left dynamic objects unlit in
+lightmapped Forward+ scenes. `0007` fixes template packaging (threaded vs
+`.nothreads.` spellings no longer collapse in `grit_build.py`). Sizes after the
+regeneration: `0004` **894,675 B**, `0007` **3,542,292 B**, 1,790 layer paths.
+The site was later re-exported with the fix and the Safari fixes (threads=yes +
+shader_baker, 2026-11-28 23:54); the staged web-template zips are still the
+12:36 artifacts (rebuild pending; see `WEBGPU_HANDOFF.md`).
+
+**Safari support (2026-11-29).** `0005` lowers the clustered renderer's
+per-stage sampled-texture gate from 48 to 44 (Apple WebGPU/Safari reports 44;
+Chrome/Dawn reports 48), and `0003` makes `engine.js` request the 2025+ per-stage
+storage limits (`maxStorageBuffersIn{Vertex,Fragment}Stage`,
+`maxStorageTexturesIn{Vertex,Fragment}Stage`) in addition to the legacy
+aggregate names — Safari validates those defaults (8/4), so Forward+ pipeline
+layouts with 9 storage buffers per stage were rejected as invalid. Validated
+configuration: Forward+ web method, threads=yes + shader_baker, TPS demo
+defaults bilinear scaling / no AA / LightmapGI; owner-verified in Safari on the
+published site build. Chrome is unaffected. Threaded builds require COOP/COEP
+hosting; baking grows the TPS pck to 987,140,736 B. See `WEBGPU_HANDOFF.md`.
+
 ## Known gaps
 
 - Push-constant ring flush path is mitigated (8 MB ring) but not structurally
@@ -340,5 +379,12 @@ latent fresh `tint_convert_cli` build failure. Round-trip on a pristine
   URL**, so their first-use toolchain bootstrap fails now; reinstall from the
   tag-free build (`9499ffae…`, editor built 13:24:38) or repoint the embedded
   provisioner at the branch URL. Existing toolchains keep working.
+- **Safari support (2026-11-29)**: Forward+ on Safari requires the 44-texture
+  clustered gate (`0005`) and the per-stage storage-limit requests in
+  `engine.js` (`0003`). The validated TPS configuration is threads=yes +
+  shader_baker with bilinear scaling, no AA and LightmapGI (owner-verified);
+  threaded builds need COOP/COEP hosting and the baked pck is larger
+  (987 MB). A post-fix Chrome regression run is still to be recorded. See
+  `WEBGPU_HANDOFF.md`.
 - The stock editor-side CFB writer is reused for encrypted packs; the runtime
   only needs the keystream decoder (see the handoff).
