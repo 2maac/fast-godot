@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..d32adfcec0d
+index 00000000000..26d717f28a8
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,10693 @@
+@@ -0,0 +1,10783 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2091,6 +2091,7 @@ index 00000000000..d32adfcec0d
 +#include "spirv_to_wgsl.h"
 +
 +#include "core/config/project_settings.h"
++#include "core/debugger/frame_profile.h"
 +#include "core/io/dir_access.h"
 +#include "core/io/file_access.h"
 +#include "core/templates/hash_map.h"
@@ -2288,6 +2289,10 @@ index 00000000000..d32adfcec0d
 +// samplers and bind them as-is.
 +static HashSet<uint64_t> _wgpu_comparison_samplers;
 +static uint32_t _spv_to_wgsl_cache_misses = 0;
++// Tint milliseconds spent in the current frame, folded into perf.frame_tint_ms at
++// the next begin_segment() (the WGSL cache helper is a free function, so it cannot
++// touch the driver's perf member directly).
++static double _frame_tint_ms = 0;
 +
 +// Cumulative shader/pipeline creation cost, reported in the [PERF] log line.
 +// Timed with performance.now(), which is what the startup cost is measured in.
@@ -2446,6 +2451,7 @@ index 00000000000..d32adfcec0d
 +	char *wgsl_str = _translate_spirv_to_wgsl(p_spv_ptr, p_spv_size);
 +	const double tint_ms = emscripten_get_now() - tint_start;
 +	_creation_stats.tint_ms += tint_ms;
++	_frame_tint_ms += tint_ms;
 +	print_verbose(vformat("WebGPU: Tint translated SPIR-V %016x (%d bytes) in %.1f ms", spv_hash, p_spv_size, tint_ms));
 +
 +	if (wgsl_str) {
@@ -2535,6 +2541,10 @@ index 00000000000..d32adfcec0d
 +	// first-instance draw paths (they are a 4.7-era engine merge on 4.8).
 +	GLOBAL_DEF("rendering/webgpu/disable_batching", false);
 +	GLOBAL_DEF("rendering/webgpu/debug_frames", false);
++	// Log a `[HITCH]` line for every frame slower than this many milliseconds.
++	// 0 disables it. Diagnostic only; the per-second [PERF] line always reports
++	// the window's worst frame and 20/40 ms drop counts.
++	GLOBAL_DEF("rendering/webgpu/hitch_log_ms", 0);
 +}
 +
 +RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
@@ -3142,6 +3152,7 @@ index 00000000000..d32adfcec0d
 +// =============================================================================
 +
 +RDD::BufferID RenderingDeviceDriverWebGPU::buffer_create(uint64_t p_size, BitField<BufferUsageBits> p_usage, MemoryAllocationType p_allocation_type, uint64_t p_frames_drawn) {
++	FrameProf::bump(FrameProf::COUNTER_BUFFER_CREATE);
 +	WGBuffer *buf = new WGBuffer();
 +
 +	// WebGPU buffer sizes must be a multiple of 4.
@@ -3943,6 +3954,7 @@ index 00000000000..d32adfcec0d
 +}
 +
 +RDD::TextureID RenderingDeviceDriverWebGPU::texture_create(const TextureFormat &p_format, const TextureView &p_view) {
++	FrameProf::bump(FrameProf::COUNTER_TEXTURE_CREATE);
 +	WGTexture *tex = new WGTexture();
 +
 +	tex->format = _data_format_to_wgpu(p_format.format);
@@ -5515,6 +5527,7 @@ index 00000000000..d32adfcec0d
 +}
 +
 +Error RenderingDeviceDriverWebGPU::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
++	FrameProf::bump(FrameProf::COUNTER_SUBMIT);
 +	// Submit all command buffers.
 +	LocalVector<WGPUCommandBuffer> wgpu_cmd_buffers;
 +	for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
@@ -6762,6 +6775,8 @@ index 00000000000..d32adfcec0d
 +		mod_desc.label = { _mod_label_cs.get_data(), WGPU_STRLEN };
 +
 +		WGPUShaderModule mod = wgpuDeviceCreateShaderModule(device, &mod_desc);
++		perf.frame_shader_modules++;
++		FrameProf::bump(FrameProf::COUNTER_SHADER_MODULE);
 +
 +
 +		// Scan WGSL for texture dimension declarations so the BGL uses the right viewDimension.
@@ -7876,6 +7891,8 @@ index 00000000000..d32adfcec0d
 +}
 +
 +RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<BoundUniform> p_uniforms, ShaderID p_shader, uint32_t p_set_index, int p_linear_pool_index) {
++	perf.frame_bind_groups++;
++	FrameProf::bump(FrameProf::COUNTER_BIND_GROUP);
 +	WGShader *shader = (WGShader *)(p_shader.id);
 +	ERR_FAIL_NULL_V(shader, UniformSetID());
 +	ERR_FAIL_COND_V(!_shader_ensure_built(shader), UniformSetID());
@@ -9836,6 +9853,7 @@ index 00000000000..d32adfcec0d
 +		// Submitted data is frozen by queue ordering; the ring can be reused.
 +		push_constant_ring_offset = 0;
 +		perf.ring_pass_flushes++;
++		perf.frame_ring_flushes++;
 +		_dbg_pass_flush++;
 +	}
 +	push_constant_pass_start_offset = push_constant_ring_offset;
@@ -9862,6 +9880,7 @@ index 00000000000..d32adfcec0d
 +		// This guarantees earlier work in the submitted command buffer sees correct push
 +		// constant values (wgpuQueueWriteBuffer is ordered-before submit).
 +		perf.ring_overflows++;
++		perf.frame_ring_overflows++;
 +		_dbg_ringof++;
 +		// LAST-RESORT fallback. Ring flushes normally happen between passes (see
 +		// _ring_pass_boundary), so reaching this means a single pass needs more
@@ -10183,6 +10202,8 @@ index 00000000000..d32adfcec0d
 +	_refresh_depth_float_copies(cmd);
 +
 +	perf.render_passes++;
++	perf.frame_render_passes++;
++	FrameProf::bump(FrameProf::COUNTER_PASS);
 +	_dbg_passes++;
 +	// Count color attachments that resolve in this pass (MSAA path health check).
 +	if (rp->subpasses.size() > 0) {
@@ -10861,6 +10882,8 @@ index 00000000000..d32adfcec0d
 +	}
 +
 +	perf.draw_calls++;
++	perf.frame_draw_calls++;
++	FrameProf::bump(FrameProf::COUNTER_DRAW);
 +	_dbg_draws++;
 +	if (p_first_instance > 0) {
 +		perf.first_instance_draws++;
@@ -10886,6 +10909,8 @@ index 00000000000..d32adfcec0d
 +	}
 +
 +	perf.draw_calls++;
++	perf.frame_draw_calls++;
++	FrameProf::bump(FrameProf::COUNTER_DRAW);
 +	_dbg_draws++;
 +	if (p_first_instance > 0) {
 +		perf.first_instance_draws++;
@@ -11135,6 +11160,7 @@ index 00000000000..d32adfcec0d
 +		VectorView<PipelineSpecializationConstant> p_constants,
 +		ShaderStage p_stage) {
 +	_creation_stats.spec_modules++;
++	perf.frame_spec_modules++;
 +	WGScopedMs timer(_creation_stats.spec_ms);
 +	PackedByteArray patched = _patch_spirv_spec_constants(p_spirv, p_constants);
 +
@@ -11301,6 +11327,8 @@ index 00000000000..d32adfcec0d
 +	desc.label = { _spec_label_cs.get_data(), WGPU_STRLEN };
 +
 +	WGPUShaderModule mod = wgpuDeviceCreateShaderModule(device, &desc);
++	perf.frame_shader_modules++;
++	FrameProf::bump(FrameProf::COUNTER_SHADER_MODULE);
 +	free(wgsl_str);
 +
 +	return mod;
@@ -11323,6 +11351,8 @@ index 00000000000..d32adfcec0d
 +	ERR_FAIL_COND_V(!shader, PipelineID());
 +	ERR_FAIL_COND_V(!_shader_ensure_built(shader), PipelineID());
 +	_creation_stats.render_pipelines++;
++	perf.frame_pipelines++;
++	FrameProf::bump(FrameProf::COUNTER_PIPELINE);
 +	WGScopedMs timer(_creation_stats.render_pipeline_ms);
 +	WGVertexFormat *vf = p_vertex_format.id ? (WGVertexFormat *)(p_vertex_format.id) : nullptr;
 +	WGRenderPass *rp = (WGRenderPass *)(p_render_pass.id);
@@ -12112,6 +12142,8 @@ index 00000000000..d32adfcec0d
 +	ERR_FAIL_COND_V(!shader, PipelineID());
 +	ERR_FAIL_COND_V(!_shader_ensure_built(shader), PipelineID());
 +	_creation_stats.compute_pipelines++;
++	perf.frame_pipelines++;
++	FrameProf::bump(FrameProf::COUNTER_PIPELINE);
 +	WGScopedMs timer(_creation_stats.compute_pipeline_ms);
 +	ERR_FAIL_COND_V_MSG(!shader->stage_modules[SHADER_STAGE_COMPUTE], PipelineID(),
 +			"WebGPU: compute_pipeline_create called with a shader that has no compute stage.");
@@ -12438,12 +12470,66 @@ index 00000000000..d32adfcec0d
 +	// Performance counter tracking (always-on, 1 log/sec is negligible overhead).
 +	perf.frames_since_log++;
 +	double now = EM_ASM_DOUBLE({ return performance.now(); });
++
++	// Wall-clock frame time since the previous segment. In the browser this is
++	// what the user feels (vsync wait included), so it catches hitches that the
++	// 1 s FPS average hides. Also attribute the frame that just ended to the GPU
++	// churn it caused, and log frames over `rendering/webgpu/hitch_log_ms`.
++	perf.frame_tint_ms = _frame_tint_ms;
++	_frame_tint_ms = 0.0;
++	if (perf.last_segment_time > 0) {
++		const double frame_ms = now - perf.last_segment_time;
++		perf.frame_time_sum_ms += frame_ms;
++		perf.frame_time_count++;
++		if (frame_ms > perf.max_frame_ms) {
++			perf.max_frame_ms = frame_ms;
++		}
++		if (frame_ms > 20.0) {
++			perf.frames_over_20ms++;
++		}
++		if (frame_ms > 40.0) {
++			perf.frames_over_40ms++;
++		}
++		static double hitch_log_ms = -1.0;
++		if (hitch_log_ms < 0.0) {
++			hitch_log_ms = (double)(int)GLOBAL_GET("rendering/webgpu/hitch_log_ms");
++		}
++		if (hitch_log_ms > 0.0 && frame_ms >= hitch_log_ms) {
++			EM_ASM({
++				console.log('[HITCH] f=' + $0 + ' dt=' + $1.toFixed(1) + 'ms pso=+' + $2 + ' specmod=+' + $3 +
++					' mod=+' + $4 + ' bg=+' + $5 + ' passes=' + $6 + ' draws=' + $7 +
++					' tint=+' + $8.toFixed(1) + 'ms ringOF=+' + $9 + ' passFlush=+' + $10 +
++					' at=' + performance.now().toFixed(0));
++			}, (int)p_frame_index, frame_ms, (int)perf.frame_pipelines, (int)perf.frame_spec_modules,
++					(int)perf.frame_shader_modules, (int)perf.frame_bind_groups, (int)perf.frame_render_passes,
++					(int)perf.frame_draw_calls, perf.frame_tint_ms, (int)perf.frame_ring_overflows,
++					(int)perf.frame_ring_flushes);
++		}
++	}
++	perf.last_segment_time = now;
++	perf.reset_frame_churn();
++
 +	if (perf.last_log_time == 0) {
 +		perf.last_log_time = now;
 +	} else if (now - perf.last_log_time >= 1000.0) {
 +		double elapsed = (now - perf.last_log_time) / 1000.0;
 +		uint32_t fps = (uint32_t)(perf.frames_since_log / elapsed);
 +		uint32_t f = perf.frames_since_log > 0 ? perf.frames_since_log : 1;
++		// Hoist everything into locals: EM_ASM's C++ argument helper cannot form
++		// __typeof__ over non-static data member expressions.
++		const int draws_per_frame = (int)(perf.draw_calls / f);
++		const int setbg_per_frame = (int)(perf.set_bind_group_calls / f);
++		const int pc_per_frame = (int)(perf.push_constant_writes / f);
++		const int rp_per_frame = (int)(perf.render_passes / f);
++		const int setvb_per_frame = (int)(perf.set_vertex_buffer_calls / f);
++		const int fi_per_frame = (int)(perf.first_instance_draws / f);
++		const int ringof_per_frame = (int)(perf.ring_overflows / f);
++		const int depth_copies_now = (int)perf.depth_copies;
++		const int frames_now = (int)f;
++		const double max_frame_ms = perf.max_frame_ms;
++		const double avg_frame_ms = perf.frame_time_count > 0 ? perf.frame_time_sum_ms / double(perf.frame_time_count) : 0.0;
++		const int frames_over_20ms = (int)perf.frames_over_20ms;
++		const int frames_over_40ms = (int)perf.frames_over_40ms;
 +		EM_ASM({
 +			console.log('[PERF] fps=' + $0 +
 +				' draws/f=' + $1 +
@@ -12453,11 +12539,14 @@ index 00000000000..d32adfcec0d
 +				' SetVB/f=' + $5 +
 +				' FI/f=' + $6 +
 +				' RingOF/f=' + $7 +
-+				' DepthCopy/f=' + ($8 / $9).toFixed(2));
-+		}, fps, perf.draw_calls / f, perf.set_bind_group_calls / f,
-+				perf.push_constant_writes / f, perf.render_passes / f,
-+				perf.set_vertex_buffer_calls / f, perf.first_instance_draws / f,
-+				perf.ring_overflows / f, perf.depth_copies, f);
++				' DepthCopy/f=' + ($8 / $9).toFixed(2) +
++				' frame_max=' + $10.toFixed(1) + 'ms avg=' + $11.toFixed(1) + 'ms' +
++				' hitch>20ms=' + $12 + '/s hitch>40ms=' + $13 + '/s');
++		}, fps, draws_per_frame, setbg_per_frame,
++				pc_per_frame, rp_per_frame,
++				setvb_per_frame, fi_per_frame,
++				ringof_per_frame, depth_copies_now, frames_now,
++				max_frame_ms, avg_frame_ms, frames_over_20ms, frames_over_40ms);
 +		const WGCreationStats &cs = _creation_stats;
 +		EM_ASM({
 +			console.log('[PERF] create: shaders=' + $0 + '/' + $12 + '/' + $1.toFixed(0) + 'ms tint=' + $2 + '/' + $3.toFixed(0) + 'ms baked=' + $13 + ' precompiled=' + $4 + ' disk=' + $11 +
@@ -12465,6 +12554,7 @@ index 00000000000..d32adfcec0d
 +		}, cs.shaders, cs.shader_ms, _spv_to_wgsl_cache_misses, cs.tint_ms, _spv_to_wgsl_precompiled_hits,
 +				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, _spv_to_wgsl_baked_hits, cs.override_pipelines);
 +		perf.reset();
++		perf.reset_frame_window();
 +		perf.frames_since_log = 0;
 +		perf.last_log_time = now;
 +	}
@@ -12747,10 +12837,10 @@ index 00000000000..d32adfcec0d
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..546fa9e1009
+index 00000000000..7c7dbcc2053
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,818 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -12822,6 +12912,45 @@ index 00000000000..546fa9e1009
 +		uint32_t depth_copies = 0;
 +		double last_log_time = 0;
 +		uint32_t frames_since_log = 0;
++
++		// Hitch hunting (see docs/WEBGPU_HANDOFF.md). `frame_*` counts how many
++		// GPU objects/churn operations happened in the frame that just ended
++		// (reset in begin_segment); the window statistics below cover wall-clock
++		// frame time since the last 1 s [PERF] log so a build's drops can be
++		// compared between renderers.
++		uint32_t frame_draw_calls = 0;
++		uint32_t frame_render_passes = 0;
++		uint32_t frame_bind_groups = 0;
++		uint32_t frame_pipelines = 0;
++		uint32_t frame_shader_modules = 0;
++		double frame_tint_ms = 0;
++		uint32_t frame_spec_modules = 0;
++		uint32_t frame_ring_overflows = 0;
++		uint32_t frame_ring_flushes = 0;
++		double last_segment_time = 0;
++		double max_frame_ms = 0;
++		double frame_time_sum_ms = 0;
++		uint32_t frame_time_count = 0;
++		uint32_t frames_over_20ms = 0;
++		uint32_t frames_over_40ms = 0;
++		void reset_frame_churn() {
++			frame_draw_calls = 0;
++			frame_render_passes = 0;
++			frame_bind_groups = 0;
++			frame_pipelines = 0;
++			frame_shader_modules = 0;
++			frame_tint_ms = 0;
++			frame_spec_modules = 0;
++			frame_ring_overflows = 0;
++			frame_ring_flushes = 0;
++		}
++		void reset_frame_window() {
++			max_frame_ms = 0;
++			frame_time_sum_ms = 0;
++			frame_time_count = 0;
++			frames_over_20ms = 0;
++			frames_over_40ms = 0;
++		}
 +		void reset() {
 +			draw_calls = 0;
 +			set_bind_group_calls = 0;

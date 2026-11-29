@@ -3505,7 +3505,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..a5053311bd6 100644
+index a1352e6d670..a3bdd1b9865 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -3594,7 +3594,7 @@ index a1352e6d670..a5053311bd6 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +4986,20 @@ bool Main::iteration() {
+@@ -4969,6 +4986,27 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -3607,6 +3607,13 @@ index a1352e6d670..a5053311bd6 100644
 +			frame_profile_checked = true;
 +			if (!OS::get_singleton()->get_environment("GODOT_FRAME_PROFILE").is_empty()) {
 +				FrameProf::enabled = true;
++			} else {
++				// Web builds have no command line/environment, so a project setting
++				// enables the profiler there (diagnostic exports only).
++				ProjectSettings *ps = ProjectSettings::get_singleton();
++				if (ps && ps->has_setting("debug/settings/frame_profile") && bool(ps->get_setting("debug/settings/frame_profile"))) {
++					FrameProf::enabled = true;
++				}
 +			}
 +		}
 +	}
@@ -3615,7 +3622,7 @@ index a1352e6d670..a5053311bd6 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5128,7 @@ bool Main::iteration() {
+@@ -5097,6 +5135,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -3623,7 +3630,7 @@ index a1352e6d670..a5053311bd6 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5151,11 @@ bool Main::iteration() {
+@@ -5119,8 +5158,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -3635,7 +3642,7 @@ index a1352e6d670..a5053311bd6 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5181,12 @@ bool Main::iteration() {
+@@ -5146,6 +5188,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -3648,7 +3655,7 @@ index a1352e6d670..a5053311bd6 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5201,40 @@ bool Main::iteration() {
+@@ -5160,6 +5208,40 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();

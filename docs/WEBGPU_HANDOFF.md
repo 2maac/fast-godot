@@ -262,7 +262,7 @@ already have a toolchain are unaffected).
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), above the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` **50,217 B**, `0004` **915,851 B**, `0005` **5,957,901 B**, `0006` 15,133,768 B, `0007` **3,543,479 B**, `0099` 29,738 B (`0003`/`0004` after the 2026-11-29 web-export bake-renderer guard; `0004` also after the requirement-gate update and the 2026-11-29 Forward Mobile override-bake + ubershader-gate change; `0007` after the same round, which added the status banner to `webgpu/notes/precompile_specialized_to_wgsl.md`); 1,792 layer paths total (`0004` 34, `0005` 162) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), above the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` **50,217 B**, `0004` **921,344 B**, `0005` **5,958,274 B**, `0006` 15,133,768 B, `0007` **3,543,479 B**, `0099` 29,738 B (`0003`/`0004` after the 2026-11-29 web-export bake-renderer guard; `0004` also after the requirement-gate update and the 2026-11-29 Forward Mobile override-bake + ubershader-gate change; `0007` after the same round, which added the status banner to `webgpu/notes/precompile_specialized_to_wgsl.md`); 1,792 layer paths total (`0004` 34, `0005` 162) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
 | build worktree | **`/tmp/godot48-rc1`** — detached at upstream `7c97c297793` with the whole stack applied as working-tree changes (**1,790 layer-tracked changed paths = the 1,790 layer-listed paths**; 161 modified / 1,615 added / 12 deleted / 2 added-then-modified at the index level after `git add`; plus 5 untracked editor-regenerated `test_project/.godot` cache files that are not layer-listed and never enter `patches/`). The rebase was applied with `git apply --3way`; the patch stack was regenerated from it 2026-11-28 ~12:30, so a fresh checkout of `7c97c29779` + `tools/apply.sh` reproduces it; on 2026-11-29 the Safari fixes and the requirement-gate changes were applied there and the stack was regenerated from it (1,792 paths). The old `/tmp/godot48` beta worktree (`port48` @ `582d619026`) is retained as history |
@@ -1852,6 +1852,71 @@ re-run; it is A plus C−B's ubershader cost, i.e. ≈135 s.) All three runs:
 - `WGPU_NO_OVERRIDE_BAKE=1` is bake-time only (editor environment); it does not
   affect the runtime.
 
+### WebGPU hitch diagnostics (2026-11-29)
+
+Opt-in instrumentation for "where do the pauses happen, and how does it compare
+with Forward+?" (added to patch `0004`/`0005`; off by default):
+- `[PERF] fps=...` gained `frame_max=<ms> avg=<ms> hitch>20ms=<n>/s
+  hitch>40ms=<n>/s` — wall-clock frame time between render segments, so a
+  single 500 ms stall is visible even though the 1 s FPS average stays at 60.
+- `[HITCH] f=<frame> dt=<ms> pso=+<n> specmod=+<n> mod=+<n> bg=+<n> passes=<n>
+  draws=<n> tint=+<ms> ringOF=+<n> passFlush=+<n>` for every frame slower than
+  `rendering/webgpu/hitch_log_ms` (0 = disabled). The counters attribute the
+  frame that just ended to render pipelines created (`pso`), specialized shader
+  modules (`specmod`), shader modules (`mod`), bind groups (`bg`), passes,
+  draws, Tint milliseconds (`tint`) and push-constant ring flushes/overflows.
+- `debug/settings/frame_profile=true` (project setting; web builds have no CLI)
+  enables the existing per-phase `[FRAME]` breakdown for frames over 40 ms
+  (`phys/proc/sync/scene_upd/particles/probes/viewports/canvas/end_frame/tail`
+  plus per-frame `tex`, `buf`, `bg`, `pso`, `mod`, `submit` counts). The phase
+  markers and the driver counters are now wired together (the driver previously
+  never bumped the FrameProf counters, so `[FRAME]` always printed zeros).
+
+**Measured with the instrumented TPS builds** (Chrome for Testing 158 /
+WebGPU-Dawn-Metal, headless single-process, same walk-around harness that clicks
+PLAY and walks/fires for ~2 min; the builds differ only in renderer — both
+nothreads, both baked by the current stack):
+- Forward Mobile: the override bake holds — `spec_modules=0`, `tint=1/79 ms`,
+  506 pipeline-constant specializations at load; steady-state gameplay is
+  59-60 fps, `frame_max` 19-21 ms, with **no** `[HITCH]` over 40 ms after the
+  first ~2 s. The first seconds after the level appears contain the remaining
+  stalls: 490 ms frame in `viewports` with **no** engine churn (browser-side
+  first-use pipeline/shader compile), 355 ms (`pso=+1`), 46 ms (`pso=+33`),
+  69 ms. Load/menu hitches: 863 ms (`pso=67 mod=92 tint=79 ms`), 238 ms
+  (`pso=189 mod=82`), and the level-load frame 3.85 s (`probes` 2.0 s +
+  `end_frame` 1.8 s, `pso=143`).
+- Forward+ (web export with a *partial* bake cache in this test: 194 of 1558
+  requested stages baked): much heavier load — one 22.3 s frame
+  (`tint=8.9 s`, `specmod=+396`, `mod=+622`, `pso=+213`), then gameplay at
+  59-60 fps whose first-second stalls are runtime Tint/specialized-module
+  creation (392 ms and 427 ms frames with `tint≈270 ms`, `specmod=+4/+36`)
+  rather than browser pipeline compiles. A fully baked Forward+ PCK removes
+  those Tint stalls and leaves only the same browser-side pipeline compiles as
+  Forward Mobile.
+
+**Conclusion.** With the override bake in place, the remaining user-visible
+pauses are browser-side pipeline compilation at first use of a new
+material/instance specialization (350-500 ms per pipeline in Chrome/Metal;
+Safari's per-pipeline cost is 50-130 ms but it creates more of them), plus the
+level-load probe/GPU-sync phases. Engine-side Tint/specialized-module work is
+gone for baked Forward Mobile (`spec_modules=0`). Forward+ as exported in this
+test still pays runtime Tint because its bake cache was incomplete — that is
+the pre-existing bake-coverage issue, not a renderer difference.
+
+**Diagnostic builds served from the live site** (2026-11-29): the same threaded
+baked configuration as the published site plus the two diagnostic settings, at
+`/diag-mobile/index.html` and `/diag-fp/index.html` (landing page `/diag.html`);
+they log the lines above to the console. Remaining fix candidates for the
+browser-side pipeline compiles: (a) prewarm the per-material/per-instance
+pipelines during the loading screen (the engine already has the surface-cache
+prewarm path, which currently only compiles ubershader variants), (b) create
+pipelines with `wgpuDeviceCreateRenderPipelineAsync` (available in the
+emdawnwebgpu port) and draw the baked ubershader variant until the specialized
+pipeline is ready, so compilation happens off-frame, and/or (c) move
+instance-dependent specialization bits (multimesh flags, light/projector/decal
+counts) into the ubershader-style push-constant path so they stop creating new
+pipeline permutations during gameplay.
+
 ## Open issues / next steps
 
 1. ~~**MSAA flicker**~~ — **RESOLVED** (see the section above). Root cause was
@@ -2038,6 +2103,11 @@ re-run; it is A plus C−B's ubershader cost, i.e. ≈135 s.) All three runs:
 ## Practical notes
 
 - **Web pointer lock (2026-11-29)**: on the threaded web build, capture requested from GDScript can land outside the user gesture and be rejected. The TPS demo now installs a DOM-level helper (`window.__tpsMouseCapture`) that calls `canvas.requestPointerLock()` from the real `mousedown`/`keydown` event; set `want=true` while gameplay wants the lock and `false` in menus. Test with **headed** Chrome/Safari — headless Chrome does not support pointer lock at all, and `--enable-unsafe-webgpu` is unsupported on Chrome 158 (drop it).
+- **Hitch diagnostics (2026-11-29)**: `[PERF] fps` reports `frame_max`/`avg`/
+  `hitch>20ms`/`hitch>40ms`; set `rendering/webgpu/hitch_log_ms=40` in the
+  project and `debug/settings/frame_profile=true` to get `[HITCH]` attribution
+  lines and the per-phase `[FRAME]` breakdown (web has no CLI flags, so project
+  settings are the switch — diagnostic builds only, the settings default off).
 - **Shader-bake specialization overrides (2026-11-29)**: the WebGPU shader
   baker now bakes WGSL with `@id(N) override` declarations (the driver passes
   the pipeline's specialization as WebGPU pipeline constants) and marks the
