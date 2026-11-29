@@ -1702,6 +1702,10 @@ shows a "Click to capture the mouse" hint while
 `Input.get_mouse_mode() != MOUSE_MODE_CAPTURED` (Esc/tab-switch releases), and
 `_input` re-captures on the first press.
 
+The exact demo-side diff is archived in `docs/tps_web_pointer_lock.patch`
+(apply with `patch -p1` inside the demo project; it touches only
+`menu/menu.gd` and `player/player_input.gd`).
+
 **Verification (headed Chrome for Testing, CDP trusted input).**
 `requestPointerLock` now fires with `userActivation.isActive=true`; the lock is
 held through gameplay, `document.exitPointerLock()` releases it, and the next
