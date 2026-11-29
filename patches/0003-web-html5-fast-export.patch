@@ -254,7 +254,7 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..ed23fe70928 100644
+index 7b130205a65..6e22d52b993 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
 @@ -153,8 +153,13 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
@@ -316,7 +316,7 @@ index 7b130205a65..ed23fe70928 100644
  	return true;
  }
  
-@@ -413,6 +419,10 @@ String EditorExportPlatformWeb::get_name() const {
+@@ -413,6 +419,42 @@ String EditorExportPlatformWeb::get_name() const {
  	return "Web";
  }
  
@@ -324,14 +324,62 @@ index 7b130205a65..ed23fe70928 100644
 +	return "webgpu";
 +}
 +
++String EditorExportPlatformWeb::_get_shader_baker_mismatch(const EditorExportPreset *p_preset) const {
++	if (!bool(p_preset->get("shader_baker/enabled"))) {
++		return String();
++	}
++	// The web build's renderer is the project's `rendering/renderer/rendering_method.web`
++	// override (falling back to the base rendering method when the override is absent).
++	String target_renderer = p_preset->get_project_setting("rendering/renderer/rendering_method.web");
++	if (target_renderer.is_empty()) {
++		target_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
++	}
++	if (target_renderer != "forward_plus" && target_renderer != "mobile") {
++		// Non-RD (Compatibility/WebGL) web runtime: shader baking does not apply.
++		return String();
++	}
++	const String editor_renderer = OS::get_singleton()->get_current_rendering_method();
++	if (editor_renderer == target_renderer) {
++		return String();
++	}
++	if (editor_renderer == "gl_compatibility") {
++		return TTR("\"Shader Baker\" is not supported when the editor is using the Compatibility renderer.");
++	}
++	return vformat(TTR("The editor is using the \"%s\" renderer, but this web export will run the \"%s\" renderer. \"Shader Baker\" bakes the editor's renderer, so the exported PCK would not contain any \"%s\" core scene shaders and the build would compile (and hitch on) every one of them at runtime. Export with `--rendering-method %s`, or switch the editor to the \"%s\" renderer temporarily."),
++			editor_renderer, target_renderer, target_renderer, target_renderer, target_renderer);
++}
++
++String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
++	if (p_name == "shader_baker/enabled" && p_preset != nullptr) {
++		return _get_shader_baker_mismatch(p_preset);
++	}
++	return String();
++}
++
  String EditorExportPlatformWeb::get_os_name() const {
  	return "Web";
  }
+@@ -493,6 +535,15 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
+ 	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
+ 
++	// Fail loudly instead of shipping a silently mis-baked PCK: a mismatch here
++	// makes every scene shader of the target renderer compile at runtime.
++	const String shader_baker_mismatch = _get_shader_baker_mismatch(p_preset.ptr());
++	if (!shader_baker_mismatch.is_empty()) {
++		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), shader_baker_mismatch);
++		ERR_PRINT(shader_baker_mismatch);
++		return ERR_INVALID_PARAMETER;
++	}
++
+ 	const String custom_debug = p_preset->get("custom_template/debug");
+ 	const String custom_release = p_preset->get("custom_template/release");
+ 	const String custom_html = p_preset->get("html/custom_html_shell");
 diff --git a/platform/web/export/export_plugin.h b/platform/web/export/export_plugin.h
-index 11782c6d0be..c0261ac4368 100644
+index 11782c6d0be..670fc6b01fb 100644
 --- a/platform/web/export/export_plugin.h
 +++ b/platform/web/export/export_plugin.h
-@@ -120,6 +120,10 @@ public:
+@@ -120,6 +120,17 @@ public:
  
  	virtual String get_name() const override;
  	virtual String get_os_name() const override;
@@ -339,6 +387,13 @@ index 11782c6d0be..c0261ac4368 100644
 +	// `rendering_device/driver.web` override may not even exist (the native editor
 +	// drops unknown platform overrides when it saves project settings).
 +	virtual String get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const override;
++	// Returns a non-empty message when shader baking is enabled but the editor's
++	// current renderer differs from the renderer the web build will run. The
++	// shader baker compiles (and bakes WGSL for) the *active* renderer's shaders,
++	// so a mismatched bake silently ships a PCK without the target renderer's
++	// scene shaders and the build compiles every one of them at runtime.
++	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
++	String _get_shader_baker_mismatch(const EditorExportPreset *p_preset) const;
  	virtual Ref<Texture2D> get_logo() const override;
  
  	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug = false) const override;

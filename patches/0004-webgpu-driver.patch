@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..6465c356fb1
+index 00000000000..1b3838ccafa
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,10636 @@
+@@ -0,0 +1,10665 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -6064,6 +6064,35 @@ index 00000000000..6465c356fb1
 +	print_verbose(vformat("WebGPU: shader_create_from_container '%s' (%d stages, push_const_size=%d)", shader->name, (int)p_shader_container->shaders.size(), (int)shader_refl.push_constant_size));
 +
 +	String error_text;
++
++	// Warn once if scene shaders arrive without any baked WGSL: that means the PCK
++	// was baked for a different renderer than the one this build runs (the shader
++	// baker compiles the editor's active renderer), so every core scene shader is
++	// translated at runtime and the first draw of each new object hitches badly.
++	{
++		static int _dbg_scene_shader_count = 0;
++		static int _dbg_scene_shader_baked = 0;
++		static bool _dbg_baked_renderer_warned = false;
++		if (!_dbg_baked_renderer_warned && shader->name.begins_with("SceneForward")) {
++			bool any_baked = false;
++			for (int i = 0; i < (int)p_shader_container->shaders.size(); i++) {
++				if (!Ref<RenderingShaderContainerWebGPU>(p_shader_container)->get_stage_wgsl(i).is_empty()) {
++					any_baked = true;
++					break;
++				}
++			}
++			_dbg_scene_shader_count++;
++			if (any_baked) {
++				_dbg_scene_shader_baked++;
++			}
++			if (_dbg_scene_shader_count >= 16) {
++				_dbg_baked_renderer_warned = true;
++				if (_dbg_scene_shader_baked == 0) {
++					WARN_PRINT("WebGPU: the baked shader cache has no WGSL for this renderer; the build was probably exported while the editor was running a different renderer than the web build's rendering/renderer/rendering_method.web. Every core scene shader will be translated at runtime and the first draw of each new object will hitch. Re-export with `--rendering-method <web renderer>`.");
++				}
++			}
++		}
++	}
 +
 +	// Maps (set_index << 16 | binding) to the WGSL texture view dimension detected from Tint output.
 +	// Used so SAMPLER_WITH_TEXTURE and TEXTURE BGL entries get the correct viewDimension.

@@ -20353,18 +20353,18 @@ index 00000000000..e860dd492d4
 +sections_unfolded=PackedStringArray()
 diff --git a/test_project/.godot/editor/filesystem_cache10 b/test_project/.godot/editor/filesystem_cache10
 new file mode 100644
-index 00000000000..3a9ce0ca7ea
+index 00000000000..98cd8825f00
 --- /dev/null
 +++ b/test_project/.godot/editor/filesystem_cache10
 @@ -0,0 +1,8 @@
-+9cad1ddce9e5a63143ba340c9520626b
-+::res://::1795591679
-+export_presets.cfg::TextFile::-1::1795585825::0::1::::<><><>0<>0<><>::
-+main.gd::GDScript::4379827178616487604::1795591638::0::1::::<>Node3D<><>0<>0<><>::
-+main.tscn::PackedScene::-1::1795586563::0::1::::<><><>0<>0<><>::res://main.gd
-+::res://shaders/::1795588826
-+canvas_shadow.gdshader::Shader::3185640277818671418::1795588808::0::1::::<><><>0<>0<><>::
-+depth_scan.gdshader::Shader::8816738736478517900::1795589946::0::1::::<><><>0<>0<><>::
++031fd14c4f62f09d974deed29042f09b
++::res://::1795859885
++export_presets.cfg::TextFile::-1::1795859885::0::1::::<><><>0<>0<><>::
++main.gd::GDScript::4379827178616487604::1795859885::0::1::::<>Node3D<><>0<>0<><>::
++main.tscn::PackedScene::-1::1795859885::0::1::::<><><>0<>0<><>::res://main.gd
++::res://shaders/::1795859885
++canvas_shadow.gdshader::Shader::3185640277818671418::1795859885::0::1::::<><><>0<>0<><>::
++depth_scan.gdshader::Shader::8816738736478517900::1795859885::0::1::::<><><>0<>0<><>::
 diff --git a/test_project/.godot/editor/main.tscn-folding-3070c538c03ee49b7677ff960a3f5195.cfg b/test_project/.godot/editor/main.tscn-folding-3070c538c03ee49b7677ff960a3f5195.cfg
 new file mode 100644
 index 00000000000..4790b6f12c1
@@ -20379,21 +20379,26 @@ index 00000000000..4790b6f12c1
 +animation_groups_folded=[]
 diff --git a/test_project/.godot/editor/project_metadata.cfg b/test_project/.godot/editor/project_metadata.cfg
 new file mode 100644
-index 00000000000..900674efc0c
+index 00000000000..a14d9dedc52
 --- /dev/null
 +++ b/test_project/.godot/editor/project_metadata.cfg
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,16 @@
 +[game_view]
 +
 +select_mode=0
 +
 +[editor_metadata]
 +
-+executable_path="/private/tmp/godot-stock/Godot.app/Contents/MacOS/Godot"
++executable_path="/Users/orangetek/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot"
 +
 +[recent_files]
 +
 +scenes=["res://main.tscn"]
++
++[show_files_panel]
++
++ScriptEditor=true
++ShaderEditor=true
 diff --git a/test_project/.godot/exported/133200997/file_cache b/test_project/.godot/exported/133200997/file_cache
 new file mode 100644
 index 00000000000..2f9a4db6c6e
