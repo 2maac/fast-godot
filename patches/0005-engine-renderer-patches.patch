@@ -2530,7 +2530,7 @@ index 2a54b755d4f..7cafe3043db 100644
  	bool _validate_script_encryption_key(const String &p_key);
  
 diff --git a/editor/export/shader_baker/shader_baker_export_plugin.cpp b/editor/export/shader_baker/shader_baker_export_plugin.cpp
-index 0f51b22c176..f9b9d4be908 100644
+index 0f51b22c176..3851d32aa6a 100644
 --- a/editor/export/shader_baker/shader_baker_export_plugin.cpp
 +++ b/editor/export/shader_baker/shader_baker_export_plugin.cpp
 @@ -42,6 +42,11 @@
@@ -2554,21 +2554,58 @@ index 0f51b22c176..f9b9d4be908 100644
  	ERR_FAIL_COND_V_MSG(shader_container_driver.is_empty(), false, "Invalid `rendering/rendering_device/driver` setting, disabling shader baking.");
  
  	for (Ref<ShaderBakerExportPluginPlatform> platform : platforms) {
-@@ -111,6 +116,13 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
+@@ -110,6 +115,17 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
+ 	tasks_processed = 0;
  	tasks_total = 0;
  	tasks_cancelled = false;
- 
++	{
++		MutexLock lock(requirements_mutex);
++		shader_requirements = ShaderRequirements();
++	}
++
 +	// Stage the SPIR-V of every baked variant so the WGSL translation can be done
 +	// once, on the host, instead of on the wasm main thread (see _bake_wgsl_cache).
 +	_cleanup_wgsl_bake();
 +	wgsl_bake_root = get_export_base_path().path_join("wgsl_bake");
 +	DirAccess::make_dir_recursive_absolute(wgsl_bake_root.path_join("normal"));
 +	DirAccess::make_dir_recursive_absolute(wgsl_bake_root.path_join("force_depth"));
-+
+ 
  	StringBuilder to_hash;
  	to_hash.append("[GodotVersionNumber]");
- 	to_hash.append(GODOT_VERSION_NUMBER);
-@@ -267,6 +279,9 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
+@@ -238,6 +254,32 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
+ 		}
+ 	}
+ 
++	if (!tasks_cancelled) {
++		ShaderRequirements requirements;
++		{
++			MutexLock lock(requirements_mutex);
++			requirements = shader_requirements;
++		}
++		const String manifest = vformat("[requirements]\ntextures_per_stage=%d\nsamplers_per_stage=%d\nstorage_buffers_per_stage=%d\nstorage_textures_per_stage=%d\nuniform_buffers_per_stage=%d\n",
++				(int)requirements.textures_per_stage,
++				(int)requirements.samplers_per_stage,
++				(int)requirements.storage_buffers_per_stage,
++				(int)requirements.storage_textures_per_stage,
++				(int)requirements.uniform_buffers_per_stage);
++		const PackedByteArray manifest_bytes = manifest.to_utf8_buffer();
++		add_file(shader_cache_user_dir.path_join("requirements.cfg"), manifest_bytes, false);
++		Ref<FileAccess> manifest_export_file = FileAccess::open(shader_cache_export_path.path_join("requirements.cfg"), FileAccess::WRITE);
++		if (manifest_export_file.is_valid()) {
++			manifest_export_file->store_buffer(manifest_bytes);
++		}
++		print_line(vformat("Shader baker: project per-stage requirements: textures=%d samplers=%d storage_buffers=%d storage_textures=%d uniform_buffers=%d",
++				(int)requirements.textures_per_stage,
++				(int)requirements.samplers_per_stage,
++				(int)requirements.storage_buffers_per_stage,
++				(int)requirements.storage_textures_per_stage,
++				(int)requirements.uniform_buffers_per_stage));
++	}
++
+ 	if (!tasks_cancelled) {
+ 		String file_cache_path = shader_cache_export_path.path_join("file_cache");
+ 		Ref<FileAccess> cache_list_access = FileAccess::open(file_cache_path, FileAccess::READ_WRITE);
+@@ -267,6 +309,9 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
  		}
  	}
  
@@ -2578,7 +2615,7 @@ index 0f51b22c176..f9b9d4be908 100644
  	shader_paths_processed.clear();
  	shader_work_results.clear();
  	shader_group_items.clear();
-@@ -274,6 +289,186 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
+@@ -274,6 +319,186 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
  	_cleanup_container_format();
  }
  
@@ -2765,7 +2802,7 @@ index 0f51b22c176..f9b9d4be908 100644
  Ref<Resource> ShaderBakerExportPlugin::_customize_resource(const Ref<Resource> &p_resource, const String &p_path) {
  	RendererRD::MaterialStorage *singleton = RendererRD::MaterialStorage::get_singleton();
  	DEV_ASSERT(singleton != nullptr);
-@@ -425,10 +620,32 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID
+@@ -425,10 +650,32 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID
  void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
  	if (!tasks_cancelled) {
  		// Only process the item if the tasks haven't been cancelled by the user yet.
@@ -2799,11 +2836,27 @@ index 0f51b22c176..f9b9d4be908 100644
  			Ref<RenderingShaderContainer> shader_container = shader_container_format->create_container();
  
  			// Compile shader binary from SPIR-V.
+@@ -436,6 +683,15 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
+ 			if (unlikely(!code_compiled)) {
+ 				ERR_PRINT("Failed to compile code to native for SPIR-V.");
+ 			} else {
++				const RenderingShaderContainer::PerStageRequirements variant_requirements = shader_container->get_per_stage_requirements();
++				{
++					MutexLock lock(requirements_mutex);
++					shader_requirements.textures_per_stage = MAX(shader_requirements.textures_per_stage, variant_requirements.textures_per_stage);
++					shader_requirements.samplers_per_stage = MAX(shader_requirements.samplers_per_stage, variant_requirements.samplers_per_stage);
++					shader_requirements.storage_buffers_per_stage = MAX(shader_requirements.storage_buffers_per_stage, variant_requirements.storage_buffers_per_stage);
++					shader_requirements.storage_textures_per_stage = MAX(shader_requirements.storage_textures_per_stage, variant_requirements.storage_textures_per_stage);
++					shader_requirements.uniform_buffers_per_stage = MAX(shader_requirements.uniform_buffers_per_stage, variant_requirements.uniform_buffers_per_stage);
++				}
+ 				PackedByteArray shader_bytes = shader_container->to_bytes();
+ 				{
+ 					MutexLock lock(shader_work_results_mutex);
 diff --git a/editor/export/shader_baker/shader_baker_export_plugin.h b/editor/export/shader_baker/shader_baker_export_plugin.h
-index a6637566992..95442c23cad 100644
+index a6637566992..ea53ad54712 100644
 --- a/editor/export/shader_baker/shader_baker_export_plugin.h
 +++ b/editor/export/shader_baker/shader_baker_export_plugin.h
-@@ -80,6 +80,10 @@ protected:
+@@ -80,8 +80,25 @@ protected:
  	LocalVector<ShaderGroupItem> shader_group_items;
  	RenderingShaderContainerFormat *shader_container_format = nullptr;
  	String shader_container_driver;
@@ -2813,8 +2866,23 @@ index a6637566992..95442c23cad 100644
 +	String wgsl_bake_root;
  	Vector<Ref<ShaderBakerExportPluginPlatform>> platforms;
  	uint64_t customization_configuration_hash = 0;
++	// Per-stage maxima collected from every baked shader variant, written into
++	// the project's PCK as a requirements manifest so renderer selection can
++	// compare the project's real shader needs with the device limits.
++	struct ShaderRequirements {
++		uint32_t textures_per_stage = 0;
++		uint32_t samplers_per_stage = 0;
++		uint32_t storage_buffers_per_stage = 0;
++		uint32_t storage_textures_per_stage = 0;
++		uint32_t uniform_buffers_per_stage = 0;
++	};
++	Mutex requirements_mutex;
++	ShaderRequirements shader_requirements;
++
  	uint32_t tasks_processed = 0;
-@@ -101,6 +105,8 @@ protected:
+ 	uint32_t tasks_total = 0;
+ 	std::atomic<bool> tasks_cancelled;
+@@ -101,6 +118,8 @@ protected:
  	virtual uint64_t _get_customization_configuration_hash() const override;
  	virtual void _customize_shader_version(ShaderRD *p_shader, RID p_version);
  	void _process_work_item(WorkItem p_work_item);
@@ -86547,10 +86615,18 @@ index 496e7ac3594..03cbc2d2a72 100644
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..df3457d7eb6 100644
+index 028f18de6bc..dfa82b1bdf3 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-@@ -1867,7 +1867,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -31,6 +31,7 @@
+ #include "render_forward_clustered.h"
+ 
+ #include "core/config/project_settings.h"
++#include "core/io/file_access.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+ #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+ #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+@@ -1867,7 +1868,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	switch (rb->get_scaling_3d_mode()) {
  		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -86566,7 +86642,7 @@ index 028f18de6bc..df3457d7eb6 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -3269,7 +3276,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3269,7 +3277,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  
  		HashMap<Size2i, RID>::Iterator E = sdfgi_framebuffer_size_cache.find(fb_size);
  		if (!E) {
@@ -86594,7 +86670,7 @@ index 028f18de6bc..df3457d7eb6 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -4650,6 +4676,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4677,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -86615,7 +86691,7 @@ index 028f18de6bc..df3457d7eb6 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +4944,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +4945,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -86639,7 +86715,83 @@ index 028f18de6bc..df3457d7eb6 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5297,6 +5339,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5233,6 +5276,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+ 	base_uniforms_changed(); //also need this
+ }
+ 
++RendererSceneRenderRD::DeviceRequirements RenderForwardClustered::get_device_requirements() {
++	RendererSceneRenderRD::DeviceRequirements requirements;
++	// Conservative fallback for builds without a baked requirements manifest
++	// (e.g. shader_baker disabled): Apple WebGPU (Safari) exposes 44 sampled
++	// textures per shader stage, Chrome/Dawn exposes 48. The other requirements
++	// stay unconstrained when no manifest is present.
++	requirements.textures_per_stage = 44;
++
++	const String manifest_path = "res://.godot/shader_cache/requirements.cfg";
++	if (FileAccess::exists(manifest_path)) {
++		Ref<FileAccess> manifest = FileAccess::open(manifest_path, FileAccess::READ);
++		if (manifest.is_valid()) {
++			// Only the sampled-texture requirement is enforced from the baked
++			// manifest. The manifest holds the maximum over *all* baked variants,
++			// including variants the project may never use (e.g. optional effects),
++			// so enforcing e.g. its worst-case storage-buffer count would make
++			// Chromium (10 storage buffers/stage) fall back while the pipelines the
++			// project actually uses fit. Recorded per-stage storage/sampler maxima
++			// are logged for diagnostics; enforcing them needs a per-used-shader
++			// requirement (future work).
++			uint32_t manifest_textures = 0;
++			uint32_t manifest_samplers = 0;
++			uint32_t manifest_storage_buffers = 0;
++			uint32_t manifest_storage_textures = 0;
++			uint32_t manifest_uniform_buffers = 0;
++			bool manifest_parsed = false;
++			while (!manifest->eof_reached()) {
++				const String line = manifest->get_line().strip_edges();
++				if (line.is_empty() || line.begins_with("#") || line.begins_with("[")) {
++					continue;
++				}
++				const int equals = line.find("=");
++				if (equals == -1) {
++					continue;
++				}
++				const String key = line.substr(0, equals).strip_edges();
++				const uint32_t value = (uint32_t)line.substr(equals + 1).strip_edges().to_int();
++				if (key == "textures_per_stage") {
++					manifest_textures = value;
++					manifest_parsed = true;
++				} else if (key == "samplers_per_stage") {
++					manifest_samplers = value;
++					manifest_parsed = true;
++				} else if (key == "storage_buffers_per_stage") {
++					manifest_storage_buffers = value;
++					manifest_parsed = true;
++				} else if (key == "storage_textures_per_stage") {
++					manifest_storage_textures = value;
++					manifest_parsed = true;
++				} else if (key == "uniform_buffers_per_stage") {
++					manifest_uniform_buffers = value;
++					manifest_parsed = true;
++				}
++			}
++			manifest->close();
++			if (manifest_parsed) {
++				requirements.textures_per_stage = manifest_textures;
++				print_line(vformat("[WEBGPU] Clustered renderer requirements from baked shader manifest: textures=%d (enforced), samplers=%d, storage_buffers=%d, storage_textures=%d, uniform_buffers=%d (recorded only)",
++						(int)manifest_textures,
++						(int)manifest_samplers,
++						(int)manifest_storage_buffers,
++						(int)manifest_storage_textures,
++						(int)manifest_uniform_buffers));
++			}
++		}
++	}
++	return requirements;
++}
++
+ RenderForwardClustered::RenderForwardClustered() {
+ 	singleton = this;
+ 
+@@ -5297,6 +5409,17 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -86657,7 +86809,7 @@ index 028f18de6bc..df3457d7eb6 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5460,4 +5513,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5583,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -86667,10 +86819,20 @@ index 028f18de6bc..df3457d7eb6 100644
 +	}
  }
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-index aff29be18d2..5ff2fc66610 100644
+index aff29be18d2..398b1b870a3 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-@@ -495,6 +495,7 @@ private:
+@@ -60,6 +60,9 @@ namespace RendererSceneRenderImplementation {
+ class RenderForwardClustered : public RendererSceneRenderRD {
+ 	friend SceneShaderForwardClustered;
+ 
++public:
++	static RendererSceneRenderRD::DeviceRequirements get_device_requirements();
++
+ 	enum {
+ 		SCENE_UNIFORM_SET = 0,
+ 		RENDER_PASS_UNIFORM_SET = 1,
+@@ -495,6 +498,7 @@ private:
  	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false);
  
  	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
@@ -87107,7 +87269,7 @@ index bd1eb7ad824..0ae131aeba3 100644
  			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
  			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
-index 623c24fef56..7a8e2a1a705 100644
+index 623c24fef56..1e638d24bda 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 @@ -42,13 +42,12 @@
@@ -87125,20 +87287,58 @@ index 623c24fef56..7a8e2a1a705 100644
  	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
  
  	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
-@@ -374,9 +373,11 @@ RendererCompositorRD::RendererCompositorRD() {
- 	String rendering_method = OS::get_singleton()->get_current_rendering_method();
- 	uint64_t textures_per_stage = RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE);
+@@ -371,13 +370,46 @@ RendererCompositorRD::RendererCompositorRD() {
+ 	canvas = memnew(RendererCanvasRenderRD());
+ 	texture_storage->_tex_blit_shader_initialize();
+ 
+-	String rendering_method = OS::get_singleton()->get_current_rendering_method();
+-	uint64_t textures_per_stage = RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE);
++	const String rendering_method = OS::get_singleton()->get_current_rendering_method();
  
 -	if (rendering_method == "mobile" || textures_per_stage < 48) {
-+	if (rendering_method == "mobile" || textures_per_stage < 44) {
- 		if (rendering_method == "forward_plus") {
+-		if (rendering_method == "forward_plus") {
 -			WARN_PRINT_ONCE("Platform supports less than 48 textures per stage which is less than required by the Clustered renderer. Attempting to fallback to the Mobile renderer.");
-+			// Apple WebGPU (Safari) exposes 44 sampled textures per stage, which is
-+			// enough for the clustered renderer (Chrome/Dawn exposes 48).
-+			WARN_PRINT_ONCE("Platform supports less than 44 textures per stage which is less than required by the Clustered renderer. Attempting to fallback to the Mobile renderer.");
++	bool use_clustered = false;
++#ifdef FORWARD_RD_ENABLED
++	if (rendering_method != "mobile") {
++		// Don't assume a fixed texture count here: ask the Clustered renderer what
++		// it needs from the device and compare that with what the active
++		// RenderingDevice driver reports (e.g. Apple WebGPU/Safari exposes 44
++		// sampled textures per stage, Chrome/Dawn exposes 48).
++		const RendererSceneRenderRD::DeviceRequirements requirements = RendererSceneRenderImplementation::RenderForwardClustered::get_device_requirements();
++		struct LimitRequirement {
++			uint32_t required;
++			RD::Limit limit;
++			const char *name;
++		};
++		const LimitRequirement limit_requirements[] = {
++			{ requirements.textures_per_stage, RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE, "sampled textures" },
++			{ requirements.samplers_per_stage, RD::LIMIT_MAX_SAMPLERS_PER_SHADER_STAGE, "samplers" },
++			{ requirements.storage_buffers_per_stage, RD::LIMIT_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE, "storage buffers" },
++			{ requirements.storage_textures_per_stage, RD::LIMIT_MAX_STORAGE_IMAGES_PER_SHADER_STAGE, "storage textures" },
++			{ requirements.uniform_buffers_per_stage, RD::LIMIT_MAX_UNIFORM_BUFFERS_PER_SHADER_STAGE, "uniform buffers" },
++		};
++		use_clustered = true;
++		for (const LimitRequirement &limit_requirement : limit_requirements) {
++			if (limit_requirement.required == 0) {
++				continue;
++			}
++			const uint64_t supported = RD::get_singleton()->limit_get(limit_requirement.limit);
++			if (supported < limit_requirement.required) {
++				use_clustered = false;
++				if (rendering_method == "forward_plus") {
++					WARN_PRINT_ONCE(vformat("Forward+ requires at least %d %s per shader stage, but this device supports %d. Attempting to fallback to the Mobile renderer.", int(limit_requirement.required), String(limit_requirement.name), int(supported)));
++				}
++				break;
++			}
  		}
++	}
++#endif // FORWARD_RD_ENABLED
++
++	if (!use_clustered) {
  #ifdef MOBILE_RD_ENABLED
  		scene = memnew(RendererSceneRenderImplementation::RenderForwardMobile());
+ #endif // MOBILE_RD_ENABLED
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.h b/servers/rendering/renderer_rd/renderer_compositor_rd.h
 index 506190968ab..4fa4514405d 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.h
@@ -87282,7 +87482,7 @@ index 38540f43961..badc760684d 100644
  	memdelete(mfx_spatial);
  #endif
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.h b/servers/rendering/renderer_rd/renderer_scene_render_rd.h
-index 5c13984313f..e154267bed2 100644
+index 5c13984313f..1e2a3de0f4e 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.h
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.h
 @@ -36,6 +36,7 @@
@@ -87293,7 +87493,28 @@ index 5c13984313f..e154267bed2 100644
  #include "servers/rendering/renderer_rd/effects/resolve.h"
  #include "servers/rendering/renderer_rd/effects/smaa.h"
  #include "servers/rendering/renderer_rd/effects/tone_mapper.h"
-@@ -67,6 +68,10 @@ protected:
+@@ -58,6 +59,20 @@ class RendererSceneRenderRD : public RendererSceneRender, public RenderingShader
+ 	friend RendererRD::SkyRD;
+ 	friend RendererRD::GI;
+ 
++public:
++	// Minimum per-stage device limits a scene-renderer implementation needs to
++	// build its pipeline layouts. Entries stay 0 while the value is not
++	// constrained or not known yet; the compositor only compares populated
++	// entries against the limits the active RenderingDevice driver reports, so
++	// no device limit is hardcoded in the renderer-selection code.
++	struct DeviceRequirements {
++		uint32_t textures_per_stage = 0;
++		uint32_t samplers_per_stage = 0;
++		uint32_t storage_buffers_per_stage = 0;
++		uint32_t storage_textures_per_stage = 0;
++		uint32_t uniform_buffers_per_stage = 0;
++	};
++
+ protected:
+ 	RendererRD::ForwardIDStorage *forward_id_storage = nullptr;
+ 	RendererRD::BokehDOF *bokeh_dof = nullptr;
+@@ -67,6 +82,10 @@ protected:
  	RendererRD::SMAA *smaa = nullptr;
  	RendererRD::ToneMapper *tone_mapper = nullptr;
  	RendererRD::FSR *fsr = nullptr;
@@ -90624,6 +90845,126 @@ index eaa833a45bf..3259b684d1c 100644
  		return VIEWPORT_SCALING_3D_TYPE_SPATIAL;
  	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  		return VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
+diff --git a/servers/rendering/rendering_shader_container.cpp b/servers/rendering/rendering_shader_container.cpp
+index d6457a96163..64f28d5abce 100644
+--- a/servers/rendering/rendering_shader_container.cpp
++++ b/servers/rendering/rendering_shader_container.cpp
+@@ -743,6 +743,91 @@ bool RenderingShaderContainer::set_code_from_spirv(const String &p_shader_name,
+ 	return _set_code_from_spirv(shader);
+ }
+ 
++RenderingShaderContainer::PerStageRequirements RenderingShaderContainer::get_per_stage_requirements() const {
++	// Count the bindings visible to each shader stage using the same categories as
++	// the WebGPU per-stage limits. Combined sampler+texture bindings count as both a
++	// sampler and a textured binding (the driver splits them into separate WebGPU
++	// bindings), and dynamic buffers still count as uniform/storage buffers.
++	uint32_t textures[RDC::SHADER_STAGE_MAX] = {};
++	uint32_t samplers[RDC::SHADER_STAGE_MAX] = {};
++	uint32_t storage_buffers[RDC::SHADER_STAGE_MAX] = {};
++	uint32_t storage_textures[RDC::SHADER_STAGE_MAX] = {};
++	uint32_t uniform_buffers[RDC::SHADER_STAGE_MAX] = {};
++
++	uint32_t uniform_index = 0;
++	for (uint32_t set_index = 0; set_index < reflection_data.set_count; set_index++) {
++		const uint32_t uniform_count = reflection_binding_set_uniforms_count[set_index];
++		for (uint32_t i = 0; i < uniform_count; i++) {
++			const ReflectionBindingData &binding = reflection_binding_set_uniforms_data[uniform_index++];
++			bool counts_texture = false;
++			bool counts_sampler = false;
++			bool counts_storage_buffer = false;
++			bool counts_storage_texture = false;
++			bool counts_uniform_buffer = false;
++			switch (RDC::UniformType(binding.type)) {
++				case RDC::UNIFORM_TYPE_SAMPLER: {
++					counts_sampler = true;
++				} break;
++				case RDC::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE:
++				case RDC::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER: {
++					counts_sampler = true;
++					counts_texture = true;
++				} break;
++				case RDC::UNIFORM_TYPE_TEXTURE:
++				case RDC::UNIFORM_TYPE_TEXTURE_BUFFER:
++				case RDC::UNIFORM_TYPE_INPUT_ATTACHMENT: {
++					counts_texture = true;
++				} break;
++				case RDC::UNIFORM_TYPE_IMAGE:
++				case RDC::UNIFORM_TYPE_IMAGE_BUFFER: {
++					counts_storage_texture = true;
++				} break;
++				case RDC::UNIFORM_TYPE_UNIFORM_BUFFER:
++				case RDC::UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC: {
++					counts_uniform_buffer = true;
++				} break;
++				case RDC::UNIFORM_TYPE_STORAGE_BUFFER:
++				case RDC::UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC: {
++					counts_storage_buffer = true;
++				} break;
++				default: {
++				} break;
++			}
++
++			for (uint32_t stage = 0; stage < RDC::SHADER_STAGE_MAX; stage++) {
++				if ((binding.stages & (1u << stage)) == 0) {
++					continue;
++				}
++				if (counts_texture) {
++					textures[stage]++;
++				}
++				if (counts_sampler) {
++					samplers[stage]++;
++				}
++				if (counts_storage_buffer) {
++					storage_buffers[stage]++;
++				}
++				if (counts_storage_texture) {
++					storage_textures[stage]++;
++				}
++				if (counts_uniform_buffer) {
++					uniform_buffers[stage]++;
++				}
++			}
++		}
++	}
++
++	PerStageRequirements requirements;
++	for (uint32_t stage = 0; stage < RDC::SHADER_STAGE_MAX; stage++) {
++		requirements.textures_per_stage = MAX(requirements.textures_per_stage, textures[stage]);
++		requirements.samplers_per_stage = MAX(requirements.samplers_per_stage, samplers[stage]);
++		requirements.storage_buffers_per_stage = MAX(requirements.storage_buffers_per_stage, storage_buffers[stage]);
++		requirements.storage_textures_per_stage = MAX(requirements.storage_textures_per_stage, storage_textures[stage]);
++		requirements.uniform_buffers_per_stage = MAX(requirements.uniform_buffers_per_stage, uniform_buffers[stage]);
++	}
++	return requirements;
++}
++
+ RenderingDeviceCommons::ShaderReflection RenderingShaderContainer::get_shader_reflection() const {
+ 	RDC::ShaderReflection shader_refl;
+ 	shader_refl.push_constant_size = reflection_data.push_constant_size;
+diff --git a/servers/rendering/rendering_shader_container.h b/servers/rendering/rendering_shader_container.h
+index d9faead5bdd..5ac0bd3a258 100644
+--- a/servers/rendering/rendering_shader_container.h
++++ b/servers/rendering/rendering_shader_container.h
+@@ -44,6 +44,19 @@ public:
+ 	static const uint32_t CONTAINER_MAGIC_NUMBER = 0x43535247;
+ 	static const uint32_t CONTAINER_VERSION = 2;
+ 
++	// Maximum per-shader-stage resource usage declared by this shader's
++	// reflection. A device must expose at least these limits for the pipeline
++	// layout built from this shader to be valid.
++	struct PerStageRequirements {
++		uint32_t textures_per_stage = 0;
++		uint32_t samplers_per_stage = 0;
++		uint32_t storage_buffers_per_stage = 0;
++		uint32_t storage_textures_per_stage = 0;
++		uint32_t uniform_buffers_per_stage = 0;
++	};
++
++	PerStageRequirements get_per_stage_requirements() const;
++
+ protected:
+ 	using RDC = RenderingDeviceCommons;
+ 
 diff --git a/servers/rendering/storage/render_scene_buffers.cpp b/servers/rendering/storage/render_scene_buffers.cpp
 index 37367098595..fac7584e339 100644
 --- a/servers/rendering/storage/render_scene_buffers.cpp

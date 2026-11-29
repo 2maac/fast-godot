@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..cae94c9cbb2
+index 00000000000..6465c356fb1
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,10632 @@
+@@ -0,0 +1,10636 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -12526,6 +12526,10 @@ index 00000000000..cae94c9cbb2
 +		case LIMIT_MAX_PUSH_CONSTANT_SIZE: return 128; // Emulated via ring buffer.
 +		case LIMIT_MAX_UNIFORM_BUFFER_SIZE: return device_limits.maxUniformBufferBindingSize;
 +		case LIMIT_MAX_TEXTURES_PER_SHADER_STAGE: return device_limits.maxSampledTexturesPerShaderStage;
++		case LIMIT_MAX_SAMPLERS_PER_SHADER_STAGE: return device_limits.maxSamplersPerShaderStage;
++		case LIMIT_MAX_STORAGE_BUFFERS_PER_SHADER_STAGE: return device_limits.maxStorageBuffersPerShaderStage;
++		case LIMIT_MAX_STORAGE_IMAGES_PER_SHADER_STAGE: return device_limits.maxStorageTexturesPerShaderStage;
++		case LIMIT_MAX_UNIFORM_BUFFERS_PER_SHADER_STAGE: return device_limits.maxUniformBuffersPerShaderStage;
 +		case LIMIT_MAX_TEXTURE_ARRAY_LAYERS: return device_limits.maxTextureArrayLayers;
 +		case LIMIT_MAX_TEXTURE_SIZE_1D: return device_limits.maxTextureDimension1D;
 +		case LIMIT_MAX_TEXTURE_SIZE_2D: return device_limits.maxTextureDimension2D;
