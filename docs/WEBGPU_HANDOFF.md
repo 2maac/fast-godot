@@ -260,11 +260,11 @@ already have a toolchain are unaffected).
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 bake-renderer guard commit `16728126b2f` (const-correctness fix on top of `fb9c20d9253`; docs commits sit above it), above the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` **50,217 B**, `0004` **896,501 B**, `0005` **5,957,901 B**, `0006` 15,133,768 B, `0007` 3,542,368 B, `0099` 29,738 B (`0003`/`0004` after the 2026-11-29 web-export bake-renderer guard; `0004` also after the requirement-gate update; `0007`'s +76 B is editor-generated `test_project/.godot` cache noise); 1,792 layer paths total (`0004` 34, `0005` 162) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 bake-renderer guard commit `16728126b2f` (const-correctness fix on top of `fb9c20d9253`; docs commits sit above it), above the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **508,875 B**, `0002` 203,698 B, `0003` **50,217 B**, `0004` **915,851 B**, `0005` **5,957,901 B**, `0006` 15,133,768 B, `0007` **3,543,479 B**, `0099` 29,738 B (`0003`/`0004` after the 2026-11-29 web-export bake-renderer guard; `0004` also after the requirement-gate update and the 2026-11-29 Forward Mobile override-bake + ubershader-gate change; `0007` after the same round, which added the status banner to `webgpu/notes/precompile_specialized_to_wgsl.md`); 1,792 layer paths total (`0004` 34, `0005` 162) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
 | build worktree | **`/tmp/godot48-rc1`** — detached at upstream `7c97c297793` with the whole stack applied as working-tree changes (**1,790 layer-tracked changed paths = the 1,790 layer-listed paths**; 161 modified / 1,615 added / 12 deleted / 2 added-then-modified at the index level after `git add`; plus 5 untracked editor-regenerated `test_project/.godot` cache files that are not layer-listed and never enter `patches/`). The rebase was applied with `git apply --3way`; the patch stack was regenerated from it 2026-11-28 ~12:30, so a fresh checkout of `7c97c29779` + `tools/apply.sh` reproduces it; on 2026-11-29 the Safari fixes and the requirement-gate changes were applied there and the stack was regenerated from it (1,792 paths). The old `/tmp/godot48` beta worktree (`port48` @ `582d619026`) is retained as history |
-| patch round-trip | 2026-11-28 ~12:31: applying the full regenerated rc1 stack to a pristine checkout of `7c97c29779` (`/tmp/applytest-rc1`, all **1,790** layer paths staged) and re-diffing each layer with its `patches/layers/*.files` path list reproduces **all 8 `patches/*.patch` files byte-identically** (independently re-checked; that test used the 12:31 patch set, before the 18:31 fix regeneration). The rebase had exactly **one conflict**, in `servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl`: resolved by keeping our `batch_instance_index` rename and taking rc1's new `.xyz` on `prev_data.inv_view_precision` / `data.inv_view_precision` (rc1 made those precision-aware vec4 accesses); every other stack file applied cleanly. **Re-verified 2026-11-29** for the Safari fix: the regenerated bundle applies to a pristine `7c97c29779` (`/tmp/applytest-safari`, 1,790 paths) and re-diffing every layer reproduces all 8 patches byte-identically. **Re-verified again for the requirement gate** (`/tmp/applytest-manifest`, 1,792 paths): apply clean, re-diff reproduces all 8 patches byte-identically. **Re-verified 2026-11-29 ~13:40 for the bake-renderer guard** on the same pristine tree (1,792 paths, all 8 patches byte-identical; `0003` 50,217 B, `0004` 896,501 B, `0007` 3,542,368 B) |
+| patch round-trip | 2026-11-28 ~12:31: applying the full regenerated rc1 stack to a pristine checkout of `7c97c29779` (`/tmp/applytest-rc1`, all **1,790** layer paths staged) and re-diffing each layer with its `patches/layers/*.files` path list reproduces **all 8 `patches/*.patch` files byte-identically** (independently re-checked; that test used the 12:31 patch set, before the 18:31 fix regeneration). The rebase had exactly **one conflict**, in `servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl`: resolved by keeping our `batch_instance_index` rename and taking rc1's new `.xyz` on `prev_data.inv_view_precision` / `data.inv_view_precision` (rc1 made those precision-aware vec4 accesses); every other stack file applied cleanly. **Re-verified 2026-11-29** for the Safari fix: the regenerated bundle applies to a pristine `7c97c29779` (`/tmp/applytest-safari`, 1,790 paths) and re-diffing every layer reproduces all 8 patches byte-identically. **Re-verified again for the requirement gate** (`/tmp/applytest-manifest`, 1,792 paths): apply clean, re-diff reproduces all 8 patches byte-identically. **Re-verified 2026-11-29 ~13:40 for the bake-renderer guard** on the same pristine tree (1,792 paths, all 8 patches byte-identical; `0003` 50,217 B, `0004` 896,501 B, `0007` 3,542,368 B). **Re-verified 2026-11-29 ~15:30 for the Forward Mobile override bake + ubershader gate**: the same pristine tree reset and re-applied cleanly, every layer re-diffed byte-identically (`0004` 915,851 B, `0007` 3,543,479 B; 1,792/1,792 layer paths covered, no new files) |
 | layer completeness | all **1,792/1,792** layer-tracked changed paths are covered by the union of `patches/layers/*.files` (the tracked worktree status set exactly matches the layer union; the 5 untracked `test_project/.godot` caches are outside the layer lists by design). `0004`'s layer list gained `tint_cli/core/os/os.h` and `tint_cli/core/string/ustring.h` (**34** paths, was 32); `0005`'s list gained `servers/rendering/rendering_shader_container.{h,cpp}` for the requirement gate (**162** paths, was 160). The per-layer round-trip check only diffs the *listed* paths, so still cross-check `git status` against the union |
 | other worktrees | `/tmp/godot48` (old 4.8-beta5 build tree, detached at `582d619026`, history), `/tmp/ref472` (detached `d8cb1fd77c`, 4.7.2 reference only) and the verification trees `/tmp/applytest-rc1`, `/tmp/applytest-safari`, `/tmp/applytest`, `/tmp/revert` |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
@@ -1591,6 +1591,22 @@ live build (`/Users/orangetek/site`, 2026-11-29 09:54): threads=yes +
 shader_baker, `index.wasm` 51,129,799 B sha256 `bd24ffd5…`, `index.pck`
 987,140,972 B sha256 `d78059cb…`.
 
+**Patch bookkeeping (2026-11-29, Forward Mobile override bake +
+ubershaders):** regeneration changed only `0004` (**915,851 B**, was 895,086)
+and `0007` (**3,543,479 B**, was 3,542,368; the `webgpu/notes/`
+precompile note gained a status banner). Layer paths stay **1,792** (`0004`
+34, `0005` 162) with no new files; the full stack was re-applied to a pristine
+`7c97c29779` checkout (`/tmp/applytest-manifest`, reset) and re-diffed
+byte-identically for all 8 layers, and every changed worktree path is
+layer-covered. The TPS Forward Mobile export rebuilt from the editor with these
+patches is `index.wasm` **51,682,684 B** (nothreads) and compares as follows in
+Chrome for Testing 158 / Dawn (headless single-process, same project and bake
+cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
+`render_pipelines=521/63.9 s` → override `spec_modules=0`, `tint=1/77 ms`,
+`render_pipelines=523/11 ms`, `overrides=505`; the TPS mobile PCK grows
+757,186,328 → 757,255,464 B (+69 KB). Full table and caveats in the
+"Forward Mobile WebGPU: baked `override` constants + no ubershaders" section.
+
 ## Web shader bakes are per-renderer — mobile web exports were baked for Forward+ (2026-11-29)
 
 **Symptom.** The TPS demo's WebGPU **Forward Mobile** web build hitched far worse
@@ -1715,20 +1731,111 @@ click recaptures it (the pointer-lock cooldown after an explicit release is
 `--enable-unsafe-webgpu` flag is unsupported/no longer needed on Chrome 158, so
 the verification harness drops both.)
 
-**Remaining cost (open, not a regression).** Even correctly baked, WebGPU
-Forward Mobile compiles many pipelines at first sight because its pipeline key
-carries per-material/per-instance specialization bits (multimesh flags,
-projector/decal mipmaps, lightmap bicubic, material debanding, shadow-sample
-counts). Safari, quiet machine, single tab: load ≈ 252 pipelines (12.6 s) + 470
-specialized modules (12.2 s) + Tint (5.8 s); a first firing burst adds ≈ 48
-pipelines (3.9 s) + 93 specialized modules; a *second* burst after warm-up still
-added ≈ 20 pipelines (1.6 s), leaving 0.5–4 s hitches. Forward+ reference
-(09:53 Safari run): ≈ 489 pipelines (9.7 s) + 918 specialized modules (10.2 s) +
-Tint (12 s). Follow-up options: emit WGSL `override` declarations for
-specialization constants so pipeline creation passes constants instead of
-re-running Tint (the driver already has an override-declaration path), prewarm
-the remaining per-material pipelines during load, and/or gate ubershader
-compilation on web where compilation is synchronous.
+**Remaining cost — FIXED 2026-11-29.** Even correctly baked, WebGPU Forward
+Mobile compiled many pipelines at first sight because its pipeline key carries
+per-material/per-instance specialization bits (multimesh flags, projector/decal
+mipmaps, lightmap bicubic, material debanding, shadow-sample counts): load ≈ 252
+pipelines (12.6 s) + 470 specialized modules (12.2 s) + Tint (5.8 s) on Safari,
+plus 0.5–4 s hitches on later material bursts. Both dominant costs are now
+removed: the baker emits WGSL `@id(N) override` declarations (pipeline creation
+passes the constants, no per-specialization Tint) and the mobile ubershader
+fallback is disabled on web (it is pure overhead there because pipeline
+compilation is synchronous). See "Forward Mobile WebGPU: baked `override`
+constants + no ubershaders (2026-11-29)" below for the change and the measured
+A/B. Pipeline prewarm turned out not to be needed: with the override path,
+~500 render pipeline creations cost ≈11 ms of engine time and the level starts
+at 59-60 fps without hitches. Measured in the verification table below: the
+override bake accounts for ~65 s and the ubershader gate for ~32 s of the
+~97 s reduction.
+
+### Forward Mobile WebGPU: baked `override` constants + no ubershaders (2026-11-29)
+
+**Status.** Implemented in patch `0004` and verified end-to-end (editor bake →
+web export → browser run, 0 GPU validation errors, 0 shader errors, 59-60 fps).
+Trigger: the per-material specialization cost measured in the Forward Mobile
+bake section above (item 18).
+
+**A. Bake WGSL `@id(N) override` declarations instead of re-running Tint per
+specialization.**
+- `spirv_preprocess::prepare_for_tint(p_bytes, p_freeze_spec_constants)` gained a
+  mode that keeps the `SpecId` decorations: Tint's SPIR-V reader then lowers each
+  specialization constant to a WGSL `override` declaration instead of folding
+  its default value. The frozen mode (default) is byte-identical to before.
+- New `spirv_preprocess::has_spec_constants()` (does this module have anything to
+  specialize?) and `spirv_preprocess::scan_override_risks()` (mirrors Tint's
+  `EmitSpecConstants` support: unsupported `OpSpecConstantOp` opcodes, `SpecId`
+  on computed/composite spec constants, non-scalar spec constants and
+  `WorkgroupSize` constant expressions abort Tint, so those modules must stay
+  frozen). `scan_tint_risks()` still runs.
+- `RenderingShaderContainerWebGPU::_set_code_from_spirv()` bakes every stage of a
+  container with the SpecIds preserved when possible, and sets a new
+  `HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE` bit in the container header (also set
+  for modules that have no specialization constants at all — nothing to
+  specialize). If ANY stage cannot be baked that way, the whole container falls
+  back to the frozen bake and the flag stays clear: mixing frozen and override
+  WGSL in one shader would be incorrect because the driver picks the path per
+  shader. `WGPU_NO_OVERRIDE_BAKE=1` in the exporting editor's environment forces
+  the old frozen bake, for A/B testing a single build.
+- The driver uses the container flag as the authority (the old `@id(` text sniff
+  could not distinguish "Tint dropped unused constants" from "baked frozen").
+  Specialization-complete shaders pass their constants through
+  `WGPUVertexState`/`WGPUFragmentState`/compute `constants` and reuse the base
+  modules; everything else keeps the legacy patched-SPIR-V re-translation path
+  (unbaked variants, frozen fallbacks, containers from older PCKs). The
+  per-stage `stage_override_ids` filter and the Safari unreferenced-override
+  workaround from the naga era are unchanged.
+- `[PERF] create` now reports `overrides=<count>` (pipelines specialized through
+  pipeline constants) next to `spec_modules` so a build's path is visible.
+
+**B. No mobile ubershaders on web.** `RenderingDeviceDriverWebGPU::
+get_driver_workarounds()` returns `disable_ubershaders = true`. Browser pipeline
+creation is synchronous (`PipelineHashMapRD::compile_pipeline()` already
+compiles on the render thread under `WEB_ENABLED`), so the ubershader fallback
+never covers a background compile: when the ubershader is requested the
+specialized pipeline has already been created synchronously, and the ubershader
+variant is an extra shader module + pipeline per draw variant. The Forward
+Mobile renderer then uses one synchronous specialized compile per new pipeline
+instead of a specialized compile plus an ubershader compile.
+
+**Measured A/B (TPS demo, Forward Mobile, nothreads export, Chrome for Testing
+158 / WebGPU-Dawn-Metal, headless single-process, 960×540).** The same project
+and the same baked shader-cache tree were used for all three runs; a wrapper
+page dispatches the PLAY click 30 s after load (synthetic DOM mouse events reach
+Godot's canvas handler). "Gameplay at" = first frame with >1000 draws after the
+process started; ~30 s of that is the wrapper's fixed click delay.
+
+| run | spec-constant bake | ubershaders | shaders | baked stages | spec modules | Tint | render pipelines | overrides | gameplay at |
+|---|---|---|---|---|---|---|---|---|---|
+| A: frozen | frozen | off (patched driver) | 132 | 208 | 1006 / 46.2 s | 580 / 27.9 s | 521 / 63.9 s | 0 | +103 s |
+| B: overrides | `@id` overrides | off (patched driver) | 132 | 208 | 0 | 1 / 77 ms | 523 / 11 ms | 505 | +38 s |
+| C: overrides + ubershaders | `@id` overrides | on (unpatched driver) | 201 | 346 | 0 | 1 / 88 ms | 727 / 12 ms | 709 | +70 s |
+
+(Counters are cumulative from the engine's `[PERF] create` line. A→B isolates
+the override bake: ≈65 s less time to gameplay, 1006 → 0 spec modules,
+580 → 1 Tint conversions. C→B isolates the ubershader gate: ≈32 s less time to
+gameplay, 69 fewer loaded shader variants and 204 fewer render pipelines.
+The true pre-change configuration (frozen bake *and* ubershaders) was not
+re-run; it is A plus C−B's ubershader cost, i.e. ≈135 s.) All three runs:
+0 `GPUValidationError`, 0 shader errors, 59-60 fps in gameplay.
+
+**Caveats.**
+- The win requires a container that was *baked* with the overrides. A fresh
+  export only bakes the material/shader versions the exporting editor
+  instantiated (the export cache under
+  `<project>/.godot/exported/<hash>/shader_baker/` accumulates coverage across
+  runs and is merged into the PCK, which is how mature projects get full
+  coverage). Variants without a baked container are compiled at runtime and take
+  the legacy path — visible as a non-zero `spec_modules` count; the above
+  baseline table shows what that costs. The low-coverage test project used to
+  smoke-test the bake reports `spec_modules=14` from exactly those two
+  runtime-compiled variants.
+- The override bake writes slightly larger WGSL into the PCK (frozen WGSL folds
+  constants away): TPS mobile PCK 757,186,328 → 757,255,464 B (+69 KB).
+- The browser still compiles one pipeline per specialization — that work is
+  unavoidable; the change removes the *engine's* per-specialization Tint
+  translation and the second (ubershader) pipeline per variant.
+- `WGPU_NO_OVERRIDE_BAKE=1` is bake-time only (editor environment); it does not
+  affect the runtime.
 
 ## Open issues / next steps
 
@@ -1894,28 +2001,37 @@ compilation on web where compilation is synchronous.
     on the manifest build. Remaining: enforce the recorded per-stage
     sampler/storage requirements once requirements can be scoped to the
     shaders actually used, and refresh the staged web-template zips.
-18. **Forward Mobile WebGPU pipeline-compile cost after the bake fix (2026-11-29).**
-    The bake-renderer fix (see the section above) removed the catastrophic
-    runtime scene-shader translation; the remaining first-use cost is pipeline
-    creation/specialized shader modules. Safari measurements: load ~252
-    pipelines (12.6 s) + 470 specialized modules (12.2 s) + Tint (5.8 s); first
-    firing burst +48 pipelines/+93 modules; a second burst after warm-up still
-    +20 pipelines (1.6 s) with 0.5-4 s hitches. Forward Mobile's pipeline key
-    includes per-material/per-instance specialization bits, so each new
-    material/flag combination costs a Dawn/Metal pipeline (50-130 ms in
-    Safari). Planned follow-ups: WGSL `override` declarations for
-    specialization constants (avoid re-running Tint per specialization),
-    pipeline prewarm during load, and gating ubershader compilation on web
-    (sync compile makes ubershaders pure overhead). Also still open from item
-    17: refresh the staged web-template zips and the staged editor/BUILD.txt
-    after the bake fix. Engine-level follow-up: request pointer lock from the
-    canvas `mousedown` DOM listener (library_godot_input.js) when the display
-    server's wanted mode is CAPTURED, instead of relying on deferred input
-    processing, so every threaded web project gets the same fix.
+18. ~~**Forward Mobile WebGPU pipeline-compile cost after the bake fix (2026-11-29)**~~
+    — **RESOLVED 2026-11-29** by baked WGSL `@id(N) override` declarations plus
+    disabling the mobile ubershader fallback on web (both in patch `0004`); see
+    "Forward Mobile WebGPU: baked `override` constants + no ubershaders" above.
+    A/B on the TPS mobile build: spec modules 1006 / 46.2 s → 0, Tint
+    580 / 27.9 s → 1 / 77 ms, gameplay start +103 s → +38 s with the ubershader
+    gate in place (ubershaders on costs another ≈32 s: +70 s), 0 errors,
+    59-60 fps.
+    Pipeline prewarm during load was not needed (render pipeline creation drops
+    to ≈11 ms once it no longer re-translates); it remains a possible
+    optimisation for the browser's own per-specialization compiles.
+    Still open from item 17: refresh the staged web-template zips and the staged
+    editor/BUILD.txt for the current stack (the 2026-11-28/29 staged artifacts
+    predate the override bake and the ubershader gating and must be rebuilt
+    before shipping a toolchain bundle). Engine-level follow-up: request pointer
+    lock from the canvas `mousedown` DOM listener (library_godot_input.js) when
+    the display server's wanted mode is CAPTURED, instead of relying on deferred
+    input processing, so every threaded web project gets the same fix.
 
 ## Practical notes
 
 - **Web pointer lock (2026-11-29)**: on the threaded web build, capture requested from GDScript can land outside the user gesture and be rejected. The TPS demo now installs a DOM-level helper (`window.__tpsMouseCapture`) that calls `canvas.requestPointerLock()` from the real `mousedown`/`keydown` event; set `want=true` while gameplay wants the lock and `false` in menus. Test with **headed** Chrome/Safari — headless Chrome does not support pointer lock at all, and `--enable-unsafe-webgpu` is unsupported on Chrome 158 (drop it).
+- **Shader-bake specialization overrides (2026-11-29)**: the WebGPU shader
+  baker now bakes WGSL with `@id(N) override` declarations (the driver passes
+  the pipeline's specialization as WebGPU pipeline constants) and marks the
+  container specialization-complete; containers it cannot bake that way stay
+  frozen and keep the legacy per-specialization re-translation. Set
+  `WGPU_NO_OVERRIDE_BAKE=1` in the exporting editor's environment to force the
+  frozen bake (A/B or bisection). `[PERF] create ... overrides=N` shows how many
+  pipelines used the override path in a build; a non-zero `spec_modules` count
+  means some shaders are unbaked/frozen.
 - **HTML5 Fast shader-baking renderer rule (2026-11-29)**: the shader baker
   compiles the *editor's* active renderer, so export with `--rendering-method`
   matching `rendering/renderer/rendering_method.web` (Forward Mobile web ->

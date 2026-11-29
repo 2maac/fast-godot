@@ -36377,11 +36377,27 @@ index 00000000000..ba3e07c44e6
 +Each phase is independent and can be shipped separately.
 diff --git a/webgpu/notes/precompile_specialized_to_wgsl.md b/webgpu/notes/precompile_specialized_to_wgsl.md
 new file mode 100644
-index 00000000000..7f267cb8748
+index 00000000000..5b91ba02a19
 --- /dev/null
 +++ b/webgpu/notes/precompile_specialized_to_wgsl.md
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,417 @@
 +# Build-Time WGSL Precompilation for Specialized Shaders via `override` Constants
++
++> **2026-11-29 update (current state).** This note documents the original
++> **naga** implementation. Naga was replaced by Tint in the 4.6.2→4.8 migration
++> and the runtime override pipeline was lost with it (`freeze_spec_constant_ops`
++> always folded the defaults, so every new specialization re-ran Tint on a
++> patched SPIR-V copy). The override path is now re-enabled for the **Forward
++> Mobile web build** through Tint: `spirv_preprocess::prepare_for_tint(...,
++> p_freeze_spec_constants = false)` keeps the SpecId decorations, the shader
++> baker sets `HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE` on containers it could
++> bake that way (all-or-nothing, frozen fallback otherwise), and
++> `RenderingDeviceDriverWebGPU` passes the specialization through WebGPU
++> pipeline constants instead of creating specialized modules. The mobile
++> ubershader fallback is also disabled on web. See
++> `docs/WEBGPU_HANDOFF.md` ("Forward Mobile WebGPU: baked `override` constants +
++> no ubershaders (2026-11-29)") for the design and measured A/B numbers. The
++> naga-specific sections below are kept as history.
 +
 +**Date**: 2026-05-07
 +**Branch**: `webgpu-4.6.2`

@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..1b3838ccafa
+index 00000000000..d32adfcec0d
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,10665 @@
+@@ -0,0 +1,10693 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2293,6 +2293,9 @@ index 00000000000..1b3838ccafa
 +// Timed with performance.now(), which is what the startup cost is measured in.
 +struct WGCreationStats {
 +	uint32_t shaders_requested = 0, shaders = 0, spec_modules = 0, render_pipelines = 0, compute_pipelines = 0;
++	// Pipelines that passed their specialization as WebGPU pipeline constants
++	// (baked WGSL `@id(N) override`) instead of creating specialized modules.
++	uint32_t override_pipelines = 0;
 +	double shader_ms = 0, tint_ms = 0, spec_ms = 0, render_pipeline_ms = 0, compute_pipeline_ms = 0;
 +};
 +static WGCreationStats _creation_stats;
@@ -7180,9 +7183,15 @@ index 00000000000..1b3838ccafa
 +		}
 +	}
 +
-+	shader->has_override_declarations = detected_override_declarations;
-+	if (detected_override_declarations) {
-+		print_verbose(vformat("WebGPU: shader '%s' has override declarations — will use pipeline constants for specialization.", shader->name));
++	// The container is authoritative: a specialization-complete bake means every
++	// spec constant is either an @id(N) override (values passed as WebGPU pipeline
++	// constants) or provably unused, so the legacy patched-SPIR-V re-translation
++	// must not run at all. Text detection alone would still take the legacy path
++	// for shaders whose (unused) constants Tint dropped from the WGSL, which is
++	// what made baked builds re-run Tint for every distinct pipeline.
++	shader->has_override_declarations = wg_container->has_complete_specialization();
++	if (shader->has_override_declarations) {
++		print_verbose(vformat("WebGPU: shader '%s' has %s; pipeline constants are used for specialization.", shader->name, detected_override_declarations ? "WGSL override declarations" : "no specialization constants"));
 +	}
 +
 +	if (!error_text.is_empty()) {
@@ -11322,10 +11331,11 @@ index 00000000000..1b3838ccafa
 +	const WGRenderPass::SubpassInfo &subpass = rp->subpasses[p_render_subpass];
 +
 +	// --- Specialization constants ---
-+	// If the base shader modules were compiled with WGSL override declarations
-+	// (spirv_to_wgsl_with_overrides), we can pass specialization values as
-+	// pipeline constants instead of creating specialized shader modules.
-+	// This eliminates all runtime SPIR-V patching and Tint conversion.
++	// If the shader was baked specialization-complete (WGSL `@id(N) override`
++	// declarations, or no spec constants at all), pass the specialization values
++	// as pipeline constants instead of creating specialized shader modules. This
++	// eliminates all runtime SPIR-V patching and Tint conversion for those
++	// pipelines; containers without the flag keep the legacy path.
 +	WGPUShaderModule vertex_module = shader->stage_modules[SHADER_STAGE_VERTEX];
 +	WGPUShaderModule fragment_module = shader->stage_modules[SHADER_STAGE_FRAGMENT];
 +	WGPUShaderModule specialized_vertex = nullptr;
@@ -11342,6 +11352,7 @@ index 00000000000..1b3838ccafa
 +	if (p_specialization_constants.size() > 0) {
 +		if (use_override_path) {
 +			// Override path: pass constants at pipeline creation, reuse base modules.
++			_creation_stats.override_pipelines++;
 +			const HashSet<uint32_t> &vtx_ids = shader->stage_override_ids[SHADER_STAGE_VERTEX];
 +			const HashSet<uint32_t> &frg_ids = shader->stage_override_ids[SHADER_STAGE_FRAGMENT];
 +			for (uint32_t i = 0; i < p_specialization_constants.size(); i++) {
@@ -11376,6 +11387,9 @@ index 00000000000..1b3838ccafa
 +			}
 +		} else {
 +			// Legacy path: patch SPIR-V and create specialized modules via Tint.
++			// Only shaders that are unbaked or whose bake had to freeze the
++			// specialization constants take this path (the container decides, see
++			// RenderingShaderContainerWebGPU::has_complete_specialization()).
 +			if (!shader->stage_spirv[SHADER_STAGE_VERTEX].is_empty()) {
 +				specialized_vertex = _create_module_with_spec_constants(
 +						shader->stage_spirv[SHADER_STAGE_VERTEX], p_specialization_constants, SHADER_STAGE_VERTEX);
@@ -12110,6 +12124,7 @@ index 00000000000..1b3838ccafa
 +	bool use_override_path = shader->has_override_declarations;
 +	if (p_specialization_constants.size() > 0) {
 +		if (use_override_path) {
++			_creation_stats.override_pipelines++;
 +			const HashSet<uint32_t> &cmp_ids = shader->stage_override_ids[SHADER_STAGE_COMPUTE];
 +			for (uint32_t i = 0; i < p_specialization_constants.size(); i++) {
 +				const PipelineSpecializationConstant &sc = p_specialization_constants[i];
@@ -12446,9 +12461,9 @@ index 00000000000..1b3838ccafa
 +		const WGCreationStats &cs = _creation_stats;
 +		EM_ASM({
 +			console.log('[PERF] create: shaders=' + $0 + '/' + $12 + '/' + $1.toFixed(0) + 'ms tint=' + $2 + '/' + $3.toFixed(0) + 'ms baked=' + $13 + ' precompiled=' + $4 + ' disk=' + $11 +
-+				' spec_modules=' + $5 + '/' + $6.toFixed(0) + 'ms render_pipelines=' + $7 + '/' + $8.toFixed(0) + 'ms compute_pipelines=' + $9 + '/' + $10.toFixed(0) + 'ms at=' + performance.now().toFixed(0));
++				' spec_modules=' + $5 + '/' + $6.toFixed(0) + 'ms render_pipelines=' + $7 + '/' + $8.toFixed(0) + 'ms compute_pipelines=' + $9 + '/' + $10.toFixed(0) + 'ms overrides=' + $14 + ' at=' + performance.now().toFixed(0));
 +		}, cs.shaders, cs.shader_ms, _spv_to_wgsl_cache_misses, cs.tint_ms, _spv_to_wgsl_precompiled_hits,
-+				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, _spv_to_wgsl_baked_hits);
++				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, _spv_to_wgsl_baked_hits, cs.override_pipelines);
 +		perf.reset();
 +		perf.frames_since_log = 0;
 +		perf.last_log_time = now;
@@ -12541,6 +12556,19 @@ index 00000000000..1b3838ccafa
 +
 +uint64_t RenderingDeviceDriverWebGPU::get_lazily_memory_used() {
 +	return 0;
++}
++
++RenderingDeviceDriver::DriverWorkarounds RenderingDeviceDriverWebGPU::get_driver_workarounds() const {
++	RenderingDeviceDriver::DriverWorkarounds workarounds;
++	// Browser WebGPU pipeline compilation is synchronous (the engine's pipeline
++	// cache already compiles on the render thread under WEB_ENABLED), so the
++	// Forward Mobile ubershader fallback never actually covers a background
++	// compile: the specialized pipeline has already finished synchronously when
++	// the ubershader is requested, and the ubershader variant is a second shader
++	// module + pipeline compile. Disabling it removes that duplicate work (and
++	// the baked ubershader shader variants are simply never referenced).
++	workarounds.disable_ubershaders = true;
++	return workarounds;
 +}
 +
 +uint64_t RenderingDeviceDriverWebGPU::limit_get(Limit p_limit) {
@@ -12719,10 +12747,10 @@ index 00000000000..1b3838ccafa
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..8dd3098d65a
+index 00000000000..546fa9e1009
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,772 @@
+@@ -0,0 +1,779 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13476,6 +13504,13 @@ index 00000000000..8dd3098d65a
 +	virtual uint64_t api_trait_get(ApiTrait p_trait) override final;
 +	/// Check if a feature is supported (multiview, VRS, etc.).
 +	virtual bool has_feature(Features p_feature) override final;
++	/// Driver workarounds. On the web the Forward Mobile ubershader fallback is
++	/// pure overhead: browser pipeline creation is synchronous, so the ubershader
++	/// pipeline and the specialized pipeline it is meant to cover are both
++	/// compiled in the same frame (and the ubershader shader variant is an extra
++	/// compile + module). Disabling it drops ~half the per-material pipeline
++	/// creations at load/first use. See docs/WEBGPU_HANDOFF.md.
++	virtual DriverWorkarounds get_driver_workarounds() const override final;
 +	/// Get multiview capabilities. Not supported in WebGPU.
 +	virtual const MultiviewCapabilities &get_multiview_capabilities() override final;
 +	/// Get fragment shading rate capabilities. Not supported in WebGPU.
@@ -13497,10 +13532,10 @@ index 00000000000..8dd3098d65a
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_shader_container_webgpu.cpp b/drivers/webgpu/rendering_shader_container_webgpu.cpp
 new file mode 100644
-index 00000000000..43ceb94f7f1
+index 00000000000..36a896a68f6
 --- /dev/null
 +++ b/drivers/webgpu/rendering_shader_container_webgpu.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,443 @@
 +/**************************************************************************/
 +/*  rendering_shader_container_webgpu.cpp                                 */
 +/**************************************************************************/
@@ -13538,6 +13573,8 @@ index 00000000000..43ceb94f7f1
 +#include "core/templates/hash_set.h"
 +
 +#ifdef WEBGPU_BAKE_WGSL
++#include "core/os/os.h"
++
 +#include "spirv_preprocess.h"
 +#include "spirv_to_wgsl.h"
 +
@@ -13713,6 +13750,9 @@ index 00000000000..43ceb94f7f1
 +	stage_wgsl.resize(1);
 +	stage_wgsl[0] = doubled_wgsl.utf8();
 +	header_data.flags |= HEADER_FLAG_HAS_WGSL;
++	// Hand-written WGSL carries no SPIR-V specialization constants; there is
++	// nothing for the driver's per-specialization translation to do.
++	header_data.flags |= HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE;
 +	header_data.push_constant_bind_group = NO_PUSH_CONSTANTS;
 +	return true;
 +}
@@ -13736,6 +13776,11 @@ index 00000000000..43ceb94f7f1
 +	const uint32_t stage_count = p_shader.shader_stages.size();
 +	shaders.resize(stage_count);
 +	stage_wgsl.resize(stage_count);
++	// Rebuilt below when this bake is complete; a container may be reused.
++	header_data.flags &= ~HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE;
++
++	Vector<Vector<uint8_t>> stage_spirv;
++	stage_spirv.resize(stage_count);
 +
 +	for (uint32_t i = 0; i < stage_count; i++) {
 +		const ReflectShaderStage &stage = p_shader.shader_stages[i];
@@ -13745,24 +13790,102 @@ index 00000000000..43ceb94f7f1
 +		shaders.write[i].code_compression_flags = 0; // No compression.
 +		shaders.write[i].code_decompressed_size = 0; // 0 = not compressed (use raw bytes).
 +		shaders.write[i].code_compressed_bytes = spirv_bytes;
++		stage_spirv.write[i] = spirv_bytes;
++	}
 +
 +#ifdef WEBGPU_BAKE_WGSL
-+		header_data.flags |= HEADER_FLAG_HAS_WGSL;
-+		// Baking: translate now so the browser skips Tint for this stage.
-+		//
-+		// Tint aborts the process on constructs it cannot lower, and this runs in
-+		// the editor's worker threads while exporting: one such variant would kill
-+		// the export. Skip those stages (the browser only translates a stage it
-+		// actually compiles). See spirv_preprocess::scan_tint_risks().
-+		// Scan the PREPROCESSED module: our passes already strip or rewrite some
-+		// hazards (Volatile, same-width integer converts), so scanning the raw form
-+		// would skip stages unnecessarily.
-+		Vector<uint8_t> prepared = spirv_preprocess::prepare_for_tint(spirv_bytes);
-+		String risk;
-+		if (spirv_preprocess::scan_tint_risks(prepared, risk)) {
-+			WARN_PRINT(vformat("WebGPU: not baking WGSL for '%s' stage %d (%s); the browser will translate it if it is ever used.",
-+					String(shader_name.get_data()), (int)stage.shader_stage, risk));
++	// Baking: translate now so the browser skips Tint for this stage.
++	//
++	// Tint aborts the process on constructs it cannot lower, and this runs in the
++	// editor's worker threads while exporting: one such variant would kill the
++	// export. Skip those stages (the browser only translates a stage it actually
++	// compiles). See spirv_preprocess::scan_tint_risks().
++	header_data.flags |= HEADER_FLAG_HAS_WGSL;
++
++	// Preferred bake: keep the SpecId decorations so Tint emits WGSL
++	// `@id(N) override` declarations. The driver then passes the pipeline's
++	// specialization values as WebGPU pipeline constants and one baked module
++	// serves every specialization, instead of re-running Tint (in wasm, on the
++	// main thread) for every distinct set of constants -- the dominant remaining
++	// first-use cost on web. See docs/WEBGPU_HANDOFF.md.
++	//
++	// All-or-nothing per container: if any stage cannot be baked this way the
++	// whole container falls back to the frozen bake. Mixing frozen and override
++	// WGSL within one shader would be incorrect (the driver picks the override
++	// path per shader, so a frozen stage would silently ignore its constants).
++	bool override_bake_ok = true;
++	bool have_spec_constants = false;
++	// Debug/AB escape hatch: bake the pre-override (frozen) way even when the WGSL
++	// override path is available, so one build can compare both behaviors.
++	const bool skip_override_bake = OS::get_singleton()->has_environment("WGPU_NO_OVERRIDE_BAKE");
++	for (uint32_t i = 0; i < stage_count; i++) {
++		if (spirv_preprocess::has_spec_constants(stage_spirv[i])) {
++			have_spec_constants = true;
++			break;
++		}
++	}
++	if (have_spec_constants && skip_override_bake) {
++		override_bake_ok = false;
++		print_verbose(vformat("WebGPU: baking '%s' with frozen specialization constants (WGPU_NO_OVERRIDE_BAKE).", String(shader_name.get_data())));
++	} else if (have_spec_constants) {
++		String fallback_reason;
++		Vector<CharString> override_wgsl;
++		override_wgsl.resize(stage_count);
++		for (uint32_t i = 0; i < stage_count; i++) {
++			// Scan the PREPROCESSED module: our passes already strip or rewrite
++			// some hazards (Volatile, same-width integer converts), so scanning the
++			// raw form would skip stages unnecessarily.
++			Vector<uint8_t> prepared = spirv_preprocess::prepare_for_tint(stage_spirv[i], /*p_freeze_spec_constants=*/false);
++			String risk;
++			if (spirv_preprocess::scan_tint_risks(prepared, risk)) {
++				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, risk);
++				override_bake_ok = false;
++				break;
++			}
++			if (spirv_preprocess::scan_override_risks(prepared, risk)) {
++				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, risk);
++				override_bake_ok = false;
++				break;
++			}
++			String error;
++			char *wgsl = webgpu_spirv_to_wgsl_prepared(prepared.ptr(), (int)prepared.size(), &error);
++			if (wgsl == nullptr) {
++				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, error);
++				override_bake_ok = false;
++				break;
++			}
++			override_wgsl.write[i] = CharString(wgsl);
++			free(wgsl);
++		}
++		if (override_bake_ok) {
++			for (uint32_t i = 0; i < stage_count; i++) {
++				stage_wgsl[i] = override_wgsl[i];
++			}
++			print_verbose(vformat("WebGPU: baked '%s' WGSL with specialization overrides (%d stage(s)).", String(shader_name.get_data()), (int)stage_count));
 +		} else {
++			print_verbose(vformat("WebGPU: baking '%s' with frozen specialization constants (%s); its pipelines re-translate per specialization.", String(shader_name.get_data()), fallback_reason));
++		}
++	}
++
++	// The baked WGSL is specialization-complete when it was translated with the
++	// SpecIds preserved (every used constant is an @id override), or when the
++	// module has no specialization constants at all (nothing to specialize).
++	if (!have_spec_constants || override_bake_ok) {
++		header_data.flags |= HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE;
++	}
++
++	if (!have_spec_constants || !override_bake_ok) {
++		// Frozen bake: specialization constants become their default values.
++		// This is the pre-override behavior (the driver re-translates a patched
++		// copy for each distinct set of pipeline constants).
++		for (uint32_t i = 0; i < stage_count; i++) {
++			Vector<uint8_t> prepared = spirv_preprocess::prepare_for_tint(stage_spirv[i]);
++			String risk;
++			if (spirv_preprocess::scan_tint_risks(prepared, risk)) {
++				WARN_PRINT(vformat("WebGPU: not baking WGSL for '%s' stage %d (%s); the browser will translate it if it is ever used.",
++						String(shader_name.get_data()), (int)p_shader.shader_stages[i].shader_stage, risk));
++				continue;
++			}
 +			String error;
 +			char *wgsl = webgpu_spirv_to_wgsl_prepared(prepared.ptr(), (int)prepared.size(), &error);
 +			if (wgsl) {
@@ -13772,8 +13895,8 @@ index 00000000000..43ceb94f7f1
 +				WARN_PRINT(vformat("WebGPU: SPIR-V to WGSL failed for '%s', left to the browser: %s", String(shader_name.get_data()), error));
 +			}
 +		}
-+#endif
 +	}
++#endif
 +
 +	// Decide push constant bind group slot.
 +	if (p_shader.push_constant_size > 0) {
@@ -13858,10 +13981,10 @@ index 00000000000..43ceb94f7f1
 +
 diff --git a/drivers/webgpu/rendering_shader_container_webgpu.h b/drivers/webgpu/rendering_shader_container_webgpu.h
 new file mode 100644
-index 00000000000..dad0b0a2ed6
+index 00000000000..153e6cfc206
 --- /dev/null
 +++ b/drivers/webgpu/rendering_shader_container_webgpu.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,137 @@
 +/**************************************************************************/
 +/*  rendering_shader_container_webgpu.h                                   */
 +/**************************************************************************/
@@ -13907,6 +14030,15 @@ index 00000000000..dad0b0a2ed6
 +	static constexpr uint32_t FORMAT_VERSION = 2; // 2: per-stage WGSL.
 +	static constexpr uint32_t NO_PUSH_CONSTANTS = UINT32_MAX;
 +	static constexpr uint32_t HEADER_FLAG_HAS_WGSL = 1; // Each stage is followed by its WGSL.
++	// The baked WGSL is specialization-complete: every specialization constant of
++	// the packed SPIR-V is either present as an @id(N) override declaration or
++	// provably unused in that stage (Tint only drops a spec constant when the
++	// stage never reads it). The driver can then pass the pipeline's constants as
++	// WebGPU pipeline constants instead of re-running Tint over the patched SPIR-V
++	// for every distinct set of constants. Containers without the flag (unbaked,
++	// or baked with the constants frozen to their defaults) must keep the legacy
++	// per-specialization translation path.
++	static constexpr uint32_t HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE = 2;
 +
 +	struct HeaderData {
 +		uint32_t push_constant_bind_group = NO_PUSH_CONSTANTS; // UINT32_MAX = no push constants.
@@ -13941,6 +14073,9 @@ index 00000000000..dad0b0a2ed6
 +	uint32_t get_push_constant_binding() const { return header_data.push_constant_binding; }
 +	// Empty when the container has no WGSL for that stage.
 +	CharString get_stage_wgsl(uint32_t p_index) const { return p_index < stage_wgsl.size() ? stage_wgsl[p_index] : CharString(); }
++	// True when the baked WGSL fully encodes the specialization (see
++	// HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE).
++	bool has_complete_specialization() const { return (header_data.flags & HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE) != 0; }
 +	bool has_push_constants() const { return header_data.push_constant_bind_group != NO_PUSH_CONSTANTS; }
 +
 +	// Fills this container with a single WGSL compute stage + hand-built reflection.
@@ -13989,10 +14124,10 @@ index 00000000000..dad0b0a2ed6
 +
 diff --git a/drivers/webgpu/spirv_preprocess.cpp b/drivers/webgpu/spirv_preprocess.cpp
 new file mode 100644
-index 00000000000..5416e94d291
+index 00000000000..50836f79e5b
 --- /dev/null
 +++ b/drivers/webgpu/spirv_preprocess.cpp
-@@ -0,0 +1,3359 @@
+@@ -0,0 +1,3585 @@
 +/**************************************************************************/
 +/*  spirv_preprocess.cpp                                                  */
 +/**************************************************************************/
@@ -14398,6 +14533,226 @@ index 00000000000..5416e94d291
 +	}
 +
 +	return out;
++}
++
++// ---- has_spec_constants ----
++
++bool has_spec_constants(const Vector<uint8_t> &p_bytes) {
++	const int64_t len = p_bytes.size();
++	const uint32_t total_words = (uint32_t)(len / 4);
++	if (total_words < 5) {
++		return false;
++	}
++	const uint8_t *data = p_bytes.ptr();
++	uint32_t pos = 5;
++	while (pos < total_words) {
++		const uint32_t w0 = read_word(data, len, pos);
++		const uint32_t wc = (w0 >> 16);
++		const uint16_t op = (uint16_t)(w0 & 0xFFFF);
++		if (wc == 0 || pos + wc > total_words) {
++			break;
++		}
++		if (op == OP_DECORATE && wc >= 4 && read_word(data, len, pos + 2) == DECO_SPEC_ID) {
++			return true;
++		}
++		pos += wc;
++	}
++	return false;
++}
++
++// ---- scan_override_risks ----
++
++bool scan_override_risks(const Vector<uint8_t> &p_bytes, String &r_reason) {
++	// Tint's SPIR-V reader lowers specialization constants to WGSL `override`
++	// declarations. Unlike freeze_spec_constant_ops() it does not pre-evaluate
++	// OpSpecConstantOp, so a module handed to Tint with its SpecIds intact must
++	// only contain forms that reader can express as WGSL overrides -- the rest
++	// trip TINT_ICE/TINT_ASSERT, which abort the process (the shader baker runs
++	// Tint in-process, so that would kill the export). This mirrors the opcode
++	// switch in Tint's lang/spirv/reader/parser/parser.cc (EmitSpecConstants).
++	static constexpr uint16_t OP_BITWISE_AND = 199;
++	static constexpr uint16_t OP_BITWISE_OR = 197;
++	static constexpr uint16_t OP_BITWISE_XOR = 198;
++	static constexpr uint16_t OP_I_EQUAL = 170;
++	static constexpr uint16_t OP_I_NOT_EQUAL = 171;
++	static constexpr uint16_t OP_S_GREATER_THAN = 173;
++	static constexpr uint16_t OP_S_GREATER_THAN_EQUAL = 175;
++	static constexpr uint16_t OP_U_GREATER_THAN = 172;
++	static constexpr uint16_t OP_U_GREATER_THAN_EQUAL = 174;
++	static constexpr uint16_t OP_S_LESS_THAN = 177;
++	static constexpr uint16_t OP_S_LESS_THAN_EQUAL = 179;
++	static constexpr uint16_t OP_U_LESS_THAN = 176;
++	static constexpr uint16_t OP_U_LESS_THAN_EQUAL = 178;
++	static constexpr uint16_t OP_LOGICAL_AND = 167;
++	static constexpr uint16_t OP_LOGICAL_OR = 166;
++	static constexpr uint16_t OP_LOGICAL_NOT = 168;
++	static constexpr uint16_t OP_LOGICAL_EQUAL = 164;
++	static constexpr uint16_t OP_LOGICAL_NOT_EQUAL = 165;
++	static constexpr uint16_t OP_NOT = 200;
++	static constexpr uint16_t OP_F_CONVERT = 115;
++	static constexpr uint16_t OP_S_NEGATE = 126;
++	static constexpr uint16_t OP_I_ADD = 128;
++	static constexpr uint16_t OP_I_SUB = 130;
++	static constexpr uint16_t OP_I_MUL = 132;
++	static constexpr uint16_t OP_S_DIV = 135;
++	static constexpr uint16_t OP_U_DIV = 134;
++	static constexpr uint16_t OP_U_MOD = 137;
++	static constexpr uint16_t OP_S_MOD = 139;
++	static constexpr uint16_t OP_S_REM = 141;
++	static constexpr uint16_t OP_SHIFT_LEFT_LOGICAL = 196;
++	static constexpr uint16_t OP_SHIFT_RIGHT_LOGICAL = 194;
++	static constexpr uint16_t OP_SHIFT_RIGHT_ARITHMETIC = 195;
++	static constexpr uint16_t OP_COMPOSITE_EXTRACT = 81;
++	static constexpr uint16_t OP_SELECT = 169;
++	static constexpr uint32_t BUILTIN_WORKGROUP_SIZE = 23;
++
++	const int64_t len = p_bytes.size();
++	const uint32_t total_words = (uint32_t)(len / 4);
++	if (total_words < 5) {
++		return false;
++	}
++	const uint8_t *data = p_bytes.ptr();
++
++	// Scalar type id -> WGSL-override-representable kind (0 = not representable).
++	// Layout guarantees types are defined before the spec constants that use them,
++	// and decorations (annotations) before both, so one forward pass suffices.
++	HashMap<uint32_t, uint32_t> type_kind;
++	// Spec constants carrying a SpecId decoration.
++	HashSet<uint32_t> spec_ids;
++
++	uint32_t pos = 5;
++	while (pos < total_words) {
++		const uint32_t w0 = read_word(data, len, pos);
++		const uint32_t wc = (w0 >> 16);
++		const uint16_t op = (uint16_t)(w0 & 0xFFFF);
++		if (wc == 0 || pos + wc > total_words) {
++			break;
++		}
++
++		switch (op) {
++			case OP_TYPE_BOOL: {
++				if (wc >= 2) {
++					type_kind.insert(read_word(data, len, pos + 1), 1);
++				}
++			} break;
++			case OP_TYPE_INT: {
++				if (wc >= 4) {
++					const uint32_t id = read_word(data, len, pos + 1);
++					const uint32_t width = read_word(data, len, pos + 2);
++					const uint32_t signedness = read_word(data, len, pos + 3);
++					// WGSL overrides: i32/u32 only (Tint has no other concrete int widths).
++					type_kind.insert(id, width == 32 ? (signedness ? 2u : 3u) : 0u);
++				}
++			} break;
++			case OP_TYPE_FLOAT: {
++				if (wc >= 3) {
++					const uint32_t id = read_word(data, len, pos + 1);
++					const uint32_t width = read_word(data, len, pos + 2);
++					type_kind.insert(id, width == 32 ? 4u : (width == 16 ? 5u : 0u));
++				}
++			} break;
++			case OP_DECORATE: {
++				if (wc >= 4) {
++					const uint32_t target = read_word(data, len, pos + 1);
++					const uint32_t deco = read_word(data, len, pos + 2);
++					if (deco == DECO_SPEC_ID) {
++						spec_ids.insert(target);
++					} else if (deco == DECO_BUILTIN && read_word(data, len, pos + 3) == BUILTIN_WORKGROUP_SIZE) {
++						// WGSL @workgroup_size() must be const-expressions; a spec
++						// constant there cannot become an override declaration.
++						r_reason = "WorkgroupSize specialization constant";
++						return true;
++					}
++				}
++			} break;
++			case OP_SPEC_CONSTANT_TRUE:
++			case OP_SPEC_CONSTANT_FALSE: {
++				// wc >= 3: [type_id, result_id]; bools are always representable.
++			} break;
++			case OP_SPEC_CONSTANT: {
++				if (wc >= 4) {
++					const uint32_t type_id = read_word(data, len, pos + 1);
++					const uint32_t result_id = read_word(data, len, pos + 2);
++					const uint32_t *kind = type_kind.getptr(type_id);
++					if (kind == nullptr || *kind == 0) {
++						r_reason = "specialization constant of a non-scalar/non-32-bit type";
++						return true;
++					}
++					if (spec_ids.has(result_id)) {
++						// Fine: this is the normal @id(N) override case. The
++						// decoration was already recorded above.
++					}
++				}
++			} break;
++			case OP_SPEC_CONSTANT_COMPOSITE: {
++				if (wc >= 3) {
++					const uint32_t result_id = read_word(data, len, pos + 2);
++					if (spec_ids.has(result_id)) {
++						r_reason = "OpSpecConstantComposite with SpecId";
++						return true;
++					}
++				}
++			} break;
++			case OP_SPEC_CONSTANT_OP: {
++				if (wc >= 4) {
++					const uint32_t result_id = read_word(data, len, pos + 2);
++					const uint16_t spec_op = (uint16_t)read_word(data, len, pos + 3);
++					switch (spec_op) {
++						case OP_BITWISE_AND:
++						case OP_BITWISE_OR:
++						case OP_BITWISE_XOR:
++						case OP_I_EQUAL:
++						case OP_I_NOT_EQUAL:
++						case OP_S_GREATER_THAN:
++						case OP_S_GREATER_THAN_EQUAL:
++						case OP_U_GREATER_THAN:
++						case OP_U_GREATER_THAN_EQUAL:
++						case OP_S_LESS_THAN:
++						case OP_S_LESS_THAN_EQUAL:
++						case OP_U_LESS_THAN:
++						case OP_U_LESS_THAN_EQUAL:
++						case OP_LOGICAL_AND:
++						case OP_LOGICAL_OR:
++						case OP_LOGICAL_NOT:
++						case OP_LOGICAL_EQUAL:
++						case OP_LOGICAL_NOT_EQUAL:
++						case OP_NOT:
++						case OP_F_CONVERT:
++						case OP_S_NEGATE:
++						case OP_I_ADD:
++						case OP_I_SUB:
++						case OP_I_MUL:
++						case OP_S_DIV:
++						case OP_U_DIV:
++						case OP_U_MOD:
++						case OP_S_MOD:
++						case OP_S_REM:
++						case OP_SHIFT_LEFT_LOGICAL:
++						case OP_SHIFT_RIGHT_LOGICAL:
++						case OP_SHIFT_RIGHT_ARITHMETIC:
++						case OP_COMPOSITE_EXTRACT:
++						case OP_SELECT:
++							break;
++						default:
++							r_reason = String("OpSpecConstantOp opcode ") + itos((int)spec_op);
++							return true;
++					}
++					if (spec_ids.has(result_id)) {
++						// Tint creates the override without an id for computed spec
++						// constants, so the browser could never set this SpecId --
++						// the shader would silently use the default.
++						r_reason = "OpSpecConstantOp with SpecId";
++						return true;
++					}
++				}
++			} break;
++			default:
++				break;
++		}
++
++		pos += wc;
++	}
++	return false;
 +}
 +
 +// ---- convert_push_constants_to_uniforms ----
@@ -17328,10 +17683,16 @@ index 00000000000..5416e94d291
 +
 +// ---- prepare_for_tint ----
 +
-+Vector<uint8_t> prepare_for_tint(const Vector<uint8_t> &p_bytes) {
++Vector<uint8_t> prepare_for_tint(const Vector<uint8_t> &p_bytes, bool p_freeze_spec_constants) {
 +	Vector<uint8_t> spv = p_bytes;
 +	spv = inline_opaque_functions(spv);
-+	spv = freeze_spec_constant_ops(spv);
++	if (p_freeze_spec_constants) {
++		// Legacy specialization path: bake the default values into the module and
++		// re-translate a patched copy for every distinct set of pipeline constants.
++		spv = freeze_spec_constant_ops(spv);
++	}
++	// else: keep the SpecId decorations so Tint emits WGSL `@id(N) override`
++	// declarations (see scan_override_risks() for the constructs this can handle).
 +	spv = rewrite_copy_logical(spv);
 +	spv = rewrite_terminate_invocation(spv);
 +	spv = rewrite_is_inf_nan(spv);
@@ -17354,10 +17715,10 @@ index 00000000000..5416e94d291
 +} // namespace spirv_preprocess
 diff --git a/drivers/webgpu/spirv_preprocess.h b/drivers/webgpu/spirv_preprocess.h
 new file mode 100644
-index 00000000000..9a2344dfd23
+index 00000000000..e354e6cc7c9
 --- /dev/null
 +++ b/drivers/webgpu/spirv_preprocess.h
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,250 @@
 +/**************************************************************************/
 +/*  spirv_preprocess.h                                                    */
 +/**************************************************************************/
@@ -17413,6 +17774,31 @@ index 00000000000..9a2344dfd23
 +// them with regular OpConstant instructions. Also converts OpSpecConstant*
 +// to their non-specialization equivalents and strips SpecId decorations.
 +Vector<uint8_t> freeze_spec_constant_ops(const Vector<uint8_t> &p_bytes);
++
++// True when the module carries at least one SpecId decoration, i.e. has
++// specialization constants that survive prepare_for_tint(/*freeze=*/false) as
++// WGSL `override` declarations. Cheap (one pass over the module).
++bool has_spec_constants(const Vector<uint8_t> &p_bytes);
++
++// Scan a SPIR-V module for specialization-constant constructs that Tint's
++// SPIR-V reader cannot lower to WGSL `override` declarations. Tint aborts the
++// process (TINT_ICE / TINT_ASSERT) on those, so a module that trips this scan
++// must be translated with freeze_spec_constant_ops() instead (the legacy
++// per-pipeline re-translation path). Call it on the PREPROCESSED, non-frozen
++// module produced by prepare_for_tint(p_bytes, /*p_freeze_spec_constants=*/false).
++// Checks:
++//  - OpSpecConstantOp with an opcode Tint's override lowering does not handle
++//    (it handles bitwise/critical arithmetic/comparison/logical/select/shift/
++//    negate/fconvert/composite-extract; SConvert/UConvert/CompositeInsert/
++//    VectorShuffle/unknown abort);
++//  - OpSpecConstantOp carrying a SpecId decoration (Tint drops the id, so the
++//    browser could never set that constant -- semantics would change);
++//  - OpSpecConstantComposite carrying a SpecId decoration (TINT_ASSERT);
++//  - spec constants of a type WGSL overrides cannot express (WGSL overrides are
++//    scalar bool/i32/u32/f32/f16 only);
++//  - WorkgroupSize builtin decorations backed by spec constants (WGSL
++//    @workgroup_size cannot be an override expression).
++bool scan_override_risks(const Vector<uint8_t> &p_bytes, String &r_reason);
 +
 +// Convert push-constant variables to storage buffer (read-only) at
 +// descriptor set 3, binding 120 (the ring-buffer slot used by the
@@ -17571,7 +17957,16 @@ index 00000000000..9a2344dfd23
 +
 +// Run every pass above, in order, to turn glslang SPIR-V into input Tint
 +// accepts. The driver and the tint_cli precompile tool both use this.
-+Vector<uint8_t> prepare_for_tint(const Vector<uint8_t> &p_bytes);
++//
++// p_freeze_spec_constants=true (default) replaces specialization constants with
++// their default values and strips SpecId, which is what the legacy
++// per-specialization path re-translates for every distinct pipeline (see
++// _create_module_with_spec_constants()). Pass false to keep the SpecId
++// decorations so Tint emits WGSL `@id(N) override` declarations: pipeline
++// creation can then pass the specialization values as WebGPU pipeline constants
++// and one baked module serves every specialization. Only pass false after
++// scan_override_risks() reports no hazard (Tint aborts on unsupported forms).
++Vector<uint8_t> prepare_for_tint(const Vector<uint8_t> &p_bytes, bool p_freeze_spec_constants = true);
 +
 +} // namespace spirv_preprocess
 diff --git a/drivers/webgpu/spirv_to_wgsl.cpp b/drivers/webgpu/spirv_to_wgsl.cpp
@@ -18877,10 +19272,10 @@ index 00000000000..fa8c0e46ee2
 +}
 diff --git a/drivers/webgpu/tint_cli/main.cpp b/drivers/webgpu/tint_cli/main.cpp
 new file mode 100644
-index 00000000000..43cb243c325
+index 00000000000..9a94620510e
 --- /dev/null
 +++ b/drivers/webgpu/tint_cli/main.cpp
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,288 @@
 +// tint_convert_cli — Standalone SPIR-V → WGSL converter for build-time precompilation.
 +//
 +// Runs the same 14 preprocessing passes as the Godot WebGPU runtime driver,
@@ -18922,6 +19317,11 @@ index 00000000000..43cb243c325
 +	return buf;
 +}
 +
++// When true the CLI keeps SpecId decorations so Tint emits WGSL `override`
++// declarations (the shader baker's WGSL-override path) instead of freezing the
++// specialization constants to their default values.
++static bool g_preserve_spec_constants = false;
++
 +// Run the full SPIR-V preprocessing pipeline + Tint conversion.
 +// Returns WGSL string on success, empty string on failure (error written to r_error).
 +static std::string convert_spirv_to_wgsl(const std::vector<uint8_t> &p_spv_bytes, std::string &r_error) {
@@ -18935,7 +19335,20 @@ index 00000000000..43cb243c325
 +	spv.resize((int64_t)p_spv_bytes.size());
 +	memcpy(spv.ptrw(), p_spv_bytes.data(), p_spv_bytes.size());
 +
-+	spv = spirv_preprocess::prepare_for_tint(spv);
++	spv = spirv_preprocess::prepare_for_tint(spv, !g_preserve_spec_constants);
++	if (g_preserve_spec_constants) {
++		// Same hazard scans the shader baker runs: Tint aborts (TINT_ICE) on
++		// constructs it cannot express as WGSL overrides.
++		String risk;
++		if (spirv_preprocess::scan_tint_risks(spv, risk)) {
++			r_error = "override pipeline: Tint risk: " + risk.utf8();
++			return {};
++		}
++		if (spirv_preprocess::scan_override_risks(spv, risk)) {
++			r_error = "override pipeline: " + risk.utf8();
++			return {};
++		}
++	}
 +
 +	// Ensure SPIR-V version is at least 1.3 (0x00010300). The preprocessing
 +	// passes produce constructs (StorageBuffer storage class) that require 1.3,
@@ -19072,6 +19485,7 @@ index 00000000000..43cb243c325
 +	fprintf(stderr, "Usage:\n");
 +	fprintf(stderr, "  tint_convert_cli <file.spv>                       Single file → WGSL to stdout\n");
 +	fprintf(stderr, "  tint_convert_cli --batch <file1.spv> [file2.spv]  Batch → JSON to stdout\n");
++	fprintf(stderr, "  add --overrides to keep @id(N) WGSL override declarations (shader-baker path)\n");
 +}
 +
 +int main(int argc, char *argv[]) {
@@ -19082,7 +19496,19 @@ index 00000000000..43cb243c325
 +
 +	tint_wrapper_initialize();
 +
-+	bool batch_mode = (strcmp(argv[1], "--batch") == 0);
++	// --overrides (anywhere on the command line) selects the WGSL-override
++	// pipeline; strip it before parsing the positional arguments.
++	int argi = 1;
++	for (int i = 1; i < argc; i++) {
++		if (strcmp(argv[i], "--overrides") == 0) {
++			g_preserve_spec_constants = true;
++		} else {
++			argv[argi++] = argv[i];
++		}
++	}
++	argc = argi;
++
++	bool batch_mode = argc > 1 && (strcmp(argv[1], "--batch") == 0);
 +
 +	if (batch_mode) {
 +		if (argc < 3) {
