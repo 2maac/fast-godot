@@ -254,7 +254,7 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..6e22d52b993 100644
+index 7b130205a65..fa0f26a0b8f 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
 @@ -153,8 +153,13 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
@@ -316,7 +316,7 @@ index 7b130205a65..6e22d52b993 100644
  	return true;
  }
  
-@@ -413,6 +419,42 @@ String EditorExportPlatformWeb::get_name() const {
+@@ -413,6 +419,43 @@ String EditorExportPlatformWeb::get_name() const {
  	return "Web";
  }
  
@@ -330,7 +330,8 @@ index 7b130205a65..6e22d52b993 100644
 +	}
 +	// The web build's renderer is the project's `rendering/renderer/rendering_method.web`
 +	// override (falling back to the base rendering method when the override is absent).
-+	String target_renderer = p_preset->get_project_setting("rendering/renderer/rendering_method.web");
++	// EditorExportPreset::get_project_setting() is not const-qualified; the preset is owned by the exporter for the duration of the call.
++	String target_renderer = const_cast<EditorExportPreset *>(p_preset)->get_project_setting("rendering/renderer/rendering_method.web");
 +	if (target_renderer.is_empty()) {
 +		target_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
 +	}
@@ -359,7 +360,7 @@ index 7b130205a65..6e22d52b993 100644
  String EditorExportPlatformWeb::get_os_name() const {
  	return "Web";
  }
-@@ -493,6 +535,15 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+@@ -493,6 +536,15 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
