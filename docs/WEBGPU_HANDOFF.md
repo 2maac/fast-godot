@@ -1695,8 +1695,9 @@ on the engine thread.
 when `window.__tpsMouseCapture.want` is set, i.e. while a real input event is
 being dispatched. The menu sets `want=false` and releases the capture when it
 loads (so the UI has a cursor); PLAY (and the player scene) set `want=true`, so
-the first movement key or click in gameplay acquires the lock — no browser
-rejection possible. `player/player_input.gd` keeps a `capture_mouse()` retry and
+the first click in gameplay acquires the lock (a key press also asks for it
+from inside the keydown handler; the click path is the browser-verified one) —
+no stale-gesture rejection possible. `player/player_input.gd` keeps a `capture_mouse()` retry and
 shows a "Click to capture the mouse" hint while
 `Input.get_mouse_mode() != MOUSE_MODE_CAPTURED` (Esc/tab-switch releases), and
 `_input` re-captures on the first press.
@@ -1704,7 +1705,9 @@ shows a "Click to capture the mouse" hint while
 **Verification (headed Chrome for Testing, CDP trusted input).**
 `requestPointerLock` now fires with `userActivation.isActive=true`; the lock is
 held through gameplay, `document.exitPointerLock()` releases it, and the next
-click recaptures it. (Headless Chrome has no pointer lock at all, and the
+click recaptures it (the pointer-lock cooldown after an explicit release is
+~1.25 s in Chrome). Key-driven requests can be rejected in automation with
+`WrongDocumentError`, so the click path is the one to rely on/test. (Headless Chrome has no pointer lock at all, and the
 `--enable-unsafe-webgpu` flag is unsupported/no longer needed on Chrome 158, so
 the verification harness drops both.)
 
