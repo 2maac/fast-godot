@@ -274,7 +274,7 @@ already have a toolchain are unaffected).
 | staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-11-29 ~13:48** from the patch-stack tip `fb9c20d9253` (web-export bake-renderer guard + WebGPU mis-bake warning; staged via `/tmp/godot48-rc1/tools/build-editor.sh`, log `/tmp/stutter/editor_rebuild_guard2.log`); `Contents/MacOS/Godot` **111,257,072 B**, sha256 **`cb5803fd…`** (= `cb5803fda6f7594e72424ee8a852945e6803ab30dc75294f223006341ee1507f`), ad-hoc signed, boots `4.8.rc.custom_build.7c97c2977`. `Fast_Godot_4.8-macos.zip` rebuilt 13:50 (**58,407,887 B**, sha256 `487cb4d5…`) |
 | installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the same rebuilt binary** (sha256 `cb5803fd…`; boots `4.8.rc.custom_build.7c97c2977`; this build carries the web-export bake-renderer guard) |
 | web template | **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` written 12:36:01, **14,358,369 B**, zip sha256 **`c61caa74…`**; `godot.wasm` **51,648,673 B**, sha256 **`f28e7f77…`** (the wasm the site runs). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` written 12:37:49, **14,357,917 B**, zip sha256 **`f80d59e6…`**; its TPS export wasm is 51,133,278 B (`/tmp/site-rc1-final-threaded`). Both contain 12 `RaycastOcclusionCull` strings, 12 pmndrs strings (spatial mode 6), no temporal code, and no `[WGPU-DBG]` instrumentation strings; these zips **predate the 2026-11-29 Safari fixes** and need a rebuild; the engine source they would be built from (`~/fast_godot_toolchain/engine/source`) is current and is what Grit uses for on-demand exports (including the 2026-11-29 site build) |
-| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — current build (replaced 2026-11-29 **13:45**) is the **threads=yes + shader_baker TPS HTML5 Fast Forward Mobile** export, re-exported with `--rendering-method mobile` after the bake-renderer fix and the TPS web pointer-lock fix (see the new section): `index.html` threads=true, `index.wasm` 51,164,509 B sha256 **`d8f651d5…`**, `index.pck` 757,186,328 B sha256 **`f18e1dec…`**; the PCK has 90 `SceneForwardMobileShaderRD` variants and `requirements.cfg` textures=12/samplers=16/storage_buffers=10/storage_textures=6/uniform_buffers=3. Served with COOP/COEP; verified over HTTPS through the Godot Web Server app (wasm 51,164,509 B / pck 757,186,328 B). **History:** the bake-fix-only build (2026-11-29 13:27, wasm 51,130,619 B `c3535163…`, pck 757,183,768 B `88be9fc6…`) is backed up in `/tmp/stutter/site-bakefix-backup/`; the previous 2026-11-29 09:54 Forward+ build (wasm `bd24ffd5…`, pck 987,140,972 B `d78059cb…`) is kept in `/tmp/manifest-test3/`; the mis-baked 10:48 mobile build (pck **1,012,381,240 B** sha256 `46fda99a…`, 96 Forward+ shader variants, 0 mobile ones) is backed up in `/tmp/stutter/site-broken-backup/`; the 2026-11-28 nothreads build and its Chrome checks are older history (`/tmp/rc1_final_default_console.log`, `/tmp/rc1_final_threaded_console.log`) |
+| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — current build (replaced 2026-11-29 **15:22**) is the **threads=yes + shader_baker TPS HTML5 Fast Forward Mobile** export of the final stack (bake-renderer fix + TPS web pointer-lock fix + Forward Mobile specialization-`override` bake + web ubershader gate): `index.html` threads=true, `index.wasm` 51,165,051 B sha256 **`cda30a40…`**, `index.pck` 757,255,464 B sha256 **`c79c5974…`**; the PCK packs 128 webgpu shader-cache files (90 `SceneForwardMobileShaderRD`, all specialization-complete) and `requirements.cfg` textures=12/samplers=16/storage_buffers=10/storage_textures=6/uniform_buffers=3. Runtime shows `spec_modules=0`, `overrides≈500`, `tint=1/9x ms`; the previous 13:45 build (wasm 51,164,509 B `d8f651d5…`, pck 757,186,328 B `f18e1dec…`) is kept in `/tmp/site-override-backup/`. Served with COOP/COEP; verified over HTTPS through the Godot Web Server app (wasm 51,164,509 B / pck 757,186,328 B). **History:** the bake-fix-only build (2026-11-29 13:27, wasm 51,130,619 B `c3535163…`, pck 757,183,768 B `88be9fc6…`) is backed up in `/tmp/stutter/site-bakefix-backup/`; the previous 2026-11-29 09:54 Forward+ build (wasm `bd24ffd5…`, pck 987,140,972 B `d78059cb…`) is kept in `/tmp/manifest-test3/`; the mis-baked 10:48 mobile build (pck **1,012,381,240 B** sha256 `46fda99a…`, 96 Forward+ shader variants, 0 mobile ones) is backed up in `/tmp/stutter/site-broken-backup/`; the 2026-11-28 nothreads build and its Chrome checks are older history (`/tmp/rc1_final_default_console.log`, `/tmp/rc1_final_threaded_console.log`) |
 | build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **refreshed 2026-11-29 ~13:51** (11,149 B; editor `4.8.rc.custom_build.7c97c2977`, editor sha256 `cb5803fd…`, zip sha256 `487cb4d5…`, base `7c97c29779`, patch-stack tip `fb9c20d9253`, editor rebuilt 13:48 with the bake-renderer guard, Forward Mobile site artifact wasm `d8f651d5…` / pck `f18e1dec…`, plus a "Changes since the 2026-11-28 build" section). The staged **web-template zips** inside it are still the 2026-11-28 artifacts and need a rebuild. Not part of `patches/` |
 | source release | **removed 2026-11-26** (was tag `4.8-beta5-source` = `35e42f7d` + `fast-godot-4.8-beta5-src.zip`). New builds bootstrap from Godot's repo + the current patch **branch** (`4.8-rc1`; all tags are gone since 2026-11-28); editors built before the removal can no longer provision a fresh toolchain |
 
@@ -1682,13 +1682,26 @@ reproduces all 8 patches **byte-identically** (`0003` 50,217 B, `0004`
 (one >100 ms frame in 8 s). Safari 27.2 / Apple M5, single tab, quiet machine:
 load and burst numbers above.
 
-**Site artifact.** `/Users/orangetek/site` was replaced at 2026-11-29 13:45
-with the correctly-baked **threads=yes Forward Mobile** export that also carries
-the TPS web pointer-lock fix (see below): `index.wasm` 51,164,509 B sha256
-`d8f651d5533e608ea3324f5d5050c0d35344dd8bf382627a5d96bbda7e8c715c`,
-`index.pck` 757,186,328 B sha256
-`f18e1dec76e656b6d8c008317dd574476167fb7100a9b0d9428e73e40bde2ad6`.
-The bake-fix-only build (13:27) is in `/tmp/stutter/site-bakefix-backup/`, the
+**Site artifact.** `/Users/orangetek/site` (the Web Server app's `root_dir`,
+served publicly as `godotexamples.com` on :8443 with COOP/COEP and
+`Cache-Control: no-store`) was replaced at **2026-11-29 15:22** with the
+**threads=yes Forward Mobile export of the final stack**, i.e. the
+specialization-`override` bake + web ubershader gate from the "Forward Mobile
+WebGPU: baked `override` constants + no ubershaders" section, on top of the
+earlier bake-renderer fix and the TPS web pointer-lock fix: `index.wasm`
+51,165,051 B sha256
+`cda30a4042e4f3ddcf6225cd854540ee58fffb3e1353003e8a9290bbb7cb66d8`,
+`index.pck` 757,255,464 B sha256
+`c79c597449fb692f76ee41f65c5424ffb2cdf94c8233a4828b6d24d85ee46927`.
+The PCK packs 128 webgpu shader-cache files including 90
+`SceneForwardMobileShaderRD` ones (all specialization-complete, `@id(N)`
+overrides), so the `[PERF] create` line reports `spec_modules=0`,
+`overrides≈500` and `tint=1/9x ms` (was `spec_modules=1006`, `tint=580/27.9 s`,
+`overrides=0` on the previous 13:45 build). Verified over HTTP with
+COOP/COEP in Chrome for Testing 158 (headless single-process, wrapper-driven
+PLAY): full level, 0 GPU validation / 0 shader errors, no `spec_modules`.
+The previous 13:45 build is backed up in `/tmp/site-override-backup/`; the
+bake-fix-only build (13:27) is in `/tmp/stutter/site-bakefix-backup/`, the
 mis-baked 10:48 build in `/tmp/stutter/site-broken-backup/`.
 
 ### TPS demo: pointer lock on the web (2026-11-29)
