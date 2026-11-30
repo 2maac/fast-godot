@@ -1,5 +1,5 @@
 diff --git a/platform/web/detect.py b/platform/web/detect.py
-index 36aae28ee67..850aac87a6e 100644
+index 36aae28ee67..760c48adb4c 100644
 --- a/platform/web/detect.py
 +++ b/platform/web/detect.py
 @@ -81,8 +81,14 @@ def get_flags():
@@ -19,19 +19,28 @@ index 36aae28ee67..850aac87a6e 100644
          # Use -Os to prioritize optimizing for reduced file size. This is
          # particularly valuable for the web platform because it directly
          # decreases download time.
-@@ -91,6 +97,7 @@ def get_flags():
+@@ -91,6 +97,10 @@ def get_flags():
          # run-time performance.
          # Note that this overrides the "auto" behavior for target/dev_build.
          "optimize": "size",
 +        "supported": ["webgpu"],
++        # The WebGPU backend implements the Forward+ renderer only, so web
++        # templates are built without any other RenderingDevice renderer.
++        "forward_mobile_renderer": False,
      }
  
  
-@@ -251,6 +258,13 @@ def configure(env: "SConsEnvironment"):
+@@ -251,6 +261,19 @@ def configure(env: "SConsEnvironment"):
          # See https://emscripten.org/docs/tools_reference/settings_reference.html#gl-enable-get-proc-address
          env.Append(LINKFLAGS=["-sGL_ENABLE_GET_PROC_ADDRESS=0"])
  
 +    if env["webgpu"]:
++        # WebGPU templates carry the Forward+ renderer only. Reject a build that
++        # tries to add the other RenderingDevice renderer, so an HTML5 artifact
++        # can never ship two renderers.
++        if env["forward_mobile_renderer"]:
++            print_error("WebGPU supports the Forward+ renderer only; build with forward_mobile_renderer=no.")
++            sys.exit(255)
 +        env.AppendUnique(CPPDEFINES=["WEBGPU_ENABLED", "RD_ENABLED"])
 +        # Emscripten 4.0.10+ uses the emdawnwebgpu port; -sUSE_WEBGPU=1 was removed in 5.0.
 +        # Pass --use-port=emdawnwebgpu to both CCFLAGS (for headers) and LINKFLAGS (for JS glue).
@@ -41,7 +50,7 @@ index 36aae28ee67..850aac87a6e 100644
      if env["javascript_eval"]:
          env.Append(CPPDEFINES=["JAVASCRIPT_EVAL_ENABLED"])
  
-@@ -258,6 +272,13 @@ def configure(env: "SConsEnvironment"):
+@@ -258,6 +281,13 @@ def configure(env: "SConsEnvironment"):
  
      if env["threads"]:
          # Thread support (via SharedArrayBuffer).
@@ -55,7 +64,7 @@ index 36aae28ee67..850aac87a6e 100644
          env.Append(CPPDEFINES=["PTHREAD_NO_RENAME"])
          env.Append(CCFLAGS=["-pthread"])
          env.Append(LINKFLAGS=["-pthread"])
-@@ -306,6 +327,11 @@ def configure(env: "SConsEnvironment"):
+@@ -306,6 +336,11 @@ def configure(env: "SConsEnvironment"):
      # us since we don't know requirements at compile-time.
      env.Append(LINKFLAGS=["-sALLOW_MEMORY_GROWTH=1"])
  
@@ -254,26 +263,22 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..fa0f26a0b8f 100644
+index 7b130205a65..b21900b9032 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
-@@ -153,8 +153,13 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
+@@ -153,8 +153,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
  	config["fileSizes"] = p_file_sizes;
  	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
  
 -	config["godotPoolSize"] = p_preset->get("threads/godot_pool_size");
 -	config["emscriptenPoolSize"] = p_preset->get("threads/emscripten_pool_size");
-+	// Pass the rendering driver so the HTML shell can pre-initialize WebGPU if needed.
-+	String rendering_method = get_project_setting(p_preset, "rendering/renderer/rendering_method.web");
-+	if (rendering_method == "forward_plus" || rendering_method == "mobile") {
-+		config["renderingDriver"] = "webgpu";
-+	} else {
-+		config["renderingDriver"] = "opengl3";
-+	}
++	// Web export is WebGPU/Forward+ only: the HTML shell pre-initializes a
++	// WebGPU device before the engine starts.
++	config["renderingDriver"] = "webgpu";
  
  	String head_include;
  	if (p_preset->get("html/export_icon")) {
-@@ -364,6 +369,9 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
+@@ -364,6 +365,9 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
  	} else {
  		r_features->push_back("web_noextensions");
  	}
@@ -283,7 +288,7 @@ index 7b130205a65..fa0f26a0b8f 100644
  	r_features->push_back("wasm32");
  }
  
-@@ -376,6 +384,11 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+@@ -376,6 +380,11 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
  
@@ -295,7 +300,7 @@ index 7b130205a65..fa0f26a0b8f 100644
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/export_icon"), true));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
-@@ -391,9 +404,6 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+@@ -391,9 +400,6 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_180x180", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_512x512", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::COLOR, "progressive_web_app/background_color", PROPERTY_HINT_COLOR_NO_ALPHA), Color()));
@@ -305,7 +310,7 @@ index 7b130205a65..fa0f26a0b8f 100644
  }
  
  bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
-@@ -402,10 +412,6 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
+@@ -402,10 +408,6 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
  		return advanced_options_enabled;
  	}
  
@@ -316,7 +321,7 @@ index 7b130205a65..fa0f26a0b8f 100644
  	return true;
  }
  
-@@ -413,6 +419,43 @@ String EditorExportPlatformWeb::get_name() const {
+@@ -413,6 +415,61 @@ String EditorExportPlatformWeb::get_name() const {
  	return "Web";
  }
  
@@ -324,21 +329,39 @@ index 7b130205a65..fa0f26a0b8f 100644
 +	return "webgpu";
 +}
 +
-+String EditorExportPlatformWeb::_get_shader_baker_mismatch(const EditorExportPreset *p_preset) const {
-+	if (!bool(p_preset->get("shader_baker/enabled"))) {
++String EditorExportPlatformWeb::_get_web_target_renderer(const EditorExportPreset *p_preset) const {
++	if (p_preset == nullptr) {
 +		return String();
 +	}
-+	// The web build's renderer is the project's `rendering/renderer/rendering_method.web`
-+	// override (falling back to the base rendering method when the override is absent).
-+	// EditorExportPreset::get_project_setting() is not const-qualified; the preset is owned by the exporter for the duration of the call.
++	// The project's `rendering/renderer/rendering_method.web` override decides
++	// which driver the exported HTML requests; fall back to the base method when
++	// the override is absent. EditorExportPreset::get_project_setting() is not
++	// const-qualified; the preset is owned by the exporter for the duration of the
++	// call.
 +	String target_renderer = const_cast<EditorExportPreset *>(p_preset)->get_project_setting("rendering/renderer/rendering_method.web");
 +	if (target_renderer.is_empty()) {
 +		target_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
 +	}
-+	if (target_renderer != "forward_plus" && target_renderer != "mobile") {
-+		// Non-RD (Compatibility/WebGL) web runtime: shader baking does not apply.
++	return ProjectSettings::normalize_web_rendering_method(target_renderer);
++}
++
++String EditorExportPlatformWeb::_get_web_rendering_method_error(const EditorExportPreset *p_preset) const {
++	if (p_preset == nullptr) {
 +		return String();
 +	}
++	const String target_renderer = _get_web_target_renderer(p_preset);
++	if (target_renderer == "forward_plus") {
++		return String();
++	}
++	return vformat(TTR("Unsupported Web rendering method \"%s\". Set rendering/renderer/rendering_method.web to \"forward_plus\" (WebGPU)."), target_renderer);
++}
++
++String EditorExportPlatformWeb::_get_shader_baker_mismatch(const EditorExportPreset *p_preset) const {
++	if (!bool(p_preset->get("shader_baker/enabled"))) {
++		return String();
++	}
++	// Web export is WebGPU/Forward+ only, so the bake target is always forward_plus.
++	const String target_renderer = _get_web_target_renderer(p_preset);
 +	const String editor_renderer = OS::get_singleton()->get_current_rendering_method();
 +	if (editor_renderer == target_renderer) {
 +		return String();
@@ -360,10 +383,33 @@ index 7b130205a65..fa0f26a0b8f 100644
  String EditorExportPlatformWeb::get_os_name() const {
  	return "Web";
  }
-@@ -493,6 +536,15 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+@@ -429,6 +486,13 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
+ 	return false;
+ #else
+ 
++	const String rendering_method_error = _get_web_rendering_method_error(p_preset.ptr());
++	if (!rendering_method_error.is_empty()) {
++		r_error = rendering_method_error;
++		r_missing_templates = false;
++		return false;
++	}
++
+ 	String err;
+ 	bool valid = false;
+ 	bool extensions = (bool)p_preset->get("variant/extensions_support");
+@@ -493,6 +557,24 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
++	// A scripted export bypasses has_valid_export_configuration(); reject an
++	// unsupported web renderer here so no HTML is written for it.
++	const String rendering_method_error = _get_web_rendering_method_error(p_preset.ptr());
++	if (!rendering_method_error.is_empty()) {
++		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), rendering_method_error);
++		ERR_PRINT(rendering_method_error);
++		return ERR_UNCONFIGURED;
++	}
++
 +	// Fail loudly instead of shipping a silently mis-baked PCK: a mismatch here
 +	// makes every scene shader of the target renderer compile at runtime.
 +	const String shader_baker_mismatch = _get_shader_baker_mismatch(p_preset.ptr());
@@ -377,16 +423,17 @@ index 7b130205a65..fa0f26a0b8f 100644
  	const String custom_release = p_preset->get("custom_template/release");
  	const String custom_html = p_preset->get("html/custom_html_shell");
 diff --git a/platform/web/export/export_plugin.h b/platform/web/export/export_plugin.h
-index 11782c6d0be..670fc6b01fb 100644
+index 11782c6d0be..e741885540c 100644
 --- a/platform/web/export/export_plugin.h
 +++ b/platform/web/export/export_plugin.h
-@@ -120,6 +120,17 @@ public:
+@@ -120,6 +120,24 @@ public:
  
  	virtual String get_name() const override;
  	virtual String get_os_name() const override;
-+	// HTML5 templates in this build ship the WebGPU driver only, and the project's
-+	// `rendering_device/driver.web` override may not even exist (the native editor
-+	// drops unknown platform overrides when it saves project settings).
++	// The web shader baker produces WebGPU (Forward+) shader containers. Web export
++	// is WebGPU-only, and the project's `rendering_device/driver.web` override may
++	// not even exist (the native editor drops unknown platform overrides when it
++	// saves project settings).
 +	virtual String get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const override;
 +	// Returns a non-empty message when shader baking is enabled but the editor's
 +	// current renderer differs from the renderer the web build will run. The
@@ -395,15 +442,21 @@ index 11782c6d0be..670fc6b01fb 100644
 +	// scene shaders and the build compiles every one of them at runtime.
 +	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
 +	String _get_shader_baker_mismatch(const EditorExportPreset *p_preset) const;
++	// The renderer the exported web build will run: `forward_plus` (WebGPU), from
++	// rendering/renderer/rendering_method.web (legacy values are normalized to it).
++	String _get_web_target_renderer(const EditorExportPreset *p_preset) const;
++	// Returns a non-empty message when the project's web rendering method is not
++	// the WebGPU Forward+ renderer this fork's web templates run.
++	String _get_web_rendering_method_error(const EditorExportPreset *p_preset) const;
  	virtual Ref<Texture2D> get_logo() const override;
  
  	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug = false) const override;
 diff --git a/platform/web/export/export_plugin_fast.h b/platform/web/export/export_plugin_fast.h
 new file mode 100644
-index 00000000000..9982d73de1e
+index 00000000000..57d2ceda103
 --- /dev/null
 +++ b/platform/web/export/export_plugin_fast.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,71 @@
 +#pragma once
 +
 +#include "export_plugin.h"
@@ -447,21 +500,13 @@ index 00000000000..9982d73de1e
 +	}
 +
 +	// The template is produced by the export itself, so "no template yet" must not
-+	// disable the Export button. Any other configuration error still does.
-+	// (The WebGPU-specific renderer check below is the only addition to the
-+	// pre-WebGPU Fast platform.)
++	// disable the Export button. Any other configuration error (including a web
++	// rendering method the base platform does not accept) still does. The base
++	// class builds the WebGPU/Forward+ template.
 +	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const override {
-+		const String rendering_method = String(get_project_setting(p_preset, "rendering/renderer/rendering_method.web"));
-+		const bool webgpu_method = rendering_method == "mobile" || rendering_method == "forward_plus";
 +		String message;
 +		bool missing = false;
-+		const bool base_valid = EditorExportPlatformWeb::has_valid_export_configuration(p_preset, message, missing, p_debug);
-+		if (base_valid) {
-+			if (!webgpu_method) {
-+				r_error = vformat("The HTML5 Fast template only contains the WebGPU Forward Mobile and Forward+ renderers; set rendering/renderer/rendering_method.web to \"mobile\" or \"forward_plus\" (currently \"%s\").", rendering_method);
-+				r_missing_templates = false;
-+				return false;
-+			}
++		if (EditorExportPlatformWeb::has_valid_export_configuration(p_preset, message, missing, p_debug)) {
 +			r_error = message;
 +			r_missing_templates = missing;
 +			return true;
@@ -478,24 +523,9 @@ index 00000000000..9982d73de1e
 +				kept.push_back(line);
 +			}
 +		}
-+		if (!webgpu_method) {
-+			kept.push_back(vformat("The HTML5 Fast template only contains the WebGPU Forward Mobile and Forward+ renderers; set rendering/renderer/rendering_method.web to \"mobile\" or \"forward_plus\" (currently \"%s\").", rendering_method));
-+		}
 +		r_error = String("\n").join(kept).strip_edges();
 +		r_missing_templates = false;
 +		return r_error.is_empty();
-+	}
-+
-+	// `has_valid_export_configuration` is only consulted by the editor UI; a
-+	// scripted export (`--export-release "HTML5 Fast" ...`) goes straight to
-+	// export_project, so enforce the renderer check here as well.
-+	virtual Error export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0, bool p_notify = true) override {
-+		const String rendering_method = String(get_project_setting(p_preset, "rendering/renderer/rendering_method.web"));
-+		if (rendering_method != "mobile" && rendering_method != "forward_plus") {
-+			ERR_PRINT(vformat("The HTML5 Fast template only contains the WebGPU Forward Mobile and Forward+ renderers; set rendering/renderer/rendering_method.web to \"mobile\" or \"forward_plus\" (currently \"%s\").", rendering_method));
-+			return ERR_UNCONFIGURED;
-+		}
-+		return EditorExportPlatformWeb::export_project(p_preset, p_debug, p_path, p_flags, p_notify);
 +	}
 +};
 diff --git a/platform/web/godot_js.h b/platform/web/godot_js.h
@@ -624,7 +654,7 @@ index d78f1e61fc4..b8cd0624e1a 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..95fa9390c4b 100644
+index 592a97f9e90..351054f4cb1 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
 @@ -207,11 +207,26 @@ const Engine = (function () {
@@ -753,8 +783,8 @@ index 592a97f9e90..95fa9390c4b 100644
 +				'maxColorAttachmentBytesPerSample',
 +				'maxBindGroups',
 +				'maxBindingsPerBindGroup',
-+				// Shaders with more than the default 16 varyings (e.g. 3D materials
-+				// on the Mobile renderer) fail to compile without this.
++				// Shaders with more than the default 16 varyings (e.g. 3D
++				// materials) fail to compile without this.
 +				'maxInterStageShaderVariables',
 +				'maxInterStageShaderComponents',
 +				'maxVertexAttributes',

@@ -20815,7 +20815,7 @@ index 00000000000..823a75fc774
 +text = "Fast_Godot + WebGPU smoke test"
 diff --git a/test_project/project.godot b/test_project/project.godot
 new file mode 100644
-index 00000000000..20a3334b7eb
+index 00000000000..aa190790386
 --- /dev/null
 +++ b/test_project/project.godot
 @@ -0,0 +1,29 @@
@@ -20833,7 +20833,7 @@ index 00000000000..20a3334b7eb
 +
 +config/name="Fast Godot WebGPU Test"
 +run/main_scene="res://main.tscn"
-+config/features=PackedStringArray("4.7", "Mobile")
++config/features=PackedStringArray("4.7", "Forward Plus")
 +boot_splash/bg_color=Color(0.08, 0.09, 0.12, 1)
 +
 +[display]
@@ -20844,8 +20844,8 @@ index 00000000000..20a3334b7eb
 +
 +[rendering]
 +
-+renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method="forward_plus"
++renderer/rendering_method.web="forward_plus"
 +anti_aliasing/quality/msaa_3d=2
 +environment/defaults/default_clear_color=Color(1, 0, 0, 1)
 diff --git a/test_project/shaders/canvas_shadow.gdshader b/test_project/shaders/canvas_shadow.gdshader
@@ -22536,10 +22536,10 @@ index 00000000000..0f0c11b9d9d
 +scons platform="$PLATFORM" target=template_release -j"$JOBS" "$@"
 diff --git a/tools/export_webgpu_grit.sh b/tools/export_webgpu_grit.sh
 new file mode 100755
-index 00000000000..8799958ecfe
+index 00000000000..5607002b10a
 --- /dev/null
 +++ b/tools/export_webgpu_grit.sh
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +#!/bin/bash
 +# Export test_project through the Grit "HTML5 Fast" path. This is the only
 +# HTML5 export style: like native Fast exports, the per-project wasm template is
@@ -22559,22 +22559,23 @@ index 00000000000..8799958ecfe
 +MODE="${1:-release}"
 +
 +# This template is built with webgpu=yes opengl3=no and only implements the
-+# Forward Mobile renderer, so reject project configurations that would boot to a
-+# black page. (forward_plus needs GLSL subgroup operations + gl_HelperInvocation,
-+# which the WebGPU backend cannot express; gl_compatibility needs the GLES3
-+# driver, which is not compiled into the template.)
++# Forward+ renderer, so reject project configurations that would boot to a black
++# page (gl_compatibility needs the GLES3 driver, which is not compiled into the
++# template).
 +METHOD="$(sed -n 's/^renderer\/rendering_method\.web="\(.*\)"$/\1/p' "$PROJECT/project.godot" | head -1)"
 +DRIVER="$(sed -n 's/^rendering_device\/driver\.web="\(.*\)"$/\1/p' "$PROJECT/project.godot" | head -1)"
-+if [ "$METHOD" != "mobile" ]; then
++if [ "$METHOD" != "forward_plus" ]; then
 +    cat >&2 <<EOF
-+The WebGPU template only contains the Forward Mobile renderer, but
++The WebGPU template only contains the Forward+ renderer, but
 +rendering/renderer/rendering_method.web is '${METHOD:-unset}'.
-+Set it to "mobile" in test_project/project.godot.
++Set it to "forward_plus" in test_project/project.godot.
 +EOF
 +    exit 1
 +fi
-+if [ "$DRIVER" != "webgpu" ]; then
-+    echo "rendering_device/driver.web must be \"webgpu\" (got '${DRIVER:-unset}')." >&2
++# `rendering/rendering_device/driver.web` defaults to webgpu for web builds; a
++# project only has to set it when overriding that default.
++if [ -n "$DRIVER" ] && [ "$DRIVER" != "webgpu" ]; then
++    echo "rendering_device/driver.web must be \"webgpu\" or unset (got '${DRIVER}')." >&2
 +    exit 1
 +fi
 +
@@ -22609,10 +22610,10 @@ index 00000000000..8799958ecfe
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..a4bdebb5bc7
+index 00000000000..7bdff65cdb7
 --- /dev/null
 +++ b/tools/grit_build.py
-@@ -0,0 +1,971 @@
+@@ -0,0 +1,973 @@
 +#!/usr/bin/env python3
 +"""The one build script for Fast_Godot: editor, native export and HTML5 export.
 +
@@ -23115,15 +23116,17 @@ index 00000000000..a4bdebb5bc7
 +        # This fork ships the WebGPU rendering backend (dwalter/godotwebgpu port), so
 +        # the Fast web template is built with it instead of the default GLES3/WebGL2
 +        # driver: a project's scripts are linked into a template that only contains
-+        # the WebGPU rendering device. The exported HTML selects the driver from
-+        # rendering/renderer/rendering_method.web, so the project has to use "mobile"
-+        # or "forward_plus"; the Web export platform rejects gl_compatibility with an
-+        # explanation. An explicit scons_args override (e.g. from a custom preset)
++        # the WebGPU rendering device. The exported HTML only ever requests the
++        # WebGPU driver. An explicit scons_args override (e.g. from a custom preset)
 +        # still wins.
 +        if not any(arg.split("=", 1)[0] in ("webgpu", "opengl3") for arg in extra):
 +            extra.append("webgpu=yes")
 +            extra.append("opengl3=no")
 +            announce("Grit: building the web template with the WebGPU rendering driver")
++        # The WebGPU template is Forward+ only; never build another
++        # RenderingDevice renderer into an HTML5 binary.
++        if not any(arg.split("=", 1)[0] == "forward_mobile_renderer" for arg in extra):
++            extra.append("forward_mobile_renderer=no")
 +
 +    # Optimization level. The preset's mode wins; without one, fall back to the
 +    # historical behaviour (web -O3 only when the legacy "optimized" flag asked
@@ -50430,7 +50433,7 @@ index 00000000000..4db2140941a
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_a_optimized/project.godot b/webgpu/tests/benchmark/godot/scene_a_optimized/project.godot
 new file mode 100644
-index 00000000000..18760be808c
+index 00000000000..7469837f8c4
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_a_optimized/project.godot
 @@ -0,0 +1,23 @@
@@ -50452,7 +50455,7 @@ index 00000000000..18760be808c
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +environment/defaults/default_environment=""
 +
 +[autoload]
@@ -50634,7 +50637,7 @@ index 00000000000..4db2140941a
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_a_sprites/project.godot b/webgpu/tests/benchmark/godot/scene_a_sprites/project.godot
 new file mode 100644
-index 00000000000..eab670e5ef8
+index 00000000000..b00c40f340f
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_a_sprites/project.godot
 @@ -0,0 +1,21 @@
@@ -50655,7 +50658,7 @@ index 00000000000..eab670e5ef8
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -50857,7 +50860,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_b_pbr/project.godot b/webgpu/tests/benchmark/godot/scene_b_pbr/project.godot
 new file mode 100644
-index 00000000000..a6022988616
+index 00000000000..d960a6ea091
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_b_pbr/project.godot
 @@ -0,0 +1,21 @@
@@ -50878,7 +50881,7 @@ index 00000000000..a6022988616
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -51075,7 +51078,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_c_instances/project.godot b/webgpu/tests/benchmark/godot/scene_c_instances/project.godot
 new file mode 100644
-index 00000000000..6bd16bfd1b9
+index 00000000000..13d2f569e93
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_c_instances/project.godot
 @@ -0,0 +1,23 @@
@@ -51098,7 +51101,7 @@ index 00000000000..6bd16bfd1b9
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -51295,7 +51298,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_d_particles/project.godot b/webgpu/tests/benchmark/godot/scene_d_particles/project.godot
 new file mode 100644
-index 00000000000..192df739c2e
+index 00000000000..504bc8b9bde
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_d_particles/project.godot
 @@ -0,0 +1,21 @@
@@ -51316,7 +51319,7 @@ index 00000000000..192df739c2e
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -51630,7 +51633,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_e_animated/project.godot b/webgpu/tests/benchmark/godot/scene_e_animated/project.godot
 new file mode 100644
-index 00000000000..4f564bdf602
+index 00000000000..e31bf5ed754
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_e_animated/project.godot
 @@ -0,0 +1,23 @@
@@ -51653,7 +51656,7 @@ index 00000000000..4f564bdf602
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -51925,7 +51928,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_f_postfx/project.godot b/webgpu/tests/benchmark/godot/scene_f_postfx/project.godot
 new file mode 100644
-index 00000000000..0d6f69dd777
+index 00000000000..5870a4e1eb9
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_f_postfx/project.godot
 @@ -0,0 +1,21 @@
@@ -51946,7 +51949,7 @@ index 00000000000..0d6f69dd777
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -52181,7 +52184,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_g_shadows/project.godot b/webgpu/tests/benchmark/godot/scene_g_shadows/project.godot
 new file mode 100644
-index 00000000000..e40011f0cd5
+index 00000000000..0ef20166f0d
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_g_shadows/project.godot
 @@ -0,0 +1,23 @@
@@ -52204,7 +52207,7 @@ index 00000000000..e40011f0cd5
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -52431,7 +52434,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_h_batched/project.godot b/webgpu/tests/benchmark/godot/scene_h_batched/project.godot
 new file mode 100644
-index 00000000000..464f148e1ab
+index 00000000000..9eabc9fd433
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_h_batched/project.godot
 @@ -0,0 +1,23 @@
@@ -52454,7 +52457,7 @@ index 00000000000..464f148e1ab
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -52661,7 +52664,7 @@ index 00000000000..642717b644f
 +script = ExtResource("1")
 diff --git a/webgpu/tests/benchmark/godot/scene_h_batching/project.godot b/webgpu/tests/benchmark/godot/scene_h_batching/project.godot
 new file mode 100644
-index 00000000000..e6680150eff
+index 00000000000..fad5029d66e
 --- /dev/null
 +++ b/webgpu/tests/benchmark/godot/scene_h_batching/project.godot
 @@ -0,0 +1,23 @@
@@ -52684,7 +52687,7 @@ index 00000000000..e6680150eff
 +[rendering]
 +
 +renderer/rendering_method="mobile"
-+renderer/rendering_method.web="mobile"
++renderer/rendering_method.web="forward_plus"
 +
 +[autoload]
 +BenchmarkProfiler="*res://benchmark_profiler.gd"
@@ -56433,7 +56436,7 @@ index 00000000000..e04cdbd6905
 +}
 diff --git a/webgpu/tests/driver_unit_tests/test_override_filtering.mjs b/webgpu/tests/driver_unit_tests/test_override_filtering.mjs
 new file mode 100644
-index 00000000000..e902b8ca2f8
+index 00000000000..69b80a8ebf7
 --- /dev/null
 +++ b/webgpu/tests/driver_unit_tests/test_override_filtering.mjs
 @@ -0,0 +1,269 @@
@@ -56618,7 +56621,7 @@ index 00000000000..e902b8ca2f8
 +    });
 +
 +    describe('Per-Stage Constant Filtering: Godot 4-constant pattern', () => {
-+        // Godot's SceneForwardMobile uses 4 spec constants:
++        // Godot's 3D scene shader uses 4 spec constants:
 +        //   @id(0) packed_0: u32  (bitfield)
 +        //   @id(1) packed_1: u32  (bitfield)
 +        //   @id(2) packed_2: f32

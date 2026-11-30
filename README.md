@@ -27,10 +27,15 @@ it `master (4.8.0-rc1)`.
 **Start here:** [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) — current
 state, build/export flow, MSAA/ring status, encryption and open work.
 
-Both renderers run on the WebGPU device: **Forward Mobile** and, since
-2026-11-27, **Forward+** — the TPS demo exported through HTML5 Fast renders the
-full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and 60 fps
-in Chrome/Dawn, with MSAA 4x and TAA also verified
+The WebGPU device runs the **Forward+** renderer only: as of 2026-11-30 the
+HTML5/WebGPU backend no longer contains Forward Mobile, and Web export is
+WebGPU-only — `rendering/renderer/rendering_method.web` has the single
+**webgpu(forward_plus)** option, and HTML5 Fast always builds the WebGPU
+Forward+ template (there is no WebGL 2 web export). Legacy stored values are
+normalized to `forward_plus`. The editor and native exports still expose the
+native renderers unchanged. The TPS demo exported through HTML5 Fast renders
+the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
+60 fps in Chrome/Dawn, with MSAA 4x and TAA also verified
 ([screenshot](docs/webgpu_forward_plus_tps.png)).
 
 ## Quick start

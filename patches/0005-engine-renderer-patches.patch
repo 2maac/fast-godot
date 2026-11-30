@@ -105,6 +105,58 @@ index a77a2a5ed1b..f701b68201e 100644
      env.Run(core_builders.encryption_key_builder),
  )
  env.add_source_files(env.core_sources, gen_encrypt)
+diff --git a/core/config/project_settings.cpp b/core/config/project_settings.cpp
+index ef156b71f65..ed641f9f7e0 100644
+--- a/core/config/project_settings.cpp
++++ b/core/config/project_settings.cpp
+@@ -58,6 +58,30 @@ ProjectSettings *ProjectSettings::get_singleton() {
+ 	return singleton;
+ }
+ 
++String ProjectSettings::normalize_web_rendering_method(const String &p_method) {
++	// Web rendering is WebGPU/Forward+ only. This helper accepts values written by
++	// older builds and returns the only supported rendering method:
++	// - the previous default "gl_compatibility" (WebGL 2 backend, removed),
++	// - the removed "mobile" web value,
++	// - labelled enum text such as "webgpu(forward_plus):forward_plus" or
++	//   "webgl(gl_compatibility):gl_compatibility" (a briefly shipped editor build
++	//   stored the whole hint entry because string enums did not parse labels).
++	// The label never contains a colon, so the value follows the first one.
++	String method = p_method.strip_edges();
++	const int colon = method.find(":");
++	if (colon != -1) {
++		method = method.substr(colon + 1).strip_edges();
++	}
++	if (method == "forward_plus" || method == "gl_compatibility" || method == "mobile") {
++		return "forward_plus";
++	}
++	if (method.begins_with("webgpu(") || method == "webgpu" ||
++			method.begins_with("webgl(") || method == "webgl") {
++		return "forward_plus";
++	}
++	return p_method;
++}
++
+ String ProjectSettings::get_project_data_dir_name() const {
+ 	return project_data_dir_name;
+ }
+diff --git a/core/config/project_settings.h b/core/config/project_settings.h
+index 1e5c6f1138b..1d8858bdb56 100644
+--- a/core/config/project_settings.h
++++ b/core/config/project_settings.h
+@@ -193,6 +193,12 @@ public:
+ 
+ 	static ProjectSettings *get_singleton();
+ 
++	// Fork helper (2026-11-30): the labelled web-renderer string enum also accepts
++	// values stored as "label:value" entries by an earlier editor build that did not
++	// parse string-enum labels, and normalizes them to the canonical rendering
++	// method so those projects and exported PCKs keep working.
++	static String normalize_web_rendering_method(const String &p_method);
++
+ 	void clear(const String &p_name);
+ 	int get_order(const String &p_name) const;
+ 	void set_order(const String &p_name, int p_order);
 diff --git a/core/core_builders.py b/core/core_builders.py
 index b596aa3deb8..6be2725afb9 100644
 --- a/core/core_builders.py
@@ -3010,6 +3062,38 @@ index c6bbb7d820d..51933b504da 100644
 +<path d="M0 0 C0.66 0.33 1.32 0.66 2 1 C0.68 3.31 -0.64 5.62 -2 8 C-2.66 7.01 -3.32 6.02 -4 5 C-2.25 1.12 -2.25 1.12 0 0 Z " fill="#151516" transform="translate(276,284)"/>
 +<path d="M0 0 C0.66 0 1.32 0 2 0 C1.25 4.75 1.25 4.75 -1 7 C-1.62 5.19 -1.62 5.19 -2 3 C-1.34 2.01 -0.68 1.02 0 0 Z " fill="#01080D" transform="translate(447,320)"/>
 +</svg>
+diff --git a/editor/inspector/editor_properties.cpp b/editor/inspector/editor_properties.cpp
+index bf184521cd7..55c0b803831 100644
+--- a/editor/inspector/editor_properties.cpp
++++ b/editor/inspector/editor_properties.cpp
+@@ -540,10 +540,25 @@ void EditorPropertyTextEnum::setup(const Vector<String> &p_options, const Vector
+ 	string_name = p_string_name;
+ 	loose_mode = p_loose_mode;
+ 
+-	options = p_options;
+ 	if (p_option_names.is_empty()) {
+-		option_names = p_options;
++		// String enums also accept the "Label:value" hint syntax used by integer
++		// enums: the dropdown shows the label and stores the part after the first
++		// colon, so settings can display a friendly name while keeping a stable
++		// stored value (e.g. rendering/renderer/rendering_method.web).
++		options.clear();
++		option_names.clear();
++		for (const String &option : p_options) {
++			const int colon = option.find(":");
++			if (colon > 0) {
++				option_names.push_back(option.substr(0, colon));
++				options.push_back(option.substr(colon + 1));
++			} else {
++				option_names.push_back(option);
++				options.push_back(option);
++			}
++		}
+ 	} else {
++		options = p_options;
+ 		option_names = p_option_names;
+ 	}
+ 
 diff --git a/editor/project_manager/project_dialog.cpp b/editor/project_manager/project_dialog.cpp
 index 2c2d70e0bb3..1772e28039f 100644
 --- a/editor/project_manager/project_dialog.cpp
@@ -3505,7 +3589,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..a3bdd1b9865 100644
+index a1352e6d670..77cf8a3055a 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -3524,7 +3608,39 @@ index a1352e6d670..a3bdd1b9865 100644
  #include "core/os/time.h"
  #include "core/profiling/profiling.h"
  #include "core/register_core_types.h"
-@@ -592,7 +594,7 @@ void Main::print_help(const char *p_binary) {
+@@ -325,6 +327,31 @@ static String get_full_version_string() {
+ 	return String(GODOT_VERSION_FULL_BUILD) + hash;
+ }
+ 
++// A rendering method is only runnable in a build that compiled its renderer.
++static bool is_rendering_method_available(const String &p_method, const String &p_renderer_hints) {
++	return p_method == "dummy" || p_renderer_hints.split(",").has(p_method);
++}
++
++static void print_rendering_method_error(const String &p_method, const String &p_renderer_hints) {
++	OS::get_singleton()->print("Unknown rendering method '%s', aborting.\nValid options are ",
++			p_method.utf8().get_data());
++
++	Vector<String> rendering_method_hints = p_renderer_hints.split(",");
++	if (!rendering_method_hints.has("dummy")) {
++		rendering_method_hints.push_back("dummy");
++	}
++	for (int i = 0; i < rendering_method_hints.size(); i++) {
++		if (i == rendering_method_hints.size() - 1) {
++			OS::get_singleton()->print(" and ");
++		} else if (i != 0) {
++			OS::get_singleton()->print(", ");
++		}
++		OS::get_singleton()->print("'%s'", rendering_method_hints[i].utf8().get_data());
++	}
++
++	OS::get_singleton()->print(".\n");
++}
++
+ #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
+ static Vector<String> get_files_with_extension(const String &p_root, const String &p_extension) {
+ 	Vector<String> paths;
+@@ -592,7 +619,7 @@ void Main::print_help(const char *p_binary) {
  #endif // XR_DISABLED
  	print_help_option("--wid <window_id>", "Request parented to window.\n");
  	print_help_option("--accessibility <mode>", "Select accessibility mode ['auto' (when screen reader is running, default), 'always', 'disabled'].\n");
@@ -3533,7 +3649,7 @@ index a1352e6d670..a3bdd1b9865 100644
  
  	print_help_title("Debug options");
  #ifdef DEBUG_ENABLED
-@@ -992,6 +994,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -992,6 +1019,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  
  	CoreGlobals::print_ready = true;
  
@@ -3548,7 +3664,7 @@ index a1352e6d670..a3bdd1b9865 100644
  #if !defined(OVERRIDE_PATH_ENABLED) && !defined(TOOLS_ENABLED)
  	String old_cwd = OS::get_singleton()->get_cwd();
  #if defined(MACOS_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
-@@ -1183,6 +1193,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -1183,6 +1218,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		} else if (arg == "-v" || arg == "--verbose") { // verbose output
  
  			OS::get_singleton()->_verbose_stdout = true;
@@ -3558,7 +3674,7 @@ index a1352e6d670..a3bdd1b9865 100644
  		} else if (arg == "-q" || arg == "--quiet") { // quieter output
  
  			quiet_stdout = true;
-@@ -2393,6 +2406,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2393,6 +2431,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -3566,7 +3682,46 @@ index a1352e6d670..a3bdd1b9865 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2617,6 +2631,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2558,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 	}
+ #endif
+ 
+-	if (!rendering_method.is_empty()) {
+-		if (rendering_method != "forward_plus" &&
+-				rendering_method != "mobile" &&
+-				rendering_method != "gl_compatibility" &&
+-				rendering_method != "dummy") {
+-			OS::get_singleton()->print("Unknown rendering method '%s', aborting.\nValid options are ",
+-					rendering_method.utf8().get_data());
+-
+-			Vector<String> rendering_method_hints = renderer_hints.split(",");
+-			rendering_method_hints.push_back("dummy");
+-			for (int i = 0; i < rendering_method_hints.size(); i++) {
+-				if (i == rendering_method_hints.size() - 1) {
+-					OS::get_singleton()->print(" and ");
+-				} else if (i != 0) {
+-					OS::get_singleton()->print(", ");
+-				}
+-				OS::get_singleton()->print("'%s'", rendering_method_hints[i].utf8().get_data());
+-			}
+-
+-			OS::get_singleton()->print(".\n");
+-			goto error;
+-		}
+-	}
+ 	if (renderer_hints.is_empty()) {
+ 		renderer_hints = "dummy";
+ 	}
+ 
++	if (!rendering_method.is_empty() && !is_rendering_method_available(rendering_method, renderer_hints)) {
++		print_rendering_method_error(rendering_method, renderer_hints);
++		goto error;
++	}
++
+ 	if (!rendering_driver.is_empty()) {
+ 		// As the rendering drivers available may depend on the display driver and renderer
+ 		// selected, we can't do an exhaustive check here, but we can look through all
+@@ -2617,6 +2638,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -3576,16 +3731,62 @@ index a1352e6d670..a3bdd1b9865 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,7 +2676,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,14 +2683,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
 -	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method.web", PROPERTY_HINT_ENUM, "gl_compatibility"), "gl_compatibility"); // This is a bit of a hack until we have WebGPU support.
-+	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method.web", PROPERTY_HINT_ENUM, "forward_plus,mobile,gl_compatibility"), "gl_compatibility"); // Default gl_compatibility for backward compat; forward_plus/mobile use WebGPU.
++	// Web rendering is WebGPU/Forward+ only: the HTML5 Fast template is built with
++	// the WebGPU driver, there is no WebGL 2 web backend.
++	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method.web", PROPERTY_HINT_ENUM, "webgpu(forward_plus):forward_plus"), "forward_plus");
++
++	// Migration: normalize legacy web-renderer values (the old default
++	// "gl_compatibility", the removed "mobile", and the "label:value" text a
++	// briefly shipped labelled enum stored) to the only supported web rendering
++	// method. The project settings UI, exports and the runtime then all agree; the
++	// project file is rewritten on the next save.
++	if (ProjectSettings::get_singleton()->has_setting("rendering/renderer/rendering_method.web")) {
++		const String stored_web_method = ProjectSettings::get_singleton()->get_setting("rendering/renderer/rendering_method.web");
++		const String normalized_web_method = ProjectSettings::normalize_web_rendering_method(stored_web_method);
++		if (normalized_web_method != stored_web_method) {
++			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
++		}
++	}
++
++	// Default to ProjectSettings default if nothing set on the command line.
++	if (rendering_method.is_empty()) {
++		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
++		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
++	}
++	if (ProjectSettings::get_singleton()->has_setting("rendering/renderer/rendering_method.web")) {
++		const String stored_web_method = ProjectSettings::get_singleton()->get_setting("rendering/renderer/rendering_method.web");
++		const String normalized_web_method = ProjectSettings::normalize_web_rendering_method(stored_web_method);
++		if (normalized_web_method != stored_web_method) {
++			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
++		}
++	}
  
  	// Default to ProjectSettings default if nothing set on the command line.
  	if (rendering_method.is_empty()) {
-@@ -4020,7 +4037,7 @@ void Main::setup_boot_logo() {
+ 		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
++		rendering_method = ProjectSettings::normalize_web_rendering_method(rendering_method);
+ 		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
+ 	}
+ 
++	// The project setting lands here when no CLI flag selected a renderer (that
++	// includes every web build, which has no command line). It can name a
++	// renderer this build does not contain, e.g. an old `.web` override after
++	// the web template dropped a renderer; reject it up front instead of
++	// failing later with no scene renderer.
++	if (!is_rendering_method_available(rendering_method, renderer_hints)) {
++		print_rendering_method_error(rendering_method, renderer_hints);
++		goto error;
++	}
++
+ 	if (rendering_driver.is_empty()) {
+ 		if (rendering_method == "dummy") {
+ 			rendering_driver = "dummy";
+@@ -4020,7 +4083,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -3594,7 +3795,7 @@ index a1352e6d670..a3bdd1b9865 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +4986,27 @@ bool Main::iteration() {
+@@ -4969,6 +5032,27 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -3622,7 +3823,7 @@ index a1352e6d670..a3bdd1b9865 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5135,7 @@ bool Main::iteration() {
+@@ -5097,6 +5181,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -3630,7 +3831,7 @@ index a1352e6d670..a3bdd1b9865 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5158,11 @@ bool Main::iteration() {
+@@ -5119,8 +5204,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -3642,7 +3843,7 @@ index a1352e6d670..a3bdd1b9865 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5188,12 @@ bool Main::iteration() {
+@@ -5146,6 +5234,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -3655,7 +3856,7 @@ index a1352e6d670..a3bdd1b9865 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5208,40 @@ bool Main::iteration() {
+@@ -5160,6 +5254,40 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();
@@ -12511,7 +12712,7 @@ index 92b2b82ee7e..d7bfbcdb0a5 100644
  					statusProgress.max = total;
 diff --git a/misc/dist/html/webgpu-full-size.html b/misc/dist/html/webgpu-full-size.html
 new file mode 100644
-index 00000000000..6938260fe05
+index 00000000000..05b5d756577
 --- /dev/null
 +++ b/misc/dist/html/webgpu-full-size.html
 @@ -0,0 +1,336 @@
@@ -12695,9 +12896,9 @@ index 00000000000..6938260fe05
 +		maxVertexBuffers: 8,
 +		maxVertexAttributes: 16,
 +		maxColorAttachments: 8,
-+		// Godot 4.7's lightmapped Forward Mobile scene shader exceeds WebGPU's
-+		// default of 16 inter-stage variables; the device reports the requested
-+		// limits, so ask for the adapter maximum.
++		// Lightmapped 3D scene shaders exceed WebGPU's default of 16 inter-stage
++		// variables; the device reports the requested limits, so ask for the
++		// adapter maximum.
 +		maxInterStageShaderVariables: 28,
 +		maxInterStageShaderComponents: 128,
 +		// Limits needed by Forward+. The adapter maximum is used (clamped below), so
@@ -86433,25 +86634,6 @@ index 9125301c431..d553569cec7 100644
  
  		just_allocated = true;
  	}
-diff --git a/servers/rendering/renderer_rd/effects/tone_mapper.cpp b/servers/rendering/renderer_rd/effects/tone_mapper.cpp
-index 3ee5b78aa9d..9b11c00b33e 100644
---- a/servers/rendering/renderer_rd/effects/tone_mapper.cpp
-+++ b/servers/rendering/renderer_rd/effects/tone_mapper.cpp
-@@ -61,6 +61,14 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
- 			tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_SUBPASS_1D_LUT_MULTIVIEW, false);
- 		}
- 
-+#ifdef WEB_ENABLED
-+		// WebGPU does not support input attachments / subpass reads.
-+		tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_SUBPASS, false);
-+		tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_SUBPASS_1D_LUT, false);
-+		tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_SUBPASS_MULTIVIEW, false);
-+		tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_SUBPASS_1D_LUT_MULTIVIEW, false);
-+#endif
-+
- 		tonemap_mobile.shader_version = tonemap_mobile.shader.version_create();
- 
- 		for (int i = 0; i < TONEMAP_MODE_MAX; i++) {
 diff --git a/servers/rendering/renderer_rd/environment/fog.cpp b/servers/rendering/renderer_rd/environment/fog.cpp
 index d55f5c4085a..b3ea306ea0f 100644
 --- a/servers/rendering/renderer_rd/environment/fog.cpp
@@ -86883,325 +87065,6 @@ index ab3a4a9f4b9..68ea8b1a295 100644
  		}
  
  		Vector<String> color_pass_flags = {
-diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
-index 870bdbd5d29..1cc8675b988 100644
---- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
-+++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
-@@ -842,15 +842,28 @@ void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
- 	if (render_shadows) {
- 		RENDER_TIMESTAMP("Render Shadows");
- 
-+		// When force-DP mode is active (WebGPU), pre-clear the positional shadow
-+		// atlas once so individual passes use LOAD (not CLEAR). This enables
-+		// merging all same-framebuffer passes into a single render pass encoder,
-+		// eliminating per-pass IPC overhead.
-+		bool merge_positional_shadows = light_storage->is_force_omni_dual_paraboloid();
-+		if (merge_positional_shadows && p_render_data->shadows.size() && p_render_data->shadow_atlas.is_valid()) {
-+			RID atlas_fb = light_storage->shadow_atlas_get_fb(p_render_data->shadow_atlas);
-+			if (atlas_fb.is_valid()) {
-+				RD::get_singleton()->draw_list_begin(atlas_fb, RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
-+				RD::get_singleton()->draw_list_end();
-+			}
-+		}
-+
- 		_render_shadow_begin();
- 
- 		//render directional shadows
- 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
- 			_render_shadow_pass(p_render_data->render_shadows[p_render_data->directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->directional_shadows[i]].pass, p_render_data->render_shadows[p_render_data->directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, p_render_data->scene_data->cam_transform);
- 		}
--		//render positional shadows
-+		//render positional shadows (clear_region=false when atlas is pre-cleared)
- 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
--			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, true, p_render_data->render_info, p_render_data->scene_data->cam_transform);
-+			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, !merge_positional_shadows, p_render_data->render_info, p_render_data->scene_data->cam_transform);
- 		}
- 
- 		_render_shadow_process();
-@@ -916,6 +929,11 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
- 	RendererRD::MaterialStorage::Samplers samplers;
- 	bool hdr_render_target = false;
- 
-+#ifdef WEB_ENABLED
-+	// WebGPU does not support subpasses or input attachments.
-+	using_subpass_post_process = false;
-+#endif
-+
- 	RSE::ViewportMSAA msaa = rb->get_msaa_3d();
- 	bool use_msaa = msaa != RSE::VIEWPORT_MSAA_DISABLED;
- 	bool resolve_depth_buffer = (use_msaa && has_depth_texture_override); // We'll check more conditions later.
-@@ -1730,9 +1748,48 @@ void RenderForwardMobile::_render_shadow_process() {
- void RenderForwardMobile::_render_shadow_end() {
- 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
- 
--	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
--		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, shadow_pass.rp_uniform_set, scene_shader.default_specialization, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
--		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
-+	// Merge consecutive shadow passes that share the same framebuffer into a
-+	// single render pass with viewport/scissor changes. This eliminates N-1
-+	// render pass encoder begin/end cycles per framebuffer group, which is
-+	// critical for WebGPU where each encoder cycle crosses the WASM→JS IPC.
-+	uint32_t i = 0;
-+	while (i < scene_state.shadow_passes.size()) {
-+		SceneState::ShadowPass &first_pass = scene_state.shadow_passes[i];
-+
-+		// Find how many consecutive passes share this framebuffer and don't need clearing.
-+		uint32_t batch_end = i + 1;
-+		if (!first_pass.clear_depth) {
-+			while (batch_end < scene_state.shadow_passes.size() &&
-+					scene_state.shadow_passes[batch_end].framebuffer == first_pass.framebuffer &&
-+					!scene_state.shadow_passes[batch_end].clear_depth) {
-+				batch_end++;
-+			}
-+		}
-+
-+		if (batch_end - i > 1) {
-+			// Merged path: one render pass, multiple viewport-scoped draws.
-+			RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(first_pass.framebuffer);
-+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(first_pass.framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, Rect2());
-+
-+			for (uint32_t j = i; j < batch_end; j++) {
-+				SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[j];
-+				RD::get_singleton()->draw_list_set_viewport(draw_list, shadow_pass.rect);
-+				RD::get_singleton()->draw_list_enable_scissor(draw_list, Rect2(Vector2(), shadow_pass.rect.size));
-+
-+				RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, shadow_pass.rp_uniform_set, scene_shader.default_specialization, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
-+				render_list_parameters.framebuffer_format = fb_format;
-+				_render_list(draw_list, fb_format, &render_list_parameters, 0, render_list_parameters.element_count);
-+			}
-+
-+			RD::get_singleton()->draw_list_end();
-+		} else {
-+			// Single pass (or pass that needs clearing): use original path.
-+			SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
-+			RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, shadow_pass.rp_uniform_set, scene_shader.default_specialization, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
-+			_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
-+		}
-+
-+		i = batch_end;
- 	}
- 
- 	RD::get_singleton()->draw_command_end_label();
-@@ -2496,6 +2553,12 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
- 	uint32_t prev_pipeline_hash = 0;
- 
- 	bool shadow_pass = (p_pass_mode == PASS_MODE_SHADOW) || (p_pass_mode == PASS_MODE_SHADOW_DP);
-+	bool first_instance_eligible_pass = use_first_instance &&
-+			p_pass_mode != PASS_MODE_DEPTH_MATERIAL;
-+	bool pc_set_for_current_pipeline = false;
-+	SceneState::PushConstant prev_fi_push_constant = {};
-+	size_t prev_fi_push_constant_size = 0;
-+	bool have_prev_fi_push_constant = false;
- 
- 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
- 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
-@@ -2691,6 +2754,8 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
- 
- 			if (!pipeline_rd.is_null()) {
- 				RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, pipeline_rd);
-+				pc_set_for_current_pipeline = false;
-+				have_prev_fi_push_constant = false;
- 			}
- 
- 			if (xforms_uniform_set.is_valid() && prev_xforms_uniform_set != xforms_uniform_set) {
-@@ -2726,24 +2791,160 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
- 				push_constant_size = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
- 			}
- 
--			RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
--
- 			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : 1;
--			if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
--				instance_count /= surf->owner->trail_steps;
-+			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
-+
-+			// Instance batching: merge consecutive same-state draws into one
-+			// instanced draw to reduce per-draw IPC crossings on WebGPU.
-+			// Works for shadow and opaque color passes (not transparent — order matters).
-+			uint32_t batch_count = 1;
-+			if (batch_instance_draws && instance_count == 1 &&
-+					!emulate_point_size && !indirect &&
-+					!surf->owner->mesh_instance.is_valid() &&
-+					p_pass_mode != PASS_MODE_COLOR_TRANSPARENT) {
-+				while (i + batch_count < p_to_element) {
-+					uint32_t next_i = i + batch_count;
-+					const GeometryInstanceSurfaceDataCache *next_surf = p_params->elements[next_i];
-+					const GeometryInstanceForwardMobile *next_inst = next_surf->owner;
-+
-+					// Must be active, non-multimesh, non-particles.
-+					if (next_inst->instance_count == 0 || next_inst->instance_count > 1) {
-+						break;
-+					}
-+					if (next_inst->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) {
-+						break;
-+					}
-+
-+					// Cannot batch instances with per-instance vertex data (blend shapes/skeleton).
-+					if (next_surf->owner->mesh_instance.is_valid()) {
-+						break;
-+					}
-+
-+					// Same LOD level (same index array).
-+					const RenderElementInfo &next_info = p_params->element_info[next_i];
-+					if (next_info.lod_index != element_info.lod_index) {
-+						break;
-+					}
-+
-+					if (shadow_pass) {
-+						// Shadow pass: same mesh surface, material, cull variant.
-+						if (next_surf->surface_shadow != mesh_surface) {
-+							break;
-+						}
-+						if (next_surf->material_uniform_set_shadow != material_uniform_set) {
-+							break;
-+						}
-+						bool next_double_sided = (next_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) != 0;
-+						bool curr_double_sided = (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) != 0;
-+						if (next_double_sided != curr_double_sided) {
-+							break;
-+						}
-+						if (!next_double_sided && next_inst->mirror != inst->mirror) {
-+							break;
-+						}
-+					} else {
-+						// Color pass: same mesh surface, material, cull, pipeline specialization.
-+						if (next_surf->surface != mesh_surface) {
-+							break;
-+						}
-+						if (next_surf->material_uniform_set != material_uniform_set) {
-+							break;
-+						}
-+						// Same cull mode (ubershader push constant carries actual cull).
-+						if (next_inst->mirror != inst->mirror) {
-+							break;
-+						}
-+						// Same lightmap usage (affects pipeline version).
-+						if (next_info.uses_lightmap != element_info.uses_lightmap) {
-+							break;
-+						}
-+						// Same pipeline specialization (ubershader push constant must match).
-+						if (next_inst->use_projector != inst->use_projector ||
-+								next_inst->use_soft_shadow != inst->use_soft_shadow) {
-+							break;
-+						}
-+						if (SceneShaderForwardMobile::shader_count_for(next_inst->omni_light_count) !=
-+								SceneShaderForwardMobile::shader_count_for(inst->omni_light_count)) {
-+							break;
-+						}
-+						if (SceneShaderForwardMobile::shader_count_for(next_inst->spot_light_count) !=
-+								SceneShaderForwardMobile::shader_count_for(inst->spot_light_count)) {
-+							break;
-+						}
-+						if (SceneShaderForwardMobile::shader_count_for(next_inst->reflection_probe_count) !=
-+								SceneShaderForwardMobile::shader_count_for(inst->reflection_probe_count)) {
-+							break;
-+						}
-+						if ((next_inst->decals_count > 0) != (inst->decals_count > 0)) {
-+							break;
-+						}
-+						// Same transforms uniform set (null for static instances).
-+						if (next_surf->owner->transforms_uniform_set != surf->owner->transforms_uniform_set) {
-+							break;
-+						}
-+					}
-+
-+					batch_count++;
-+				}
- 			}
- 
--			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
-+			// firstInstance optimization: encode base_index in firstInstance parameter
-+			// and skip the per-draw push constant IPC when all OTHER fields match the
-+			// previous draw. Shader formula: draw_call.instance_index + gl_InstanceIndex
-+			// gives 0 + base_index = correct index.
-+			bool can_use_first_instance = first_instance_eligible_pass &&
-+					instance_count == 1 && !indirect &&
-+					!(surf->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) &&
-+					batch_count == 1 && !emulate_point_size;
-+
-+			if (can_use_first_instance) {
-+				// Build the push constant with base_index=0 for firstInstance path.
-+				uint32_t actual_base_index = push_constant.base_index;
-+				push_constant.base_index = 0;
-+
-+				// Check if we can skip the push constant write (fields unchanged).
-+				bool need_pc = !pc_set_for_current_pipeline;
-+				if (!need_pc && have_prev_fi_push_constant && prev_fi_push_constant_size == push_constant_size) {
-+					need_pc = memcmp(&push_constant, &prev_fi_push_constant, push_constant_size) != 0;
-+				} else if (!need_pc) {
-+					need_pc = true; // Size changed or no previous — must set.
-+				}
- 
--			if (emulate_point_size) {
--				if (indirect) {
--					WARN_PRINT("Indirect draws are not supported when emulating point size.");
-+				if (need_pc) {
-+					RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
-+					prev_fi_push_constant = push_constant;
-+					prev_fi_push_constant_size = push_constant_size;
-+					have_prev_fi_push_constant = true;
-+					pc_set_for_current_pipeline = true;
- 				}
--				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
--			} else if (indirect) {
--				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
-+
-+				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), 1, 0, actual_base_index);
- 			} else {
--				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
-+				// Normal path: full push constant with actual base_index.
-+				have_prev_fi_push_constant = false;
-+				RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
-+				pc_set_for_current_pipeline = true;
-+
-+				if (batch_count > 1) {
-+					// Batched instanced draw: shader uses base_index + gl_InstanceIndex.
-+					RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), batch_count);
-+					i += batch_count - 1; // Skip batched elements (loop increments i).
-+				} else if (emulate_point_size) {
-+					if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
-+						instance_count /= surf->owner->trail_steps;
-+					}
-+					if (indirect) {
-+						WARN_PRINT("Indirect draws are not supported when emulating point size.");
-+					}
-+					RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
-+				} else if (indirect) {
-+					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
-+				} else {
-+					if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
-+						instance_count /= surf->owner->trail_steps;
-+					}
-+					RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
-+				}
- 			}
- 		}
- 	}
-@@ -3609,6 +3810,8 @@ void RenderForwardMobile::_update_shader_quality_settings() {
- 
- RenderForwardMobile::RenderForwardMobile() {
- 	singleton = this;
-+	batch_instance_draws = RD::get_singleton()->supports_batch_instance_draws();
-+	use_first_instance = RD::get_singleton()->supports_first_instance_index();
- 
- 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
- 	if (disable_ubershaders) {
-diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
-index 50ca1b634bb..c6f76106972 100644
---- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
-+++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
-@@ -161,6 +161,11 @@ private:
- 		}
- 	};
- 
-+	/* Draw call instancing */
-+
-+	bool batch_instance_draws = false; // Cached API_TRAIT_BATCH_INSTANCE_DRAWS.
-+	bool use_first_instance = false; // Cached API_TRAIT_FIRST_INSTANCE_INDEX.
-+
- 	/* Render shadows */
- 
- 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Transform3D &p_main_cam_transform = Transform3D());
 diff --git a/servers/rendering/renderer_rd/pipeline_deferred_rd.h b/servers/rendering/renderer_rd/pipeline_deferred_rd.h
 index 54e512986eb..322f8e6d038 100644
 --- a/servers/rendering/renderer_rd/pipeline_deferred_rd.h
@@ -87276,10 +87139,18 @@ index bd1eb7ad824..0ae131aeba3 100644
  			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
  			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
-index 623c24fef56..1e638d24bda 100644
+index 623c24fef56..36a9ad0e72c 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
-@@ -42,13 +42,12 @@
+@@ -36,19 +36,20 @@
+ #include "core/os/os.h"
+ #include "servers/display/display_server.h"
+ #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
++#ifdef MOBILE_RD_ENABLED
+ #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
++#endif // MOBILE_RD_ENABLED
+ #include "servers/rendering/rendering_server_types.h"
+ 
  void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
  	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
  	if (err != OK) {
@@ -87294,7 +87165,7 @@ index 623c24fef56..1e638d24bda 100644
  	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
  
  	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
-@@ -371,13 +370,46 @@ RendererCompositorRD::RendererCompositorRD() {
+@@ -371,15 +372,57 @@ RendererCompositorRD::RendererCompositorRD() {
  	canvas = memnew(RendererCanvasRenderRD());
  	texture_storage->_tex_blit_shader_initialize();
  
@@ -87334,7 +87205,11 @@ index 623c24fef56..1e638d24bda 100644
 +			if (supported < limit_requirement.required) {
 +				use_clustered = false;
 +				if (rendering_method == "forward_plus") {
++#ifdef MOBILE_RD_ENABLED
 +					WARN_PRINT_ONCE(vformat("Forward+ requires at least %d %s per shader stage, but this device supports %d. Attempting to fallback to the Mobile renderer.", int(limit_requirement.required), String(limit_requirement.name), int(supported)));
++#else
++					WARN_PRINT_ONCE(vformat("Forward+ requires at least %d %s per shader stage, but this device supports %d.", int(limit_requirement.required), String(limit_requirement.name), int(supported)));
++#endif // MOBILE_RD_ENABLED
 +				}
 +				break;
 +			}
@@ -87345,7 +87220,14 @@ index 623c24fef56..1e638d24bda 100644
 +	if (!use_clustered) {
  #ifdef MOBILE_RD_ENABLED
  		scene = memnew(RendererSceneRenderImplementation::RenderForwardMobile());
++#elif defined(FORWARD_RD_ENABLED)
++		// No fallback renderer is built for this target (the web/WebGPU
++		// template contains Forward+ only), so keep Forward+ as the sole
++		// renderer even when the device reports narrower limits.
++		scene = memnew(RendererSceneRenderImplementation::RenderForwardClustered());
  #endif // MOBILE_RD_ENABLED
+ 	} else {
+ 		if (rendering_method != "forward_plus") {
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.h b/servers/rendering/renderer_rd/renderer_compositor_rd.h
 index 506190968ab..4fa4514405d 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.h
@@ -87373,7 +87255,7 @@ index 506190968ab..4fa4514405d 100644
  	virtual bool is_xr_enabled() const override { return RendererCompositor::is_xr_enabled(); }
  
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
-index 38540f43961..badc760684d 100644
+index 38540f43961..05f65b9f3d5 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 @@ -442,9 +442,20 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
@@ -87461,9 +87343,9 @@ index 38540f43961..badc760684d 100644
  }
  
  bool RendererSceneRenderRD::_render_buffers_can_be_storage() {
-+	// Matches upstream godotwebgpu. The Forward Mobile renderer overrides this
-+	// to false anyway (it has no storage-image post-process path), so this value
-+	// only affects renderers the WebGPU backend does not implement.
++	// Renderers with a storage-image post-process path enable this. The WebGPU
++	// backend implements it for Forward+; renderers without such a path override
++	// this to false.
  	return true;
  }
  
@@ -88288,279 +88170,6 @@ index 807b2fb9710..540db2c95f3 100644
  
  #include "../cluster_data_inc.glsl"
  #include "../decal_data_inc.glsl"
-diff --git a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
-index d52e63d2592..31f01920614 100644
---- a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
-+++ b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
-@@ -166,6 +166,11 @@ ivec2 multiview_uv(ivec2 uv) {
- layout(location = 14) out vec2 point_coord_interp;
- #endif
- 
-+// Effective instance index for instanced draw batching.
-+// For non-multimesh: batch_instance_index + gl_InstanceIndex (supports N-instance batches).
-+// For multimesh: batch_instance_index only (gl_InstanceIndex indexes multimesh data).
-+layout(location = 10) flat out uint batch_instance_index;
-+
- invariant gl_Position;
- 
- #GLOBALS
-@@ -696,6 +701,11 @@ void vertex_shader(in vec3 vertex,
- }
- 
- void main() {
-+	// Compute effective instance index for draw call batching.
-+	// When batching is active, multiple instances share one push constant and
-+	// gl_InstanceIndex provides the offset within the batch.
-+	batch_instance_index = sc_multimesh() ? draw_call.instance_index : (draw_call.instance_index + uint(gl_InstanceIndex));
-+
- #if defined(MODE_RENDER_MOTION_VECTORS)
- 	vec3 prev_vertex;
- #ifdef NORMAL_USED
-@@ -708,8 +718,8 @@ void main() {
- 
- 	_unpack_vertex_attributes(
- 			previous_vertex_attrib,
--			instances.data[draw_call.instance_index].compressed_aabb_position_pad.xyz,
--			instances.data[draw_call.instance_index].compressed_aabb_size_pad.xyz,
-+			instances.data[batch_instance_index].compressed_aabb_position_pad.xyz,
-+			instances.data[batch_instance_index].compressed_aabb_size_pad.xyz,
- #if defined(NORMAL_USED) || defined(TANGENT_USED)
- 			previous_normal_attrib,
- #ifdef NORMAL_USED
-@@ -728,9 +738,9 @@ void main() {
- 			prev_tangent,
- 			prev_binormal,
- #endif
--			draw_call.instance_index, draw_call.multimesh_motion_vectors_previous_offset, instances.data[draw_call.instance_index].prev_transform,
-+			batch_instance_index, draw_call.multimesh_motion_vectors_previous_offset, instances.data[batch_instance_index].prev_transform,
- #ifdef USE_DOUBLE_PRECISION
--			instances.data[draw_call.instance_index].prev_model_precision.xyz,
-+			instances.data[batch_instance_index].prev_model_precision.xyz,
- 			scene_data_block.prev_data.inv_view_precision.xyz,
- #endif
- 
-@@ -770,8 +780,8 @@ void main() {
- 
- 	_unpack_vertex_attributes(
- 			vertex_angle_attrib,
--			instances.data[draw_call.instance_index].compressed_aabb_position_pad.xyz,
--			instances.data[draw_call.instance_index].compressed_aabb_size_pad.xyz,
-+			instances.data[batch_instance_index].compressed_aabb_position_pad.xyz,
-+			instances.data[batch_instance_index].compressed_aabb_size_pad.xyz,
- #if defined(NORMAL_USED) || defined(TANGENT_USED)
- 			axis_tangent_attrib,
- #ifdef NORMAL_USED
-@@ -790,9 +800,9 @@ void main() {
- 			tangent,
- 			binormal,
- #endif
--			draw_call.instance_index, draw_call.multimesh_motion_vectors_current_offset, instances.data[draw_call.instance_index].transform,
-+			batch_instance_index, draw_call.multimesh_motion_vectors_current_offset, instances.data[batch_instance_index].transform,
- #ifdef USE_DOUBLE_PRECISION
--			instances.data[draw_call.instance_index].model_precision.xyz,
-+			instances.data[batch_instance_index].model_precision.xyz,
- 			scene_data_block.data.inv_view_precision.xyz,
- #endif
- #ifdef MODE_DUAL_PARABOLOID
-@@ -944,6 +954,9 @@ ivec2 multiview_uv(ivec2 uv) {
- }
- #endif // !USE_MULTIVIEW
- 
-+// Effective instance index from vertex stage (supports instanced draw batching).
-+layout(location = 10) flat in uint batch_instance_index;
-+
- #if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
- layout(location = 14) in vec2 point_coord_interp;
- #endif
-@@ -1031,7 +1044,8 @@ hvec4 fog_process(vec3 vertex) {
- 		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
- #ifdef USE_RADIANCE_OCTMAP_ARRAY
- 		float roughness_lod, blend;
--		blend = modf(mip_level * MAX_ROUGHNESS_LOD, roughness_lod);
-+		roughness_lod = floor(mip_level * MAX_ROUGHNESS_LOD);
-+		blend = mip_level * MAX_ROUGHNESS_LOD - roughness_lod;
- 		float cube_lod = vec3_to_oct_lod(dFdx(cube_view), dFdy(cube_view), scene_data_block.data.radiance_pixel_size);
- 		vec2 cube_uv = vec3_to_oct_with_border(cube_view, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
- 		vec3 sky_sample_a = textureLod(sampler2DArray(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(cube_uv, roughness_lod), cube_lod).rgb;
-@@ -1206,9 +1220,9 @@ void main() {
- 			scene_data.inv_view_matrix[1],
- 			scene_data.inv_view_matrix[2],
- 			vec4(0.0, 0.0, 0.0, 1.0)));
--	mat4 read_model_matrix = transpose(mat4(instances.data[draw_call.instance_index].transform[0],
--			instances.data[draw_call.instance_index].transform[1],
--			instances.data[draw_call.instance_index].transform[2],
-+	mat4 read_model_matrix = transpose(mat4(instances.data[batch_instance_index].transform[0],
-+			instances.data[batch_instance_index].transform[1],
-+			instances.data[batch_instance_index].transform[2],
- 			vec4(0.0, 0.0, 0.0, 1.0)));
- 
- #ifdef LIGHT_VERTEX_USED
-@@ -1216,7 +1230,7 @@ void main() {
- #endif //LIGHT_VERTEX_USED
- 
- 	mat3 model_normal_matrix;
--	if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
-+	if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
- 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
- 	} else {
- 		model_normal_matrix = mat3(read_model_matrix);
-@@ -1488,7 +1502,7 @@ void main() {
- 	vec3 vertex_ddy = dFdy(vertex);
- 
- 	uint decal_count = sc_decals(8);
--	uvec2 decal_indices = instances.data[draw_call.instance_index].decals;
-+	uvec2 decal_indices = instances.data[batch_instance_index].decals;
- 	for (uint i = 0; i < decal_count; i++) {
- 		uint decal_index = (i > 3) ? ((decal_indices.y >> ((i - 4) * 8)) & 0xFF) : ((decal_indices.x >> (i * 8)) & 0xFF);
- 		if (decal_index == 0xFF) {
-@@ -1614,7 +1628,8 @@ void main() {
- 		ref_vec = hvec3(scene_data.radiance_inverse_xform * vec3(ref_vec));
- #ifdef USE_RADIANCE_OCTMAP_ARRAY
- 		float lod;
--		half blend = half(modf(float(sqrt(roughness) * MAX_ROUGHNESS_LOD), lod));
-+		lod = floor(float(sqrt(roughness) * MAX_ROUGHNESS_LOD));
-+		half blend = half(float(sqrt(roughness) * MAX_ROUGHNESS_LOD) - lod);
- 
- 		float ref_lod = vec3_to_oct_lod(dFdx(vec3(ref_vec)), dFdy(vec3(ref_vec)), scene_data_block.data.radiance_pixel_size);
- 		vec2 ref_uv = vec3_to_oct_with_border(ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
-@@ -1677,7 +1692,8 @@ void main() {
- #ifdef USE_RADIANCE_OCTMAP_ARRAY
- 
- 		float lod;
--		half blend = half(modf(roughness_lod, lod));
-+		lod = floor(roughness_lod);
-+		half blend = half(roughness_lod - lod);
- 
- 		float ref_lod = vec3_to_oct_lod(dFdx(vec3(cc_radiance_ref_vec)), dFdy(vec3(cc_radiance_ref_vec)), scene_data_block.data.radiance_pixel_size);
- 		vec2 ref_uv = vec3_to_oct_with_border(cc_radiance_ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
-@@ -1704,8 +1720,8 @@ void main() {
- #ifdef USE_LIGHTMAP
- 
- 	//lightmap
--	if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP_CAPTURE)) { //has lightmap capture
--		uint index = instances.data[draw_call.instance_index].gi_offset;
-+	if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP_CAPTURE)) { //has lightmap capture
-+		uint index = instances.data[batch_instance_index].gi_offset;
- 
- 		// The world normal.
- 		hvec3 wnormal = hmat3(inv_view_matrix) * indirect_normal;
-@@ -1730,12 +1746,12 @@ void main() {
- 		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[7].rgb) * wnormal.x * wnormal.z * norm;
- 		ambient_light += c[4] * hvec3(lightmap_captures.data[index].sh[8].rgb) * (wnormal.x * wnormal.x - wnormal.y * wnormal.y) * norm;
- 
--	} else if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) { // has actual lightmap
--		bool uses_sh = bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_SH_LIGHTMAP);
--		uint ofs = instances.data[draw_call.instance_index].gi_offset & 0xFFFF;
--		uint slice = instances.data[draw_call.instance_index].gi_offset >> 16;
-+	} else if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) { // has actual lightmap
-+		bool uses_sh = bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_SH_LIGHTMAP);
-+		uint ofs = instances.data[batch_instance_index].gi_offset & 0xFFFF;
-+		uint slice = instances.data[batch_instance_index].gi_offset >> 16;
- 		vec3 uvw;
--		uvw.xy = uv2 * instances.data[draw_call.instance_index].lightmap_uv_scale.zw + instances.data[draw_call.instance_index].lightmap_uv_scale.xy;
-+		uvw.xy = uv2 * instances.data[batch_instance_index].lightmap_uv_scale.zw + instances.data[batch_instance_index].lightmap_uv_scale.xy;
- 		uvw.z = float(slice);
- 
- 		if (uses_sh) {
-@@ -1855,7 +1871,7 @@ void main() {
- 		// Interpolate between mirror and rough reflection by using linear_roughness * linear_roughness.
- 		ref_vec = mix(ref_vec, bent_normal, roughness * roughness * roughness * roughness);
- 
--		uvec2 reflection_indices = instances.data[draw_call.instance_index].reflection_probes;
-+		uvec2 reflection_indices = instances.data[batch_instance_index].reflection_probes;
- 		for (uint i = 0; i < reflection_probe_count; i++) {
- 			uint reflection_index = (i > 3) ? ((reflection_indices.y >> ((i - 4) * 8)) & 0xFF) : ((reflection_indices.x >> (i * 8)) & 0xFF);
- 			if (reflection_index == 0xFF) {
-@@ -2007,13 +2023,13 @@ void main() {
- #ifdef USE_LIGHTMAP
- 		uint shadowmask_mode = LIGHTMAP_SHADOWMASK_MODE_NONE;
- 
--		if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
--			const uint ofs = instances.data[draw_call.instance_index].gi_offset & 0xFFFF;
-+		if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
-+			const uint ofs = instances.data[batch_instance_index].gi_offset & 0xFFFF;
- 			shadowmask_mode = lightmaps.data[ofs].flags;
- 
- 			if (shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE) {
--				const uint slice = instances.data[draw_call.instance_index].gi_offset >> 16;
--				const vec2 scaled_uv = uv2 * instances.data[draw_call.instance_index].lightmap_uv_scale.zw + instances.data[draw_call.instance_index].lightmap_uv_scale.xy;
-+				const uint slice = instances.data[batch_instance_index].gi_offset >> 16;
-+				const vec2 scaled_uv = uv2 * instances.data[batch_instance_index].lightmap_uv_scale.zw + instances.data[batch_instance_index].lightmap_uv_scale.xy;
- 				const vec3 uvw = vec3(scaled_uv, float(slice));
- 
- 				if (sc_use_lightmap_bicubic_filter()) {
-@@ -2033,11 +2049,11 @@ void main() {
- #else
- 		for (uint i = 0; i < directional_lights_count; i++) {
- #endif
--				if (!bool(directional_lights.data[i].mask & instances.data[draw_call.instance_index].layer_mask)) {
-+				if (!bool(directional_lights.data[i].mask & instances.data[batch_instance_index].layer_mask)) {
- 					continue; //not masked
- 				}
- 
--				if (directional_lights.data[i].bake_mode == LIGHT_BAKE_STATIC && bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
-+				if (directional_lights.data[i].bake_mode == LIGHT_BAKE_STATIC && bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
- 					continue; // Statically baked light and object uses lightmap, skip.
- 				}
- 
-@@ -2171,11 +2187,11 @@ void main() {
- #ifndef USE_VERTEX_LIGHTING
- 		uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
- 		for (uint i = 0; i < directional_lights_count; i++) {
--			if (!bool(directional_lights.data[i].mask & instances.data[draw_call.instance_index].layer_mask)) {
-+			if (!bool(directional_lights.data[i].mask & instances.data[batch_instance_index].layer_mask)) {
- 				continue; //not masked
- 			}
- 
--			if (directional_lights.data[i].bake_mode == LIGHT_BAKE_STATIC && bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
-+			if (directional_lights.data[i].bake_mode == LIGHT_BAKE_STATIC && bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) {
- 				continue; // Statically baked light and object uses lightmap, skip.
- 			}
- 
-@@ -2236,7 +2252,7 @@ void main() {
- 
- #ifndef USE_VERTEX_LIGHTING
- 	uint omni_light_count = sc_omni_lights(8);
--	uvec2 omni_indices = instances.data[draw_call.instance_index].omni_lights;
-+	uvec2 omni_indices = instances.data[batch_instance_index].omni_lights;
- 	for (uint i = 0; i < omni_light_count; i++) {
- 		uint light_index = (i > 3) ? ((omni_indices.y >> ((i - 4) * 8)) & 0xFF) : ((omni_indices.x >> (i * 8)) & 0xFF);
- 		if (i > 0 && light_index == 0xFF) {
-@@ -2268,7 +2284,7 @@ void main() {
- 	}
- 
- 	uint spot_light_count = sc_spot_lights(8);
--	uvec2 spot_indices = instances.data[draw_call.instance_index].spot_lights;
-+	uvec2 spot_indices = instances.data[batch_instance_index].spot_lights;
- 	for (uint i = 0; i < spot_light_count; i++) {
- 		uint light_index = (i > 3) ? ((spot_indices.y >> ((i - 4) * 8)) & 0xFF) : ((spot_indices.x >> (i * 8)) & 0xFF);
- 		if (i > 0 && light_index == 0xFF) {
-diff --git a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl
-index aaec338d267..445b72db4f5 100644
---- a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl
-+++ b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl
-@@ -174,14 +174,14 @@ uint sc_directional_penumbra_shadow_samples() {
- #define SHADER_COUNT_MULTIPLE 2
- 
- uint option_to_count(uint option, uint bound) {
--	switch (option) {
--		case SHADER_COUNT_NONE:
--			return 0;
--		case SHADER_COUNT_SINGLE:
--			return 1;
--		case SHADER_COUNT_MULTIPLE:
--			return bound;
-+	// Single-return pattern to avoid SPIR-V phi/emit scoping issues in Tint.
-+	uint result = bound;
-+	if (option == SHADER_COUNT_NONE) {
-+		result = 0u;
-+	} else if (option == SHADER_COUNT_SINGLE) {
-+		result = 1u;
- 	}
-+	return result;
- }
- 
- uint sc_omni_lights(uint bound) {
 diff --git a/servers/rendering/renderer_rd/shaders/skeleton.glsl b/servers/rendering/renderer_rd/shaders/skeleton.glsl
 index 8348f33f336..2eacdebbe2a 100644
 --- a/servers/rendering/renderer_rd/shaders/skeleton.glsl
@@ -88663,10 +88272,20 @@ index 8df2444a6ea..3361a89343a 100644
  		const Light *light = light_owner.get_or_null(p_light);
  		ERR_FAIL_NULL_V(light, RSE::LIGHT_DIRECTIONAL);
 diff --git a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
-index 05f9d8841ad..cdcd91b65c4 100644
+index 05f9d8841ad..aa75bf3ac13 100644
 --- a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
 +++ b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
-@@ -2575,10 +2575,22 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
+@@ -36,7 +36,9 @@
+ #include "core/math/projection.h"
+ #include "core/templates/local_vector.h"
+ #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
++#ifdef MOBILE_RD_ENABLED
+ #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
++#endif // MOBILE_RD_ENABLED
+ #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+ #include "servers/rendering/storage/variant_converters.h"
+ 
+@@ -2575,10 +2577,22 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
  	Material *material = material_owner.get_or_null(p_material);
  	ERR_FAIL_NULL(material);
  
@@ -88976,7 +88595,7 @@ index 7d161772cb0..a9f2c5120f8 100644
  			Vector<RD::Uniform> uniforms;
  			RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp b/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
-index a5157cbe50a..41cdab933ca 100644
+index a5157cbe50a..d22d6310a10 100644
 --- a/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
 +++ b/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
 @@ -599,7 +599,9 @@ TextureStorage::TextureStorage() {
@@ -89092,7 +88711,7 @@ index a5157cbe50a..41cdab933ca 100644
  		WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(original_format), Image::get_format_name(image->get_format())));
  	}
  
-@@ -5499,8 +5558,16 @@ uint32_t TextureStorage::render_target_get_color_usage_bits(bool p_msaa) {
+@@ -5499,8 +5558,15 @@ uint32_t TextureStorage::render_target_get_color_usage_bits(bool p_msaa) {
  	if (p_msaa) {
  		return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
  	} else {
@@ -89102,9 +88721,8 @@ index a5157cbe50a..41cdab933ca 100644
 +#ifndef WEBGPU_ENABLED
 +		// Storage bit is needed for FSR and some post-processing effects.
 +		// On WebGPU, StorageBinding prevents sRGB texture views (Dawn rejects
-+		// sRGB viewFormats on storage textures), which causes Forward Mobile to
-+		// render in linear 8-bit UNORM instead of sRGB — producing washed-out
-+		// colors. FSR is not available on WebGPU/Forward Mobile, so omit it.
++		// sRGB viewFormats on storage textures), which would force 8-bit render
++		// targets to linear UNORM instead of sRGB and wash out their colors.
 +		bits |= RD::TEXTURE_USAGE_STORAGE_BIT;
 +#endif
 +		return bits;
@@ -89164,7 +88782,7 @@ index 60374910e21..1407f5b353c 100644
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..30b5c4e88b7 100644
+index eceb8b7ab67..54fb6dc429e 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -89204,7 +88822,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  
  				p_staging_buffers.blocks.write[block_idx].frame_used = 0;
  				p_staging_buffers.blocks.write[block_idx].fill_amount = 0;
-@@ -1248,6 +1255,28 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
+@@ -1248,6 +1255,20 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
  	return _buffer_update(buffer, p_buffer, p_offset, p_size, p_data);
  }
  
@@ -89222,18 +88840,10 @@ index eceb8b7ab67..30b5c4e88b7 100644
 +	return driver->api_trait_get(RDD::API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID) != 0;
 +}
 +
-+bool RenderingDevice::supports_batch_instance_draws() {
-+	return driver->api_trait_get(RDD::API_TRAIT_BATCH_INSTANCE_DRAWS) != 0;
-+}
-+
-+bool RenderingDevice::supports_first_instance_index() {
-+	return driver->api_trait_get(RDD::API_TRAIT_FIRST_INSTANCE_INDEX) != 0;
-+}
-+
  Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void *p_userdata, VectorView<CallbackResource> p_resources) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -1369,6 +1398,13 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
+@@ -1369,6 +1390,13 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
  				"Size is larger than the buffer.");
  	}
  
@@ -89247,7 +88857,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	_check_transfer_worker_buffer(buffer);
  
  	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-@@ -1502,12 +1538,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
+@@ -1502,12 +1530,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
  	return driver->buffer_persistent_map_advance(buffer->driver_id, frames_drawn);
  }
  
@@ -89262,7 +88872,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  }
  
  RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
-@@ -1545,15 +1581,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -1545,15 +1573,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  	}
  
  	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -89284,7 +88894,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -1576,7 +1615,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1576,7 +1607,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  	Buffer texture_buffer;
  	texture_buffer.size = size_bytes;
  	BitField<RDD::BufferUsageBits> usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_TEXEL_BIT);
@@ -89297,7 +88907,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	ERR_FAIL_COND_V(!texture_buffer.driver_id, RID());
  
  	// Texture buffers are assumed to be immutable unless they don't have initial data.
-@@ -1591,7 +1634,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1591,7 +1626,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  		ERR_FAIL_V(RID());
  	}
  
@@ -89306,7 +88916,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  		_buffer_initialize(&texture_buffer, p_data);
  	}
  
-@@ -1762,7 +1805,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1762,7 +1797,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	tv.swizzle_a = p_view.swizzle_a;
  
  	// Create.
@@ -89314,7 +88924,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	Texture texture;
  	format.usage_bits |= forced_usage_bits;
  	format.samples = driver->texture_get_nearest_supported_samples(format);
-@@ -1819,15 +1861,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1819,15 +1853,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	if (data.size()) {
  		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
  		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
@@ -89344,7 +88954,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	return id;
  }
  
-@@ -2196,6 +2249,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2196,6 +2241,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -89357,7 +88967,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	// The algorithm operates on two passes, one to figure out the total size the staging buffer will require to allocate and another one where the copy is actually performed.
  	uint32_t staging_worker_offset = 0;
  	uint32_t staging_local_offset = 0;
-@@ -2260,7 +2319,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2260,7 +2311,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
  					uint64_t staging_buffer_offset = staging_worker_offset + staging_local_offset;
  					uint8_t *write_ptr_mipmap_layer = write_ptr + staging_buffer_offset;
@@ -89376,7 +88986,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = staging_buffer_offset;
-@@ -2311,6 +2380,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2311,6 +2372,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	return OK;
  }
  
@@ -89572,7 +89182,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -2354,6 +2612,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2354,6 +2604,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -89588,7 +89198,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	uint32_t region_size = texture_upload_region_size_px;
  
  	const uint8_t *read_ptr = p_data.ptr();
-@@ -2413,7 +2680,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2413,7 +2672,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  					ERR_FAIL_COND_V(region_w % block_w, ERR_BUG);
  					ERR_FAIL_COND_V(region_h % block_h, ERR_BUG);
  
@@ -89608,7 +89218,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = alloc_offset;
-@@ -2753,6 +3031,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
+@@ -2753,6 +3023,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
  
  	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
  		return driver->texture_get_data(tex->driver_id, p_layer);
@@ -89623,7 +89233,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	} else {
  		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
  		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
-@@ -2880,12 +3166,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
+@@ -2880,12 +3158,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
  	get_data_request.depth = tex->depth;
  	get_data_request.format = tex->format;
  	get_data_request.mipmaps = tex->mipmaps;
@@ -89645,7 +89255,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	uint32_t required_align = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
  	uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
  	uint32_t region_size = texture_download_region_size_px;
-@@ -3258,6 +3552,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
+@@ -3258,6 +3544,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
  		RDD::Attachment description;
  		description.format = p_attachments[i].format;
  		description.samples = p_attachments[i].samples;
@@ -89653,7 +89263,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  
  		// We can setup a framebuffer where we write to our VRS texture to set it up.
  		// We make the assumption here that if our texture is actually used as our VRS attachment.
-@@ -3941,10 +4236,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3941,10 +4228,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -89669,7 +89279,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
-@@ -3953,7 +4250,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3953,7 +4242,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -89678,7 +89288,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4159,10 +4456,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4159,10 +4448,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -89694,7 +89304,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
  
  	// Index buffers are assumed to be immutable unless they don't have initial data.
-@@ -4171,7 +4470,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4171,7 +4462,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
  	}
  
@@ -89703,7 +89313,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  		_buffer_initialize(&index_buffer, p_data);
  	}
  
-@@ -4265,6 +4564,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
+@@ -4265,6 +4556,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
  	Ref<RenderingShaderContainer> shader_container = container_format.create_container();
  	ERR_FAIL_COND_V(shader_container.is_null(), Vector<uint8_t>());
  
@@ -89732,7 +89342,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	// Compile shader binary from SPIR-V.
  	bool code_compiled = shader_container->set_code_from_spirv(p_shader_name, p_spirv);
  	ERR_FAIL_COND_V_MSG(!code_compiled, Vector<uint8_t>(), vformat("Failed to compile code to native for SPIR-V."));
-@@ -4304,6 +4625,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4304,6 +4617,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
  	ERR_FAIL_COND_V(!shader_id, RID());
  
@@ -89745,7 +89355,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	_THREAD_SAFE_METHOD_
  
  	// All good, let's create modules.
-@@ -4318,11 +4645,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4318,11 +4637,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	Shader *shader = shader_owner.get_or_null(id);
  	ERR_FAIL_NULL_V(shader, RID());
  
@@ -89761,7 +89371,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  
  	for (int i = 0; i < shader->uniform_sets.size(); i++) {
  		uint32_t format = 0; // No format, default.
-@@ -4382,6 +4708,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4382,6 +4700,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	return id;
  }
  
@@ -89835,7 +89445,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  void RenderingDevice::shader_destroy_modules(RID p_shader) {
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL(shader);
-@@ -4425,10 +4818,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4425,10 +4810,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		// stick to the known/intended use cases and scream if we deviate from it.
  		buffer.usage.clear_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT);
  	}
@@ -89851,7 +89461,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Uniform buffers are assumed to be immutable unless they don't have initial data.
-@@ -4437,7 +4832,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4437,7 +4824,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -89860,7 +89470,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -6127,7 +6522,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -6127,7 +6514,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -89869,7 +89479,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6657,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6649,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -89878,7 +89488,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6679,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6671,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -89887,7 +89497,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8369,6 +8764,33 @@ void RenderingDevice::_end_frame() {
+@@ -8369,6 +8756,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -89921,7 +89531,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +8888,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8880,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -89939,7 +89549,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +8910,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8902,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -89979,8 +89589,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
 +			}
 +		}
 +	}
- 
--				request.callback.call(packed_byte_array);
++
 +	while (!deferred_downloads.is_empty() && _download_batch_ready(deferred_downloads[0])) {
 +		_download_batch_hold_blocks(deferred_downloads[0], false);
 +		_download_batch_flush(deferred_downloads[0]);
@@ -90011,7 +89620,8 @@ index eceb8b7ab67..30b5c4e88b7 100644
 +		}
 +	}
 +}
-+
+ 
+-				request.callback.call(packed_byte_array);
 +void RenderingDevice::_download_batch_flush(DownloadBatch &p_batch) {
 +	thread_local PackedByteArray packed_byte_array;
 +
@@ -90153,7 +89763,24 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	}
  }
  
-@@ -8812,6 +9303,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9126,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+ 	if (is_main_instance) {
+ 		// Only the singleton instance with a display should print this information.
+ 		String rendering_method;
++#ifdef MOBILE_RD_ENABLED
+ 		if (OS::get_singleton()->get_current_rendering_method() == "mobile") {
+ 			rendering_method = "Forward Mobile";
+ 		} else {
+ 			rendering_method = "Forward+";
+ 		}
++#else
++		// This build contains no mobile renderer (e.g. the web/WebGPU template).
++		rendering_method = "Forward+";
++#endif // MOBILE_RD_ENABLED
+ 
+ 		// Output our device version.
+ 		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
+@@ -8812,6 +9300,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -90169,7 +89796,7 @@ index eceb8b7ab67..30b5c4e88b7 100644
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..c56e64134cb 100644
+index f54a109b61f..3a7291353d8 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -46,6 +46,7 @@
@@ -90190,15 +89817,13 @@ index f54a109b61f..c56e64134cb 100644
  	struct StagingBufferBlock {
  		RDD::BufferID driver_id;
  		uint64_t frame_used = 0;
-@@ -269,12 +273,17 @@ public:
+@@ -269,12 +273,15 @@ public:
  	 * @return				Status result of the operation.
  	 */
  	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
 +	void buffer_update_direct(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data);
 +	bool supports_buffer_direct_write();
 +	bool force_omni_dual_paraboloid_shadows();
-+	bool supports_batch_instance_draws();
-+	bool supports_first_instance_index();
  	Error buffer_clear(RID p_buffer, uint32_t p_offset, uint32_t p_size);
  	Vector<uint8_t> buffer_get_data(RID p_buffer, uint32_t p_offset = 0, uint32_t p_size = 0); // This causes stall, only use to retrieve large buffers for saving.
  	Error buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset = 0, uint32_t p_size = 0);
@@ -90209,7 +89834,7 @@ index f54a109b61f..c56e64134cb 100644
  
  private:
  	/******************/
-@@ -419,6 +428,7 @@ public:
+@@ -419,6 +426,7 @@ public:
  	uint32_t _texture_layer_count(Texture *p_texture) const;
  	uint32_t _texture_alignment(Texture *p_texture) const;
  	Error _texture_initialize(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data, RDD::TextureLayout p_dst_layout, bool p_immediate_flush);
@@ -90217,7 +89842,7 @@ index f54a109b61f..c56e64134cb 100644
  	void _texture_check_shared_fallback(Texture *p_texture);
  	void _texture_update_shared_fallback(RID p_texture_rid, Texture *p_texture, bool p_for_writing);
  	void _texture_free_shared_fallback(Texture *p_texture);
-@@ -439,6 +449,8 @@ public:
+@@ -439,6 +447,8 @@ public:
  		uint32_t depth = 0;
  		uint32_t mipmaps = 0;
  		RDD::DataFormat format = RDD::DATA_FORMAT_MAX;
@@ -90226,7 +89851,7 @@ index f54a109b61f..c56e64134cb 100644
  	};
  
  public:
-@@ -958,6 +970,11 @@ private:
+@@ -958,6 +968,11 @@ private:
  
  	RID_Owner<Shader, true> shader_owner;
  
@@ -90238,7 +89863,7 @@ index f54a109b61f..c56e64134cb 100644
  #ifndef DISABLE_DEPRECATED
  public:
  	enum BarrierMask {
-@@ -1037,7 +1054,10 @@ public:
+@@ -1037,7 +1052,10 @@ public:
  
  	bool has_feature(const Features p_feature) const;
  
@@ -90250,7 +89875,7 @@ index f54a109b61f..c56e64134cb 100644
  	Vector<uint8_t> shader_compile_binary_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
  
  	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
-@@ -1045,6 +1065,43 @@ public:
+@@ -1045,6 +1063,43 @@ public:
  	RID shader_create_placeholder();
  	void shader_destroy_modules(RID p_shader);
  
@@ -90294,7 +89919,7 @@ index f54a109b61f..c56e64134cb 100644
  	uint64_t shader_get_vertex_input_attribute_mask(RID p_shader);
  
  	/******************/
-@@ -1568,7 +1625,7 @@ public:
+@@ -1568,7 +1623,7 @@ public:
  	void draw_list_set_line_width(DrawListID p_list, float p_width);
  	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
  
@@ -90303,7 +89928,7 @@ index f54a109b61f..c56e64134cb 100644
  	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
  
  	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
-@@ -1799,7 +1856,26 @@ private:
+@@ -1799,7 +1854,26 @@ private:
  	// nature of the GPU. They will get deleted
  	// when the frame is cycled.
  
@@ -90331,7 +89956,7 @@ index f54a109b61f..c56e64134cb 100644
  		// List in usage order, from last to free to first to free.
  		List<Buffer> buffers_to_dispose_of;
  		List<Texture> textures_to_dispose_of;
-@@ -1812,17 +1888,6 @@ private:
+@@ -1812,17 +1886,6 @@ private:
  		List<AccelerationStructure> acceleration_structures_to_dispose_of;
  		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
  
@@ -90349,7 +89974,7 @@ index f54a109b61f..c56e64134cb 100644
  		// The command pool used by the command buffer.
  		RDD::CommandPoolID command_pool;
  
-@@ -1900,6 +1965,9 @@ public:
+@@ -1900,6 +1963,9 @@ public:
  	void _end_frame();
  	void _execute_frame(bool p_present);
  	void _stall_for_frame(uint32_t p_frame);
@@ -90420,10 +90045,10 @@ index 0e40f754971..68dd484350a 100644
  	static uint32_t get_image_format_required_size(DataFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_mipmaps, uint32_t *r_blockw = nullptr, uint32_t *r_blockh = nullptr, uint32_t *r_depth = nullptr);
  	static uint32_t get_image_required_mipmaps(uint32_t p_width, uint32_t p_height, uint32_t p_depth);
 diff --git a/servers/rendering/rendering_device_driver.cpp b/servers/rendering/rendering_device_driver.cpp
-index 1fc530fa2e8..87bcc38b32d 100644
+index 1fc530fa2e8..509cd401cf1 100644
 --- a/servers/rendering/rendering_device_driver.cpp
 +++ b/servers/rendering/rendering_device_driver.cpp
-@@ -59,6 +59,17 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
+@@ -59,6 +59,15 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
  			return true;
  		case API_TRAIT_TEXTURE_OUTPUTS_REQUIRE_CLEARS:
  			return false;
@@ -90434,14 +90059,12 @@ index 1fc530fa2e8..87bcc38b32d 100644
 +		case API_TRAIT_STAGING_BUFFER_MAX_SIZE_MB:
 +		case API_TRAIT_SKELETON_BUFFER_DIRECT_WRITE:
 +		case API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID:
-+		case API_TRAIT_BATCH_INSTANCE_DRAWS:
-+		case API_TRAIT_FIRST_INSTANCE_INDEX:
 +		case API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY:
 +			return 0;
  		default:
  			ERR_FAIL_V(0);
  	}
-@@ -72,4 +83,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
+@@ -72,4 +81,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
  void RenderingDeviceDriver::command_end_compute_pass(CommandBufferID p_cmd_buffer) {
  }
  
@@ -90455,7 +90078,7 @@ index 1fc530fa2e8..87bcc38b32d 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..53d5a61d33c 100644
+index e6bb1dfd629..0c2ca7c598b 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -90594,7 +90217,7 @@ index e6bb1dfd629..53d5a61d33c 100644
  	};
  
  	struct AttachmentReference {
-@@ -921,6 +1017,66 @@ public:
+@@ -921,6 +1017,56 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -90639,16 +90262,6 @@ index e6bb1dfd629..53d5a61d33c 100644
 +		// as WebGPU. Dual-paraboloid renders 2 passes directly into the shadow
 +		// atlas, which can then be merged into a single render pass.
 +		API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID,
-+		// If non-zero, the renderer batches consecutive shadow draws of the
-+		// same mesh/pipeline into single instanced draw calls. This drastically
-+		// reduces per-draw IPC crossings on WebGPU where each SetBindGroup +
-+		// DrawIndexed pair costs ~0.4us of bridge overhead.
-+		API_TRAIT_BATCH_INSTANCE_DRAWS,
-+		// If non-zero, the renderer passes the instance base index via the
-+		// firstInstance parameter of drawIndexed instead of through push constants.
-+		// This eliminates the per-draw SetBindGroup call for push constant rebinding.
-+		// On WebGPU, each SetBindGroup IPC crossing costs ~0.3us; this saves one per draw.
-+		API_TRAIT_FIRST_INSTANCE_INDEX,
 +		// If non-zero, buffer_map() returns a CPU shadow copy rather than GPU-visible
 +		// memory (e.g. WebGPU, where mapAsync/getMappedRange only expose a JS-side
 +		// shadow). RenderingDevice::_end_frame() must call buffer_unmap() on every
@@ -90661,7 +90274,7 @@ index e6bb1dfd629..53d5a61d33c 100644
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1099,9 @@ public:
+@@ -943,6 +1089,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;
