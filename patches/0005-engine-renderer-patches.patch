@@ -87073,7 +87073,7 @@ index 496e7ac3594..03cbc2d2a72 100644
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..dfa82b1bdf3 100644
+index 028f18de6bc..bdc2f57e438 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -31,6 +31,7 @@
@@ -87084,7 +87084,30 @@ index 028f18de6bc..dfa82b1bdf3 100644
  #include "servers/rendering/renderer_rd/environment/fog.h"
  #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
  #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
-@@ -1867,7 +1868,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -928,8 +929,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+ 		}
+ 	}
+ 
++	if (element_total > 0u) {
++		scene_state.instance_buffer_used[p_render_list] = p_offset + element_total;
++	}
++
+ 	if (p_update_buffer && element_total > 0u) {
+-		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
++		const uint32_t used_bytes = scene_state.instance_buffer_used[p_render_list] * uint32_t(sizeof(SceneState::InstanceData));
++		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u), used_bytes);
+ 	}
+ }
+ 
+@@ -961,6 +967,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+ 
+ 	if (!p_append) {
+ 		rl->clear();
++		scene_state.instance_buffer_used[p_render_list] = 0;
+ 		if (p_render_list == RENDER_LIST_OPAQUE) {
+ 			// Opaque fills motion and alpha lists.
+ 			render_list[RENDER_LIST_MOTION].clear();
+@@ -1867,7 +1874,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	switch (rb->get_scaling_3d_mode()) {
  		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -87100,7 +87123,27 @@ index 028f18de6bc..dfa82b1bdf3 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -3269,7 +3277,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -2901,6 +2915,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+ 	_update_render_base_uniform_set();
+ 
+ 	render_list[RENDER_LIST_SECONDARY].clear();
++	scene_state.instance_buffer_used[RENDER_LIST_SECONDARY] = 0;
+ 	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
+ 	// because _fill_instance_data will do that if it detects p_offset == 0u.
+ }
+@@ -2984,7 +2999,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+ void RenderForwardClustered::_render_shadow_process() {
+ 	RenderingDevice *rd = RenderingDevice::get_singleton();
+ 	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
+-		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
++		const uint32_t used_bytes = scene_state.instance_buffer_used[RENDER_LIST_SECONDARY] * uint32_t(sizeof(SceneState::InstanceData));
++		if (used_bytes > 0u) {
++			rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u), used_bytes);
++		}
+ 	}
+ 
+ 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
+@@ -3269,7 +3287,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  
  		HashMap<Size2i, RID>::Iterator E = sdfgi_framebuffer_size_cache.find(fb_size);
  		if (!E) {
@@ -87128,7 +87171,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -4650,6 +4677,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4687,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -87149,7 +87192,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +4945,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +4955,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -87173,7 +87216,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,6 +5276,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,6 +5286,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -87249,7 +87292,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
  RenderForwardClustered::RenderForwardClustered() {
  	singleton = this;
  
-@@ -5297,6 +5409,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5419,17 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -87267,7 +87310,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5460,4 +5583,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5593,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -87277,7 +87320,7 @@ index 028f18de6bc..dfa82b1bdf3 100644
 +	}
  }
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-index aff29be18d2..398b1b870a3 100644
+index aff29be18d2..3b2a1bf20c9 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 @@ -60,6 +60,9 @@ namespace RendererSceneRenderImplementation {
@@ -87290,7 +87333,20 @@ index aff29be18d2..398b1b870a3 100644
  	enum {
  		SCENE_UNIFORM_SET = 0,
  		RENDER_PASS_UNIFORM_SET = 1,
-@@ -495,6 +498,7 @@ private:
+@@ -422,6 +425,12 @@ private:
+ 
+ 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
+ 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
++		// Elements actually written into the current frame's slice of each instance
++		// buffer. On WebGPU these buffers are CPU shadows uploaded by buffer_flush()
++		// and the slice is only power-of-two sized (>=4096 elements = ~704 KB), so
++		// flushing the whole slice uploaded megabytes of untouched padding every
++		// frame. Drivers whose memory is host-visible ignore the used size.
++		uint32_t instance_buffer_used[RENDER_LIST_MAX] = {};
+ 
+ 		LightmapCaptureData *lightmap_captures = nullptr;
+ 		uint32_t max_lightmap_captures;
+@@ -495,6 +504,7 @@ private:
  	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false);
  
  	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
