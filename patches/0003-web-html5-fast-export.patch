@@ -453,10 +453,10 @@ index 11782c6d0be..e741885540c 100644
  	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug = false) const override;
 diff --git a/platform/web/export/export_plugin_fast.h b/platform/web/export/export_plugin_fast.h
 new file mode 100644
-index 00000000000..57d2ceda103
+index 00000000000..b2725010989
 --- /dev/null
 +++ b/platform/web/export/export_plugin_fast.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,78 @@
 +#pragma once
 +
 +#include "export_plugin.h"
@@ -516,12 +516,19 @@ index 00000000000..57d2ceda103
 +			r_missing_templates = missing;
 +			return false;
 +		}
-+		// Drop the template lines, keep whatever else is wrong.
++		// Drop the template lines, keep whatever else is wrong. A "not found" error
++		// is two lines (the sentence and the template path), so the path line has to
++		// be dropped with it — otherwise the path alone survives as a configuration
++		// error and keeps the Export button disabled on a fresh project.
 +		Vector<String> kept;
-+		for (const String &line : message.split("\n")) {
-+			if (!line.begins_with("No export template found")) {
-+				kept.push_back(line);
++		const String missing_error = TTR("No export template found at the expected path:");
++		const Vector<String> lines = message.split("\n");
++		for (int i = 0; i < lines.size(); i++) {
++			if (lines[i].begins_with(missing_error)) {
++				i++; // Skip the template path on the following line.
++				continue;
 +			}
++			kept.push_back(lines[i]);
 +		}
 +		r_error = String("\n").join(kept).strip_edges();
 +		r_missing_templates = false;

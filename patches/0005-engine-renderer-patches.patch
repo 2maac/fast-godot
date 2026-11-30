@@ -82307,10 +82307,10 @@ index d8c407cd02c..0dcf52b3d38 100644
  }
 diff --git a/platform/linuxbsd/export/export_plugin_fast.h b/platform/linuxbsd/export/export_plugin_fast.h
 new file mode 100644
-index 00000000000..9b929749e60
+index 00000000000..dc1ff571bba
 --- /dev/null
 +++ b/platform/linuxbsd/export/export_plugin_fast.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,75 @@
 +#pragma once
 +
 +#include "export_plugin.h"
@@ -82367,12 +82367,19 @@ index 00000000000..9b929749e60
 +			r_missing_templates = missing;
 +			return false;
 +		}
-+		// Drop the template lines, keep whatever else is wrong.
++		// Drop the template lines, keep whatever else is wrong. A "not found" error
++		// is two lines (the sentence and the template path), so the path line has to
++		// be dropped with it — otherwise the path alone survives as a configuration
++		// error and keeps the Export button disabled on a fresh project.
 +		Vector<String> kept;
-+		for (const String &line : message.split("\n")) {
-+			if (!line.begins_with("No export template found")) {
-+				kept.push_back(line);
++		const String missing_error = TTR("No export template found at the expected path:");
++		const Vector<String> lines = message.split("\n");
++		for (int i = 0; i < lines.size(); i++) {
++			if (lines[i].begins_with(missing_error)) {
++				i++; // Skip the template path on the following line.
++				continue;
 +			}
++			kept.push_back(lines[i]);
 +		}
 +		r_error = String("\n").join(kept).strip_edges();
 +		r_missing_templates = false;
@@ -82483,10 +82490,10 @@ index cc74901fac3..78b4830f2e4 100644
  }
 diff --git a/platform/windows/export/export_plugin_fast.h b/platform/windows/export/export_plugin_fast.h
 new file mode 100644
-index 00000000000..9d64a3c69ca
+index 00000000000..8333ad0286d
 --- /dev/null
 +++ b/platform/windows/export/export_plugin_fast.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,74 @@
 +#pragma once
 +
 +#include "export_plugin.h"
@@ -82542,12 +82549,19 @@ index 00000000000..9d64a3c69ca
 +			r_missing_templates = missing;
 +			return false;
 +		}
-+		// Drop the template lines, keep whatever else is wrong.
++		// Drop the template lines, keep whatever else is wrong. A "not found" error
++		// is two lines (the sentence and the template path), so the path line has to
++		// be dropped with it — otherwise the path alone survives as a configuration
++		// error and keeps the Export button disabled on a fresh project.
 +		Vector<String> kept;
-+		for (const String &line : message.split("\n")) {
-+			if (!line.begins_with("No export template found")) {
-+				kept.push_back(line);
++		const String missing_error = TTR("No export template found at the expected path:");
++		const Vector<String> lines = message.split("\n");
++		for (int i = 0; i < lines.size(); i++) {
++			if (lines[i].begins_with(missing_error)) {
++				i++; // Skip the template path on the following line.
++				continue;
 +			}
++			kept.push_back(lines[i]);
 +		}
 +		r_error = String("\n").join(kept).strip_edges();
 +		r_missing_templates = false;
