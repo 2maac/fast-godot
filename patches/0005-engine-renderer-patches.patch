@@ -2024,7 +2024,7 @@ index cb6f0e421cd..0642c3e2374 100644
  	virtual String get_name() const = 0;
  	virtual Ref<Texture2D> get_logo() const = 0;
 diff --git a/editor/export/editor_export_platform_pc.cpp b/editor/export/editor_export_platform_pc.cpp
-index 66d61532fdc..920ff2c3a31 100644
+index 66d61532fdc..feab01c5b57 100644
 --- a/editor/export/editor_export_platform_pc.cpp
 +++ b/editor/export/editor_export_platform_pc.cpp
 @@ -58,11 +58,8 @@ void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &
@@ -2039,7 +2039,7 @@ index 66d61532fdc..920ff2c3a31 100644
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "binary_format/embed_pck"), false));
  
-@@ -97,25 +94,6 @@ Ref<Texture2D> EditorExportPlatformPC::get_logo() const {
+@@ -97,67 +94,18 @@ Ref<Texture2D> EditorExportPlatformPC::get_logo() const {
  	return logo;
  }
  
@@ -2065,7 +2065,13 @@ index 66d61532fdc..920ff2c3a31 100644
  bool EditorExportPlatformPC::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
  	String err;
  	bool valid = false;
-@@ -127,37 +105,24 @@ bool EditorExportPlatformPC::has_valid_export_configuration(const Ref<EditorExpo
+ 
+-	// Look for export templates (first official, and if defined custom templates).
++	// Look for export templates (official/project-local templates only; Fast presets
++	// never carry a custom template).
+ 	String arch = p_preset->get("binary_format/architecture");
+ 	String dtemplate_path = find_export_template(get_template_file_name("debug", arch), &err);
+ 	String rtemplate_path = find_export_template(get_template_file_name("release", arch), &err);
  	bool dvalid = dtemplate_path != "";
  	bool rvalid = rtemplate_path != "";
  
@@ -2074,30 +2080,21 @@ index 66d61532fdc..920ff2c3a31 100644
 -	if (dcustom_template_path != "") {
 -		dtemplate_path = dcustom_template_path;
 -		dvalid = FileAccess::exists(dcustom_template_path);
-+	// Older presets may still carry custom_template/* (Fast presets do not).
-+	const String legacy_debug = p_preset->has("custom_template/debug") ? String(p_preset->get("custom_template/debug")).strip_edges() : String();
-+	const String legacy_release = p_preset->has("custom_template/release") ? String(p_preset->get("custom_template/release")).strip_edges() : String();
-+	if (!legacy_debug.is_empty()) {
-+		dtemplate_path = legacy_debug;
-+		dvalid = FileAccess::exists(legacy_debug);
- 		if (!dvalid) {
- 			err += TTR("Custom debug template not found.") + "\n";
- 		}
- 	}
+-		if (!dvalid) {
+-			err += TTR("Custom debug template not found.") + "\n";
+-		}
+-	}
 -
 -	String rcustom_template_path = p_preset->get("custom_template/release");
 -	rcustom_template_path = rcustom_template_path.strip_edges();
 -	if (rcustom_template_path != "") {
 -		rtemplate_path = rcustom_template_path;
 -		rvalid = FileAccess::exists(rcustom_template_path);
-+	if (!legacy_release.is_empty()) {
-+		rtemplate_path = legacy_release;
-+		rvalid = FileAccess::exists(legacy_release);
- 		if (!rvalid) {
- 			err += TTR("Custom release template not found.") + "\n";
- 		}
- 	}
- 
+-		if (!rvalid) {
+-			err += TTR("Custom release template not found.") + "\n";
+-		}
+-	}
+-
 -	// Warn if the debug symbols for the effectively used  files are not found.
 -	int debug_symbol_mode = p_preset->get("debug/export_debug_symbols");
 -	if (debug_symbol_mode > 0) {
@@ -2112,7 +2109,7 @@ index 66d61532fdc..920ff2c3a31 100644
  	valid = dvalid || rvalid;
  	r_missing_templates = !valid;
  
-@@ -193,120 +158,14 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
+@@ -193,128 +141,13 @@ Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_pr
  	return err;
  }
  
@@ -2230,12 +2227,19 @@ index 66d61532fdc..920ff2c3a31 100644
  
 -	String custom_debug = p_preset->get("custom_template/debug");
 -	String custom_release = p_preset->get("custom_template/release");
-+	String custom_debug = p_preset->has("custom_template/debug") ? String(p_preset->get("custom_template/debug")) : String();
-+	String custom_release = p_preset->has("custom_template/release") ? String(p_preset->get("custom_template/release")) : String();
+-
+-	String template_path = p_debug ? custom_debug : custom_release;
+-
+-	template_path = template_path.strip_edges();
+-
+-	if (template_path.is_empty()) {
+-		template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", p_preset->get("binary_format/architecture")));
+-	}
++	const String template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", p_preset->get("binary_format/architecture")));
  
- 	String template_path = p_debug ? custom_debug : custom_release;
- 
-@@ -333,9 +192,6 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
+ 	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
+ 		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Template"), vformat(TTR("Template file not found: \"%s\"."), template_path));
+@@ -333,9 +166,6 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
  	int con_wrapper_mode = p_preset->get("debug/export_console_wrapper");
  	bool copy_wrapper = (con_wrapper_mode == 1 && p_debug) || (con_wrapper_mode == 2);
  
@@ -2245,7 +2249,7 @@ index 66d61532fdc..920ff2c3a31 100644
  	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
  	da->make_dir_recursive(p_path.get_base_dir());
  	Error err = da->copy(template_path, p_path, get_chmod_flags());
-@@ -348,10 +204,6 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
+@@ -348,10 +178,6 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
  			}
  		}
  	}

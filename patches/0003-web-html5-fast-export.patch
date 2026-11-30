@@ -225,6 +225,23 @@ index 9b3901c3b75..1d36a915d57 100644
  
  	HashMap<int64_t, CharString> utterance_ids;
  
+diff --git a/platform/web/doc_classes/EditorExportPlatformWeb.xml b/platform/web/doc_classes/EditorExportPlatformWeb.xml
+index d5a933a81e1..98b18cf130e 100644
+--- a/platform/web/doc_classes/EditorExportPlatformWeb.xml
++++ b/platform/web/doc_classes/EditorExportPlatformWeb.xml
+@@ -12,12 +12,6 @@
+ 		<link title="Web documentation index">$DOCS_URL/tutorials/platform/web/index.html</link>
+ 	</tutorials>
+ 	<members>
+-		<member name="custom_template/debug" type="String" setter="" getter="">
+-			File path to the custom export template used for debug builds. If left empty, the default template is used.
+-		</member>
+-		<member name="custom_template/release" type="String" setter="" getter="">
+-			File path to the custom export template used for release builds. If left empty, the default template is used.
+-		</member>
+ 		<member name="html/canvas_resize_policy" type="int" setter="" getter="">
+ 			Determines how the canvas should be resized by Godot.
+ 			- [b]None:[/b] The canvas is not automatically resized.
 diff --git a/platform/web/emscripten_helpers.py b/platform/web/emscripten_helpers.py
 index f387d23f6c3..26465b0cf09 100644
 --- a/platform/web/emscripten_helpers.py
@@ -263,7 +280,7 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..b21900b9032 100644
+index 7b130205a65..8332e18d46b 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
 @@ -153,8 +153,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
@@ -278,7 +295,7 @@ index 7b130205a65..b21900b9032 100644
  
  	String head_include;
  	if (p_preset->get("html/export_icon")) {
-@@ -364,6 +365,9 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
+@@ -364,18 +365,24 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
  	} else {
  		r_features->push_back("web_noextensions");
  	}
@@ -288,7 +305,12 @@ index 7b130205a65..b21900b9032 100644
  	r_features->push_back("wasm32");
  }
  
-@@ -376,6 +380,11 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) const {
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/debug", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+ 
+ 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
+ 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
  
@@ -300,35 +322,26 @@ index 7b130205a65..b21900b9032 100644
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/export_icon"), true));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
-@@ -391,9 +400,6 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+@@ -391,26 +398,65 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_180x180", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_512x512", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::COLOR, "progressive_web_app/background_color", PROPERTY_HINT_COLOR_NO_ALPHA), Color()));
--
--	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/emscripten_pool_size"), 8));
--	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/godot_pool_size"), 4));
- }
- 
- bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
-@@ -402,10 +408,6 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
- 		return advanced_options_enabled;
- 	}
- 
--	if (p_option == "threads/godot_pool_size" || p_option == "threads/emscripten_pool_size") {
--		return p_preset->get("variant/thread_support").operator bool();
--	}
--
- 	return true;
- }
- 
-@@ -413,6 +415,61 @@ String EditorExportPlatformWeb::get_name() const {
- 	return "Web";
- }
- 
-+String EditorExportPlatformWeb::get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const {
-+	return "webgpu";
 +}
 +
++String EditorExportPlatformWeb::get_name() const {
++	return "Web";
++}
+ 
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/emscripten_pool_size"), 8));
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/godot_pool_size"), 4));
++String EditorExportPlatformWeb::get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const {
++	return "webgpu";
+ }
+ 
+-bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
+-	bool advanced_options_enabled = p_preset->are_advanced_options_enabled();
+-	if (p_option == "custom_template/debug" || p_option == "custom_template/release") {
+-		return advanced_options_enabled;
 +String EditorExportPlatformWeb::_get_web_target_renderer(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
@@ -341,10 +354,12 @@ index 7b130205a65..b21900b9032 100644
 +	String target_renderer = const_cast<EditorExportPreset *>(p_preset)->get_project_setting("rendering/renderer/rendering_method.web");
 +	if (target_renderer.is_empty()) {
 +		target_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
-+	}
+ 	}
 +	return ProjectSettings::normalize_web_rendering_method(target_renderer);
 +}
-+
+ 
+-	if (p_option == "threads/godot_pool_size" || p_option == "threads/emscripten_pool_size") {
+-		return p_preset->get("variant/thread_support").operator bool();
 +String EditorExportPlatformWeb::_get_web_rendering_method_error(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
@@ -352,10 +367,11 @@ index 7b130205a65..b21900b9032 100644
 +	const String target_renderer = _get_web_target_renderer(p_preset);
 +	if (target_renderer == "forward_plus") {
 +		return String();
-+	}
+ 	}
 +	return vformat(TTR("Unsupported Web rendering method \"%s\". Set rendering/renderer/rendering_method.web to \"forward_plus\" (WebGPU)."), target_renderer);
 +}
-+
+ 
+-	return true;
 +String EditorExportPlatformWeb::_get_shader_baker_mismatch(const EditorExportPreset *p_preset) const {
 +	if (!bool(p_preset->get("shader_baker/enabled"))) {
 +		return String();
@@ -371,19 +387,19 @@ index 7b130205a65..b21900b9032 100644
 +	}
 +	return vformat(TTR("The editor is using the \"%s\" renderer, but this web export will run the \"%s\" renderer. \"Shader Baker\" bakes the editor's renderer, so the exported PCK would not contain any \"%s\" core scene shaders and the build would compile (and hitch on) every one of them at runtime. Export with `--rendering-method %s`, or switch the editor to the \"%s\" renderer temporarily."),
 +			editor_renderer, target_renderer, target_renderer, target_renderer, target_renderer);
-+}
-+
+ }
+ 
+-String EditorExportPlatformWeb::get_name() const {
+-	return "Web";
 +String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
 +	if (p_name == "shader_baker/enabled" && p_preset != nullptr) {
 +		return _get_shader_baker_mismatch(p_preset);
 +	}
 +	return String();
-+}
-+
- String EditorExportPlatformWeb::get_os_name() const {
- 	return "Web";
  }
-@@ -429,6 +486,13 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
+ 
+ String EditorExportPlatformWeb::get_os_name() const {
+@@ -429,28 +475,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
  	return false;
  #else
  
@@ -397,10 +413,36 @@ index 7b130205a65..b21900b9032 100644
  	String err;
  	bool valid = false;
  	bool extensions = (bool)p_preset->get("variant/extensions_support");
-@@ -493,6 +557,24 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+ 	bool thread_support = (bool)p_preset->get("variant/thread_support");
+ 
+-	// Look for export templates (first official, and if defined custom templates).
++	// Look for export templates (official templates only; Fast presets never carry
++	// their own custom template).
+ 	bool dvalid = exists_export_template(_get_template_name(extensions, thread_support, true), &err);
+ 	bool rvalid = exists_export_template(_get_template_name(extensions, thread_support, false), &err);
+ 
+-	if (p_preset->get("custom_template/debug") != "") {
+-		dvalid = FileAccess::exists(p_preset->get("custom_template/debug"));
+-		if (!dvalid) {
+-			err += TTR("Custom debug template not found.") + "\n";
+-		}
+-	}
+-	if (p_preset->get("custom_template/release") != "") {
+-		rvalid = FileAccess::exists(p_preset->get("custom_template/release"));
+-		if (!rvalid) {
+-			err += TTR("Custom release template not found.") + "\n";
+-		}
+-	}
+-
+ 	valid = dvalid || rvalid;
+ 	r_missing_templates = !valid;
+ 
+@@ -493,8 +534,24 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
+-	const String custom_debug = p_preset->get("custom_template/debug");
+-	const String custom_release = p_preset->get("custom_template/release");
 +	// A scripted export bypasses has_valid_export_configuration(); reject an
 +	// unsupported web renderer here so no HTML is written for it.
 +	const String rendering_method_error = _get_web_rendering_method_error(p_preset.ptr());
@@ -419,14 +461,35 @@ index 7b130205a65..b21900b9032 100644
 +		return ERR_INVALID_PARAMETER;
 +	}
 +
- 	const String custom_debug = p_preset->get("custom_template/debug");
- 	const String custom_release = p_preset->get("custom_template/release");
  	const String custom_html = p_preset->get("html/custom_html_shell");
+ 	const bool export_icon = p_preset->get("html/export_icon");
+ 	const bool pwa = p_preset->get("progressive_web_app/enabled");
+@@ -509,13 +566,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+ 	}
+ 
+ 	// Find the correct template
+-	String template_path = p_debug ? custom_debug : custom_release;
+-	template_path = template_path.strip_edges();
+-	if (template_path.is_empty()) {
+-		bool extensions = (bool)p_preset->get("variant/extensions_support");
+-		bool thread_support = (bool)p_preset->get("variant/thread_support");
+-		template_path = find_export_template(_get_template_name(extensions, thread_support, p_debug));
+-	}
++	bool extensions = (bool)p_preset->get("variant/extensions_support");
++	bool thread_support = (bool)p_preset->get("variant/thread_support");
++	const String template_path = find_export_template(_get_template_name(extensions, thread_support, p_debug));
+ 
+ 	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
+ 		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), template_path));
 diff --git a/platform/web/export/export_plugin.h b/platform/web/export/export_plugin.h
-index 11782c6d0be..e741885540c 100644
+index 11782c6d0be..e6918241896 100644
 --- a/platform/web/export/export_plugin.h
 +++ b/platform/web/export/export_plugin.h
-@@ -120,6 +120,24 @@ public:
+@@ -116,10 +116,27 @@ public:
+ 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
+ 
+ 	virtual void get_export_options(List<ExportOption> *r_options) const override;
+-	virtual bool get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const override;
  
  	virtual String get_name() const override;
  	virtual String get_os_name() const override;

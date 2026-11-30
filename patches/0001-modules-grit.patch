@@ -6134,10 +6134,10 @@ index 00000000000..e87f760a74f
 +    ]
 diff --git a/modules/grit/editor/grit_export_plugin.cpp b/modules/grit/editor/grit_export_plugin.cpp
 new file mode 100644
-index 00000000000..db507f1ab4a
+index 00000000000..aae65ac8695
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.cpp
-@@ -0,0 +1,1187 @@
+@@ -0,0 +1,1145 @@
 +#include "grit_export_plugin.h"
 +
 +#include "grit_project_compiler.h"
@@ -6323,26 +6323,6 @@ index 00000000000..db507f1ab4a
 +	// found". Record whatever already exists; build nothing.
 +	if (preset.is_valid() && p_export_platform.is_valid() && p_export_platform->get_os_name() == "macOS") {
 +		_apply_default_bundle_identifier(preset);
-+	}
-+	if (preset.is_valid() && p_export_platform.is_valid() && _is_fast_platform(p_export_platform)) {
-+		// Only macOS needs the preset to name its template: its platform check looks
-+		// the archive up through custom_template. Linux and Windows Fast resolve it
-+		// through find_export_template, and a leftover custom_template there makes the
-+		// stock exporter validate a stale file ("Mismatching custom export template
-+		// executable architecture: found invalid").
-+		const bool macos = p_export_platform->get_os_name() == "macOS";
-+		for (int i = 0; i < 2; i++) {
-+			const bool debug = i == 1;
-+			const String key = debug ? "custom_template/debug" : "custom_template/release";
-+			if (macos) {
-+				const String path = _compiled_template_path(debug);
-+				if (!path.is_empty() && FileAccess::exists(path) && String(preset->get(key)) != path) {
-+					preset->set(key, path);
-+				}
-+			} else if (!String(preset->get(key)).is_empty()) {
-+				preset->set(key, "");
-+			}
-+		}
 +	}
 +}
 +
@@ -6705,8 +6685,7 @@ index 00000000000..db507f1ab4a
 +		pack_key_file->close();
 +	}
 +	// The template belongs to the project (<project>/exports), under whichever name the
-+	// target platform resolves. Nothing is written into the preset's custom_template
-+	// fields, and stock templates are never touched.
++	// target platform resolves. Stock templates are never touched.
 +	const String out_dir = ProjectSettings::get_singleton()->globalize_path("res://exports");
 +	DirAccess::make_dir_recursive_absolute(out_dir);
 +	// The compiled template is a per-project build artifact: hide the cache from the
@@ -7173,18 +7152,6 @@ index 00000000000..db507f1ab4a
 +		return OK;
 +	}
 +	_apply_default_bundle_identifier(p_preset);
-+	if (p_preset.is_valid()) {
-+		const Ref<EditorExportPlatform> clear_platform = platform_preset.is_valid() ? platform_preset->get_platform() : Ref<EditorExportPlatform>();
-+		const bool clear_fast = clear_platform.is_valid() && _is_fast_platform(clear_platform) && clear_platform->get_os_name() != "macOS";
-+		for (const char *key : { "custom_template/debug", "custom_template/release" }) {
-+			// Native Fast platforms (Linux/Windows) resolve their template themselves;
-+			// a stale custom_template makes the exporter reject the file's arch before
-+			// the freshly built template is used.
-+			if (clear_fast) {
-+				p_preset->set(key, "");
-+			}
-+		}
-+	}
 +	if (!_grit_enabled(p_preset)) {
 +		print_line("Grit: Grit is disabled for this export (preset option or GRIT_DISABLE); the game runs on the GDScript VM.");
 +		const Error vm_error = _prepare_vm(p_preset, p_debug);
@@ -7222,7 +7189,10 @@ index 00000000000..db507f1ab4a
 +		stripped_sources.clear();
 +		if (_prepare_vm(preset, p_debug) != OK) {
 +			if (preset.is_valid()) {
-+				preset->set(p_debug ? "custom_template/debug" : "custom_template/release", "res://.grit-build-did-not-complete");
++				// The platform resolves its template through find_export_template(); drop
++				// the stale template so it refuses the export instead of packing against
++				// a failed build.
++				DirAccess::remove_absolute(_compiled_template_path(p_debug));
 +				ERR_PRINT("Grit: the VM-only template did not build; the export is abandoned.");
 +			}
 +		}
@@ -7242,9 +7212,10 @@ index 00000000000..db507f1ab4a
 +	const Error error = _prepare_compiled(preset, p_debug);
 +	if (error != OK) {
 +		if (preset.is_valid()) {
-+			// A path that cannot exist: makes the platform refuse the export instead of
-+			// packing a game against a stale template.
-+			preset->set(p_debug ? "custom_template/debug" : "custom_template/release", "res://.grit-build-did-not-complete");
++			// The platform resolves its template through find_export_template(); drop the
++			// stale template so it refuses the export instead of packing against a failed
++			// build.
++			DirAccess::remove_absolute(_compiled_template_path(p_debug));
 +			ERR_PRINT("Grit: compiled build did not complete; the export is abandoned. Run it again (or switch the toolbar to VM for a normal export).");
 +		}
 +		return;
@@ -7263,19 +7234,6 @@ index 00000000000..db507f1ab4a
 +		}
 +		script_key_env_injected = false;
 +		previous_script_key_env = String();
-+	}
-+	// Put the preset back exactly as it was found: a compiled export must not
-+	// change how a later VM export behaves, and the compiled template path must
-+	// never survive in export_presets.cfg.
-+	if (templates_saved) {
-+		const Ref<EditorExportPreset> preset = get_export_preset();
-+		if (preset.is_valid()) {
-+			preset->set("custom_template/debug", previous_template_debug);
-+			preset->set("custom_template/release", previous_template_release);
-+		}
-+		templates_saved = false;
-+		previous_template_debug = String();
-+		previous_template_release = String();
 +	}
 +	prepared_compiled = false;
 +	prepared_vm = false;
@@ -7327,10 +7285,10 @@ index 00000000000..db507f1ab4a
 +}
 diff --git a/modules/grit/editor/grit_export_plugin.h b/modules/grit/editor/grit_export_plugin.h
 new file mode 100644
-index 00000000000..3c9a7e5a31d
+index 00000000000..bb0cbdc5ac7
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,81 @@
 +#pragma once
 +
 +#include "editor/export/editor_export_plugin.h"
@@ -7350,11 +7308,6 @@ index 00000000000..3c9a7e5a31d
 +	ExportMode export_mode = EXPORT_COMPILED_RELEASE;
 +	mutable Ref<EditorExportPlatform> last_platform;
 +	String export_platform;
-+	// The preset's own custom templates, restored when the export ends: a
-+	// compiled export must never leave its template behind in export_presets.cfg.
-+	String previous_template_debug;
-+	String previous_template_release;
-+	bool templates_saved = false;
 +	// Set by prepare_export(): code generation and the template build already ran.
 +	bool prepared_compiled = false;
 +	// A VM-only export (Grit disabled) prepared its plain template instead.

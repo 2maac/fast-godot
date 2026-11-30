@@ -704,10 +704,19 @@ index 9346d82667c..00000000000
 -source_md5="4cdc64b13a9af63279c486903c9b54cc"
 -dest_md5="ddbdfc47e6405ad8d8e9e6a88a32824e"
 diff --git a/platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml b/platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml
-index 19d10a5ac68..47478d43e91 100644
+index 19d10a5ac68..5cc89aa8a21 100644
 --- a/platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml
 +++ b/platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml
-@@ -26,11 +26,6 @@
+@@ -17,20 +17,9 @@
+ 		<member name="binary_format/embed_pck" type="bool" setter="" getter="">
+ 			If [code]true[/code], project resources are embedded into the executable.
+ 		</member>
+-		<member name="custom_template/debug" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
+-		<member name="custom_template/release" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
  		<member name="debug/export_console_wrapper" type="int" setter="" getter="">
  			If [code]true[/code], a console wrapper is exported alongside the main executable, which allows running the project with enabled console output.
  		</member>
@@ -720,10 +729,66 @@ index 19d10a5ac68..47478d43e91 100644
  			If [code]true[/code], shaders will be compiled and embedded in the application. This option is only supported when using the Forward+ or Mobile renderers.
  			[b]Note:[/b] When exporting as a dedicated server, the shader baker is always disabled since no rendering is performed.
 diff --git a/platform/linuxbsd/export/export_plugin.cpp b/platform/linuxbsd/export/export_plugin.cpp
-index e8f8bfe909c..d567a883b84 100644
+index e8f8bfe909c..010dce1c5b9 100644
 --- a/platform/linuxbsd/export/export_plugin.cpp
 +++ b/platform/linuxbsd/export/export_plugin.cpp
-@@ -302,177 +302,6 @@ String EditorExportPlatformLinuxBSD::_get_exe_arch(const String &p_path) const {
+@@ -62,19 +62,8 @@ Error EditorExportPlatformLinuxBSD::_export_debug_script(const Ref<EditorExportP
+ }
+ 
+ Error EditorExportPlatformLinuxBSD::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
+-	String custom_debug = p_preset->get("custom_template/debug");
+-	String custom_release = p_preset->get("custom_template/release");
+ 	String arch = p_preset->get("binary_format/architecture");
+-
+-	String template_path = p_debug ? custom_debug : custom_release;
+-	template_path = template_path.strip_edges();
+-	if (!template_path.is_empty()) {
+-		String exe_arch = _get_exe_arch(template_path);
+-		if (arch != exe_arch) {
+-			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Mismatching custom export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch));
+-			return ERR_CANT_CREATE;
+-		}
+-	}
++	const String template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", arch));
+ 
+ 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+ 	if (da->file_exists(template_path.get_base_dir().path_join("libaccesskit." + arch + ".so"))) {
+@@ -178,9 +167,7 @@ bool EditorExportPlatformLinuxBSD::get_export_option_visibility(const EditorExpo
+ 	if (!ssh && p_option != "ssh_remote_deploy/enabled" && p_option.begins_with("ssh_remote_deploy/")) {
+ 		return false;
+ 	}
+-	if (p_option == "dotnet/embed_build_outputs" ||
+-			p_option == "custom_template/debug" ||
+-			p_option == "custom_template/release") {
++	if (p_option == "dotnet/embed_build_outputs") {
+ 		return advanced_options_enabled;
+ 	}
+ 	return true;
+@@ -238,23 +225,6 @@ bool EditorExportPlatformLinuxBSD::has_valid_export_configuration(const Ref<Edit
+ 	String err;
+ 	bool valid = EditorExportPlatformPC::has_valid_export_configuration(p_preset, err, r_missing_templates, p_debug);
+ 
+-	String custom_debug = p_preset->get("custom_template/debug").operator String().strip_edges();
+-	String custom_release = p_preset->get("custom_template/release").operator String().strip_edges();
+-	String arch = p_preset->get("binary_format/architecture");
+-
+-	if (!custom_debug.is_empty() && FileAccess::exists(custom_debug)) {
+-		String exe_arch = _get_exe_arch(custom_debug);
+-		if (arch != exe_arch) {
+-			err += vformat(TTR("Mismatching custom debug export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch) + "\n";
+-		}
+-	}
+-	if (!custom_release.is_empty() && FileAccess::exists(custom_release)) {
+-		String exe_arch = _get_exe_arch(custom_release);
+-		if (arch != exe_arch) {
+-			err += vformat(TTR("Mismatching custom release export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch) + "\n";
+-		}
+-	}
+-
+ 	if (!err.is_empty()) {
+ 		r_error = err;
+ 	}
+@@ -302,177 +272,6 @@ String EditorExportPlatformLinuxBSD::_get_exe_arch(const String &p_path) const {
  	}
  }
  
@@ -914,10 +979,19 @@ index e91532939c5..0861c3e9798 100644
  	virtual bool is_executable(const String &p_path) const override;
  
 diff --git a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml b/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
-index 076f7070886..9a0e14385c9 100644
+index 076f7070886..0d3dcbd81e8 100644
 --- a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
 +++ b/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
-@@ -181,11 +181,6 @@
+@@ -172,20 +172,9 @@
+ 			Provisioning profile file downloaded from Apple developer account dashboard. See [url=https://developer.apple.com/help/account/manage-profiles/edit-download-or-delete-profiles]Edit, download, or delete provisioning profiles[/url].
+ 			Can be overridden with the environment variable [code]GODOT_MACOS_CODESIGN_PROVISIONING_PROFILE[/code].
+ 		</member>
+-		<member name="custom_template/debug" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
+-		<member name="custom_template/release" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
  		<member name="debug/export_console_wrapper" type="int" setter="" getter="">
  			If enabled, a wrapper that can be used to run the application with console output is created alongside the exported application.
  		</member>
@@ -963,18 +1037,31 @@ index 392385159a0..d06b0b39d0c 100644
  }
 +
 diff --git a/platform/macos/export/export_plugin.cpp b/platform/macos/export/export_plugin.cpp
-index 8ef591389fb..58eefb52f53 100644
+index 8ef591389fb..07e93eb974b 100644
 --- a/platform/macos/export/export_plugin.cpp
 +++ b/platform/macos/export/export_plugin.cpp
-@@ -484,7 +484,6 @@ void EditorExportPlatformMacOS::get_export_options(List<ExportOption> *r_options
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+@@ -357,8 +357,6 @@ bool EditorExportPlatformMacOS::get_export_option_visibility(const EditorExportP
+ 		bool advanced_options_enabled = p_preset->are_advanced_options_enabled();
+ 		if (p_option.begins_with("privacy") ||
+ 				p_option == "codesign/entitlements/additional" ||
+-				p_option == "custom_template/debug" ||
+-				p_option == "custom_template/release" ||
+ 				p_option == "application/additional_plist_content" ||
+ 				p_option == "application/export_angle" ||
+ 				p_option == "application/icon_interpolation" ||
+@@ -480,11 +478,8 @@ void EditorExportPlatformMacOS::get_export_options(List<ExportOption> *r_options
+ #endif
+ 
+ 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "binary_format/architecture", PROPERTY_HINT_ENUM, "universal,arm64,x86_64"), "universal"));
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/debug", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "debug/export_console_wrapper", PROPERTY_HINT_ENUM, "No,Debug Only,Debug and Release"), 1));
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "debug/export_debug_symbols", PROPERTY_HINT_ENUM, "No,Debug Only,Debug and Release"), 1));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/liquid_glass_icon", PROPERTY_HINT_FILE, "*.icon"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/icon", PROPERTY_HINT_FILE, "*.icns,*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/icon_interpolation", PROPERTY_HINT_ENUM, "Nearest neighbor,Bilinear,Cubic,Trilinear,Lanczos"), 4));
-@@ -1807,192 +1806,6 @@ Error EditorExportPlatformMacOS::_export_debug_script(const Ref<EditorExportPres
+@@ -1807,192 +1802,6 @@ Error EditorExportPlatformMacOS::_export_debug_script(const Ref<EditorExportPres
  	return OK;
  }
  
@@ -1167,7 +1254,32 @@ index 8ef591389fb..58eefb52f53 100644
  Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
-@@ -2101,9 +1914,6 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
+@@ -2005,20 +1814,11 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
+ 
+ 	EditorProgress ep("export", TTR("Exporting for macOS"), 3, true);
+ 
+-	String src_pkg_name;
+-	if (p_debug) {
+-		src_pkg_name = p_preset->get("custom_template/debug");
+-	} else {
+-		src_pkg_name = p_preset->get("custom_template/release");
+-	}
+-
++	String template_error;
++	const String src_pkg_name = find_export_template("macos.zip", &template_error);
+ 	if (src_pkg_name.is_empty()) {
+-		String err;
+-		src_pkg_name = find_export_template("macos.zip", &err);
+-		if (src_pkg_name.is_empty()) {
+-			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), TTR("Export template not found.") + "\n" + err);
+-			return ERR_FILE_NOT_FOUND;
+-		}
++		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), TTR("Export template not found.") + "\n" + template_error);
++		return ERR_FILE_NOT_FOUND;
+ 	}
+ 
+ 	Ref<FileAccess> io_fa;
+@@ -2101,9 +1901,6 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
  		}
  	}
  
@@ -1177,7 +1289,7 @@ index 8ef591389fb..58eefb52f53 100644
  	Array helpers = p_preset->get("codesign/entitlements/app_sandbox/helper_executables");
  
  	// Create our folder structure.
-@@ -2497,36 +2307,6 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
+@@ -2497,36 +2294,6 @@ Error EditorExportPlatformMacOS::export_project(const Ref<EditorExportPreset> &p
  		err = ERR_FILE_NOT_FOUND;
  	}
  
@@ -1214,7 +1326,32 @@ index 8ef591389fb..58eefb52f53 100644
  	// Save console wrapper.
  	if (err == OK) {
  		int con_scr = p_preset->get("debug/export_console_wrapper");
-@@ -2980,69 +2760,12 @@ bool EditorExportPlatformMacOS::has_valid_export_configuration(const Ref<EditorE
+@@ -2938,24 +2705,6 @@ bool EditorExportPlatformMacOS::has_valid_export_configuration(const Ref<EditorE
+ 	bool dvalid = dtemplate_path != "";
+ 	bool rvalid = dvalid; // Both in the same ZIP.
+ 
+-	String dcustom_template_path = p_preset->get("custom_template/debug");
+-	dcustom_template_path = dcustom_template_path.strip_edges();
+-	if (dcustom_template_path != "") {
+-		dtemplate_path = dcustom_template_path;
+-		dvalid = FileAccess::exists(dcustom_template_path);
+-		if (!dvalid) {
+-			err += TTR("Custom debug template not found.") + "\n";
+-		}
+-	}
+-	String rcustom_template_path = p_preset->get("custom_template/release");
+-	if (rcustom_template_path != "") {
+-		rtemplate_path = rcustom_template_path;
+-		rvalid = FileAccess::exists(rcustom_template_path);
+-		if (!rvalid) {
+-			err += TTR("Custom release template not found.") + "\n";
+-		}
+-	}
+-
+ 	bool valid = dvalid || rvalid;
+ 	r_missing_templates = !valid;
+ 
+@@ -2980,69 +2729,12 @@ bool EditorExportPlatformMacOS::has_valid_export_configuration(const Ref<EditorE
  		ERR_PRINT("Invalid architecture");
  	}
  
@@ -1403,10 +1540,19 @@ index 00000000000..524641ab19e
 +	}
 +};
 diff --git a/platform/windows/doc_classes/EditorExportPlatformWindows.xml b/platform/windows/doc_classes/EditorExportPlatformWindows.xml
-index 2570677aa2c..01e08c0fcd6 100644
+index 2570677aa2c..f054465abb0 100644
 --- a/platform/windows/doc_classes/EditorExportPlatformWindows.xml
 +++ b/platform/windows/doc_classes/EditorExportPlatformWindows.xml
-@@ -98,11 +98,6 @@
+@@ -89,20 +89,9 @@
+ 		<member name="codesign/timestamp_server_url" type="String" setter="" getter="">
+ 			URL of the time stamp server. If left empty, the default server is used. See [url=https://learn.microsoft.com/en-us/dotnet/framework/tools/signtool-exe]Sign Tool[/url].
+ 		</member>
+-		<member name="custom_template/debug" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
+-		<member name="custom_template/release" type="String" setter="" getter="">
+-			Path to the custom export template. If left empty, default template is used.
+-		</member>
  		<member name="debug/export_console_wrapper" type="int" setter="" getter="">
  			If [code]true[/code], a console wrapper executable is exported alongside the main executable, which allows running the project with enabled console output.
  		</member>
@@ -1419,10 +1565,66 @@ index 2570677aa2c..01e08c0fcd6 100644
  			If [code]true[/code], shaders will be compiled and embedded in the application. This option is only supported when using the Forward+ and Mobile renderers.
  			[b]Note:[/b] When exporting as a dedicated server, the shader baker is always disabled since no rendering is performed.
 diff --git a/platform/windows/export/export_plugin.cpp b/platform/windows/export/export_plugin.cpp
-index 96ac5f4b50f..5509317ab4e 100644
+index 96ac5f4b50f..06b3c84b408 100644
 --- a/platform/windows/export/export_plugin.cpp
 +++ b/platform/windows/export/export_plugin.cpp
-@@ -808,203 +808,6 @@ String EditorExportPlatformWindows::_get_exe_arch(const String &p_path) const {
+@@ -204,21 +204,8 @@ Error EditorExportPlatformWindows::modify_template(const Ref<EditorExportPreset>
+ }
+ 
+ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
+-	String custom_debug = p_preset->get("custom_template/debug");
+-	String custom_release = p_preset->get("custom_template/release");
+ 	String arch = p_preset->get("binary_format/architecture");
+-
+-	String template_path = p_debug ? custom_debug : custom_release;
+-	template_path = template_path.strip_edges();
+-	if (template_path.is_empty()) {
+-		template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", arch));
+-	} else {
+-		String exe_arch = _get_exe_arch(template_path);
+-		if (arch != exe_arch) {
+-			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Mismatching custom export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch));
+-			return ERR_CANT_CREATE;
+-		}
+-	}
++	const String template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", arch));
+ 
+ 	bool export_as_zip = p_path.ends_with("zip");
+ 	bool embedded = p_preset->get("binary_format/embed_pck");
+@@ -445,8 +432,6 @@ bool EditorExportPlatformWindows::get_export_option_visibility(const EditorExpor
+ 	}
+ 
+ 	if (p_option == "dotnet/embed_build_outputs" ||
+-			p_option == "custom_template/debug" ||
+-			p_option == "custom_template/release" ||
+ 			p_option == "application/d3d12_agility_sdk_multiarch" ||
+ 			p_option == "application/export_angle" ||
+ 			p_option == "application/export_d3d12" ||
+@@ -722,23 +707,6 @@ bool EditorExportPlatformWindows::has_valid_export_configuration(const Ref<Edito
+ 	String err;
+ 	bool valid = EditorExportPlatformPC::has_valid_export_configuration(p_preset, err, r_missing_templates, p_debug);
+ 
+-	String custom_debug = p_preset->get("custom_template/debug").operator String().strip_edges();
+-	String custom_release = p_preset->get("custom_template/release").operator String().strip_edges();
+-	String arch = p_preset->get("binary_format/architecture");
+-
+-	if (!custom_debug.is_empty() && FileAccess::exists(custom_debug)) {
+-		String exe_arch = _get_exe_arch(custom_debug);
+-		if (arch != exe_arch) {
+-			err += vformat(TTR("Mismatching custom debug export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch) + "\n";
+-		}
+-	}
+-	if (!custom_release.is_empty() && FileAccess::exists(custom_release)) {
+-		String exe_arch = _get_exe_arch(custom_release);
+-		if (arch != exe_arch) {
+-			err += vformat(TTR("Mismatching custom release export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch) + "\n";
+-		}
+-	}
+-
+ 	if (!err.is_empty()) {
+ 		r_error = err;
+ 	}
+@@ -808,203 +776,6 @@ String EditorExportPlatformWindows::_get_exe_arch(const String &p_path) const {
  	}
  }
  
