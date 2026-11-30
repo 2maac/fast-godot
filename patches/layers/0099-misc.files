@@ -17,3 +17,14 @@ platform/android/java/app/src/instrumented/assets/.godot/imported/icon.svg-218a8
 platform/macos/export/export.cpp
 platform/macos/export/export_plugin_fast.cpp
 platform/macos/export/export_plugin_fast.h
+editor/export/editor_export_platform.cpp
+editor/export/editor_export_platform_pc.h
+platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml
+platform/linuxbsd/export/export_plugin.cpp
+platform/linuxbsd/export/export_plugin.h
+platform/macos/doc_classes/EditorExportPlatformMacOS.xml
+platform/macos/export/export_plugin.cpp
+platform/macos/export/export_plugin.h
+platform/windows/doc_classes/EditorExportPlatformWindows.xml
+platform/windows/export/export_plugin.cpp
+platform/windows/export/export_plugin.h
