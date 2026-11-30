@@ -199,12 +199,25 @@ draws. Paired A/B at 1080p against the normal build:
 | **prepass off, SSAO off** | **137.8** | **6.1–6.2 ms** | **7.3 ms** | **~4 000** | 21 |
 
 That is **−26 % draw calls and +46 % fps** at 1080p — by far the largest
-remaining lever. Caveats: (a) on the TPS demo this required bypassing the
-prepass force from *stencil materials*, i.e. the prepass cannot simply be
-switched off when a scene uses stencil effects, and SSAO/SSR/SSIL need the
-prepass too; (b) the visual comparison showed no obvious breakage, but stencil
-effects in other scenes must be validated. Actionable recommendation: for web
-exports whose scene has no stencil materials and no SSAO/SSR/SSIL, set
+remaining lever. Caveat: the prepass is still forced whenever SSAO, SSR, SSIL,
+contact shadows or an opaque stencil material is active, so it can only be
+switched off for scenes that do not use those. (The visual comparison showed no
+obvious breakage with the prepass off here, but stencil effects in other scenes
+must be validated.)
+
+**Correction (2026-11-30): the TPS demo's own `menu/settings.gd` did not honour
+SSAO "Disabled".** Its apply code was written as two separate `if`s — one for
+`ssao_quality == -1` (sets `environment.ssao_enabled = false`) and a second
+`if == MEDIUM … else …` — so for `-1` the first branch disabled SSAO and the
+`else` of the second `if` immediately re-enabled it, regardless of the user
+setting. Turning the second `if` into an `elif` fixes it. Verified on a
+default-SSAO-off build with `rendering/driver/depth_prepass/enable=false`:
+`draws/f` **5 411 → 4 026** and `RP/f` **22 → 21** (prepass really gone), 169 fps
+at 960x540 vs 147.5 with SSAO + prepass on, 0 GPU validation errors. This also
+explains why earlier "SSAO disabled" experiment exports still showed the
+prepass: the setting was never actually honoured — the initial "stencil
+materials force the prepass" explanation was wrong. Actionable recommendation
+for web exports: turn SSAO/SSR/SSIL off and set
 `rendering/driver/depth_prepass/enable=false` (≈28 % fewer draws). The shadow
 atlas is the next-biggest draw source (~47 %) and is a per-project shadow
 setting question (atlas quadrants, shadow-casting lights), not a WebGPU driver
@@ -243,16 +256,16 @@ paired baseline↔final comparison in one session is the reliable one (baseline
    bandwidth-bound mobile GPUs; there the options would be fewer draws or a
    renderer/shader interface change that carries the per-draw constants as a
    4-byte-aligned instanced vertex stream.
-2. **Draw-call reduction — measured; prepass removal is the big lever but is
-   conditional.** The per-pass instrumentation (above) shows the frame is
-   ~28 % depth prepass + ~47 % shadow atlas + ~28 % colour pass. Removing the
-   prepass in an experiment build with both forces off cut draws 5 420 → 4 000
-   (−26 %) and gave **94.2 → 137.8 fps (+46 %) at 1080p** (busy p50 9.6–10.2 →
-   6.1–6.2 ms). It is not safe unconditionally: the prepass is required by
-   stencil materials, SSAO, SSR and SSIL, and the TPS demo needed a force
-   override to get around its stencil materials. Recommendation: set
-   `rendering/driver/depth_prepass/enable=false` for web projects with no stencil
-   materials and SSAO/SSR/SSIL off (≈28 % fewer draws). Reducing shadow-atlas
+2. **Draw-call reduction — measured; prepass removal is the big lever.** The
+   per-pass instrumentation (above) shows the frame is ~28 % depth prepass +
+   ~47 % shadow atlas + ~28 % colour pass. Removing the prepass cut draws
+   5 420 → ~4 000 (−26 %) and gave **94.2 → 137.8 fps (+46 %) at 1080p**
+   (busy p50 9.6–10.2 → 6.1–6.2 ms). It stays on whenever SSAO, SSR, SSIL,
+   contact shadows or an opaque stencil material is active, and the TPS demo
+   additionally had a bug that silently re-enabled SSAO even when set to
+   "Disabled" (fixed locally: non-chained `if` → `elif`; see above).
+   Recommendation: set `rendering/driver/depth_prepass/enable=false` and turn
+   SSAO/SSR/SSIL off for web exports (≈28 % fewer draws). Reducing shadow-atlas
    draws (~47 % of the total) is the next project-level lever (fewer
    shadow-casting lights / smaller atlas quadrants), not a driver change.
 3. **Replay-loop object caching — tried, no measurable gain.** A per-replay-call

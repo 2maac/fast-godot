@@ -2109,10 +2109,14 @@ variant.
    depth prepass + ~47 % shadow atlas + ~28 % colour pass (5 420 draws), and an
    experiment with the prepass actually removed (both force paths off, SSAO off)
    cut draws to ~4 000 (−26 %) and raised 1080p from 94.2 to **137.8 fps
-   (+46 %)** — the big remaining lever for web, but conditional on the scene not
-   using stencil materials/SSAO/SSR/SSIL (project setting
-   `rendering/driver/depth_prepass/enable=false`). A replay-loop
-   `getJsObject()` cache was tried and measured neutral (reverted).
+   (+46 %)** — the big remaining lever for web, conditional on the scene not
+   using SSAO/SSR/SSIL/contact shadows/stencil (project setting
+   `rendering/driver/depth_prepass/enable=false`). The TPS demo itself also had
+   a settings bug that re-enabled SSAO even when the menu was set to "Disabled"
+   (non-chained `if` → `elif` in `menu/settings.gd`); with that fixed,
+   SSAO-off + prepass-off was verified end-to-end (`draws/f` 5 411 → 4 026,
+   `RP/f` 22 → 21). A replay-loop `getJsObject()` cache was tried and measured
+   neutral (reverted).
    Details, per-call attribution and the remaining levers are in
    `docs/WEBGPU_FORWARD_PLUS_PERF.md`; the diff is
    `docs/webgpu_forward_plus_perf.patch`, now folded into the patch stack
