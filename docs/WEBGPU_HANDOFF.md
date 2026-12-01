@@ -1,5 +1,16 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
+> **2026-12-01 (GI parity round 1):** the WebGPU SDFGI mismatch is being attacked with
+> internal-buffer A/B dumps instead of screenshot luminance. SDF *production* (voxelization,
+> jump flood, distance store) is now **bit-identical** on native Metal vs WebGPU
+> (`sdf_c0`/`sdf_c1` hashes match) after fixing three WebGPU driver bugs (3D readback depth,
+> 3D clear depth/order) and an engine bug (SDFGI was re-created every frame on WebGPU when
+> occlusion was enabled). Remaining divergence is SDFGI *consumption* — descriptor arrays are
+> flattened to element 0 on WebGPU — plus the light volumes. See
+> [`docs/GI_PARITY.md`](GI_PARITY.md) for the harness, the minimal comparison scene
+> (`demos/gi_parity/`), the evidence tables and the remaining work, and
+> [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md) for the driver audit.
+
 ## 2026-12-01 (pragmatic fallback): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
 
 **What we measured.** A deterministic fixed-camera A/B (same TPS demo, same settings, player and
