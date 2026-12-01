@@ -1,15 +1,17 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
-> **2026-12-01 (GI parity round 1):** the WebGPU SDFGI mismatch is being attacked with
-> internal-buffer A/B dumps instead of screenshot luminance. SDF *production* (voxelization,
-> jump flood, distance store) is now **bit-identical** on native Metal vs WebGPU
-> (`sdf_c0`/`sdf_c1` hashes match) after fixing three WebGPU driver bugs (3D readback depth,
-> 3D clear depth/order) and an engine bug (SDFGI was re-created every frame on WebGPU when
-> occlusion was enabled). Remaining divergence is SDFGI *consumption* — descriptor arrays are
-> flattened to element 0 on WebGPU — plus the light volumes. See
-> [`docs/GI_PARITY.md`](GI_PARITY.md) for the harness, the minimal comparison scene
-> (`demos/gi_parity/`), the evidence tables and the remaining work, and
-> [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md) for the driver audit.
+> **2026-12-02 (GI parity rounds 1-3):** the WebGPU SDFGI mismatch is being attacked with
+> internal-buffer A/B dumps instead of screenshot luminance. On the fixed comparison scene
+> (`demos/gi_parity/`) SDF *production* is **bit-identical** (`sdf_c0`/`sdf_c1`/JFA hashes
+> match) and SDFGI *consumption* now matches numerically too: per-cascade sampled textures
+> are bound one-per-cascade, and the WebGPU geometry-facing atomic fallback was replaced by
+> a storage-buffer `atomicOr` (the racy imageLoad/imageStore fallback was losing facing bits
+> and dropping direct-light energy/anisotropy). Supporting driver fixes: 3D readback depth,
+> 3D clear depth/order, async buffer readback API trait, uniform-buffer `CopySrc`, and no
+> fragment-stage read_write-storage demotion. Still open: SDFGI **occlusion** on WebGPU
+> (storage-image arrays), VoxelGI parity/verification, TPS re-verification and removing the
+> demo LightmapGI fallback. See [`docs/GI_PARITY.md`](GI_PARITY.md),
+> [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md).
 
 ## 2026-12-01 (pragmatic fallback): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
 

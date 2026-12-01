@@ -1,9 +1,13 @@
 # SDFGI / VoxelGI native-vs-WebGPU parity (deep-debug harness)
 
-Status: **2026-12-01, parity round 1** — SDF *production* is now bit-identical between
-native Metal and the WebGPU driver; SDFGI *consumption* (multi-cascade sampling) and the
-light volumes are still divergent and are the next work item. This document describes
-the reproducible A/B setup, what each side produces, and the bugs found so far.
+Status: **2026-12-02, parity round 3** — SDFGI *production* and *consumption* now match
+native on the fixed comparison scene, including the direct-light volume, light
+anisotropy and octahedral lightprobe atlas. Three more root causes were found and
+fixed this round (see §4.1): the WebGPU geometry-facing voxelisation lost bits because
+it used a racy read-modify-write instead of atomics; descriptor arrays of textures were
+flattened to element 0; and readback/uniform-buffer paths were incomplete. The remaining
+known differences are SDFGI *occlusion* (still disabled on WebGPU) and VoxelGI, plus the
+demo-level LightmapGI fallback that can be removed once the TPS demo is re-verified.
 
 ## Why this exists
 
@@ -124,24 +128,68 @@ Engine (`servers/rendering/`, patch 0005):
    symptom than the SDF itself). Fixed with a separate `uses_occlusion_config` value used
    only for the re-creation check.
 
+## 4.1 Round-3 root causes: geometry-facing atomics (and what they broke downstream)
+
+The round-2 diff left one real divergence: for the same SDF volumes and process-voxel
+inputs, the WebGPU light volume was ~2x dimmer and the light-anisotropy volumes had very
+different per-direction ratios (`light_aniso0` mean0 0.09 vs 0.55). The decisive
+experiment was to force the same racy path on native (`FAST_GI_FORCE_NO_IMAGE_ATOMICS=1`):
+it reproduced the WebGPU values exactly (`light_aniso0` mean0 0.093 / mean3 0.512 on both,
+vs 0.552 / 0.055 with atomics). Root cause and fix:
+
+* **`scene_forward_clustered.glsl` MODE_RENDER_SDF** ORs a 6-bit geometry-facing mask per
+  voxel. Native uses `imageAtomicOr`; WebGPU has no image atomics (Tint rejects
+  `OpImageTexelPointer`), so the fallback did `imageLoad(...) | bits` + `imageStore`,
+  which races: colliding fragments lose bits (`valid_aniso` mean 1.20 vs native 1.44).
+  The SDFGI direct-light and integrate passes weight their 6 directional accumulators by
+  these bits, so lost bits drop light energy and change anisotropy.
+* **Fix (faithful, same OR semantics):** on drivers without image atomics the raster
+  pass writes the mask into a 128³ u32 **storage buffer with `atomicOr`** (WebGPU
+  supports SSBO atomics in the fragment stage). `sdfgi_preprocess.glsl` `MODE_STORE`
+  ORs the atomic-buffer value with the scrolled texture bits, so both the DIRTY_ALL and
+  the scroll/update paths stay correct. Enabled by the `GEOM_FACING_ATOMIC_BUFFER` /
+  `SDFGI_FACING_BUFFER` defines; native is untouched.
+* Two supporting WebGPU driver fixes were required: `_create_module_with_spec_constants`
+  demoted `read_write` storage buffers to `read` for **fragment** as well as vertex
+  shaders (atomically writing a read-only SSBO is a WGSL error); it now demotes the
+  vertex stage only, matching the other shader-container path. And uniform buffers need
+  `CopySrc` for readback (without it a `copyBufferToBuffer` from a uniform buffer
+  invalidates the command buffer; `CopySrc` cannot be combined with `MapRead`, so the
+  CPU-readback staging exception is preserved).
+* Buffer readback on WebGPU got a proper `API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER` path in
+  `RenderingDevice::buffer_get_data` (the blocking map/copy fallback cannot work on an
+  async backend and crashed with a wasm divide-by-zero).
+
+Verification (same scene, `sdfgi_bounce_feedback=0.33`, native forced to the RGBA16F
+`SDFGI_LIGHT_FLOAT` path so both sides store the same format):
+
+| dumped object | numeric parity after the fix |
+|---|---|
+| `light_c0`, `light_c1` (volume) | mean/max/nz/samples/per-slice all equal (hashes differ: float atomic accumulation order) |
+| `light_aniso0_c0`, `light_aniso1_c0` | per-channel means/slices equal |
+| `lightprobe_irr/rad_c0`, `irr_c1` | mean/max/nz equal |
+| `process_voxels_c0` | records/positions/albedo/light/aniso/valid-aniso-bits equal (hash = bitmask order) |
+| `dispatch_c0`, `cascades_ubo` meaningful fields | equal |
+| `sdf_c0`, `sdf_c1`, JFA buffers | still bit-identical |
+
+Debug-only additions used above (kept, opt-in): `FAST_GI_FORCE_LIGHT_FLOAT=1` runs the
+native RGBA16F light path; `FAST_GI_FORCE_NO_IMAGE_ATOMICS=1` reproduces the WebGPU racy
+path natively; the dump now also covers lightprobe layers, the indirect dispatch buffer,
+the packed ProcessVoxel list and the CPU-filled uniform buffers; the scene gained
+`lights=all|sun|omni|emissive` to isolate light contributions.
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
-1. **Descriptor arrays are flattened to element 0 on WebGPU.** The SPIR-V preprocessor
-   (`flatten_binding_arrays`), the WGSL `binding_array` fallback and
-   `uniform_set_create` (binds `ids[0]` only) silently keep one texture of a
-   `texture3D arr[N]` binding. SDFGI ray-marching therefore samples cascade 0's
-   SDF/light/aniso for *every* cascade in `gi.glsl`, `sdfgi_integrate.glsl` and
-   `sdfgi_direct_light.glsl`; VoxelGI samples instance 0 for every instance; the
-   occlusion arrays collapse to one image. Fix plan: per-index bindings for the SDFGI
-   cascade arrays (sampled textures fit in `maxSampledTexturesPerShaderStage=48`) with
-   explicit sampling helpers, and a packed-atlas or per-index refactor for the
-   occlusion storage-image arrays (storage-texture limit is 8 per stage).
-2. **Light volumes** differ (WebGPU far dimmer at the same lit-voxel count). To isolate
-   format from computation, next run should force the RGBA16F light path on native via a
-   debug setting and compare `light_c0` directly, then bisect `sdfgi_direct_light` vs
-   `sdfgi_integrate`.
+1. **Fixed this round:** descriptor arrays of sampled textures are no longer flattened
+   for SDFGI — `gi.glsl`, `sdfgi_integrate.glsl` and `sdfgi_direct_light.glsl` now bind
+   one texture per cascade (bindings 20–51) and select with explicit per-cascade
+   sampling helpers (`_sdfgi_append_cascade_textures` on the CPU side). VoxelGI's
+   `voxel_gi_textures[8]` still degrades to element 0 (single-instance VoxelGI is
+   unaffected; multi-instance needs the same treatment).
+2. **Light volume divergence: fixed this round** — it was the geometry-facing atomic
+   race, not the light path (see §4.1).
 3. **Compute-pass usage guard** does not classify read-only storage textures as reads
    (`_note_compute_set_usage`); benign on Dawn (per-dispatch synchronization scopes are
    required by the WebGPU spec) but latent.

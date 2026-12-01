@@ -62,6 +62,9 @@ var frames: int = DEFAULT_FRAMES
 var should_quit: bool = true
 var do_shot: bool = true
 var tag: String = "native"
+## Which lights are active: all | sun | omni | emissive (default all). Used to
+## isolate which light contributes to a GI/light-volume difference.
+var lights_mode: String = "all"
 var window_size: Vector2i = Vector2i(1280, 720)
 
 # Runtime state.
@@ -162,6 +165,10 @@ func _apply_options() -> void:
 	should_quit = _opt_bool("quit", not OS.has_feature("web"))
 	do_shot = _opt_bool("shot", not OS.has_feature("web"))
 	tag = _opt_str("tag", "web" if OS.has_feature("web") else "native")
+	lights_mode = _opt_str("lights", "all").to_lower()
+	if not (lights_mode in ["all", "sun", "omni", "emissive"]):
+		push_warning("Unknown lights=%s, using all" % lights_mode)
+		lights_mode = "all"
 
 	var size_str := _opt_str("size", "1280x720")
 	var wh := size_str.split("x")
@@ -374,7 +381,9 @@ func _build_lights() -> void:
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.0
 	sun.directional_shadow_max_distance = 80.0
-	add_child(sun)
+	if lights_mode in ["all", "sun"]:
+		add_child(sun)
+		light_count += 1
 
 	# Warm shadowless omni near the ceiling and a cool fill in the far corner.
 	# Omni shadows are off on purpose: they add a second shadow-format variable
@@ -387,7 +396,9 @@ func _build_lights() -> void:
 	omni_warm.omni_range = 14.0
 	omni_warm.omni_attenuation = 1.0
 	omni_warm.shadow_enabled = false
-	add_child(omni_warm)
+	if lights_mode in ["all", "omni"]:
+		add_child(omni_warm)
+		light_count += 1
 
 	omni_cool = OmniLight3D.new()
 	omni_cool.name = "OmniCool"
@@ -397,9 +408,10 @@ func _build_lights() -> void:
 	omni_cool.omni_range = 12.0
 	omni_cool.omni_attenuation = 1.0
 	omni_cool.shadow_enabled = false
-	add_child(omni_cool)
+	if lights_mode in ["all", "omni"]:
+		add_child(omni_cool)
+		light_count += 1
 
-	light_count = 3
 
 
 func _build_camera() -> void:
@@ -534,8 +546,8 @@ func _print_ready() -> void:
 	print("[PARITY] init driver=%s method=%s adapter=%s vendor=%s" % [
 		_driver_name(), _current_rendering_method(), _adapter_name(),
 		RenderingServer.get_video_adapter_vendor()])
-	print("[PARITY] ready gi=%s frames=%d quit=%d tag=%s viewport=%dx%d meshes=%d lights=%d scene_digest=%s voxelgi_baked=%s bake_ms=%d" % [
-		gi_mode, frames, int(should_quit), tag, vp_size.x, vp_size.y, mesh_count, light_count,
+	print("[PARITY] ready gi=%s frames=%d quit=%d tag=%s viewport=%dx%d meshes=%d lights=%d lights_mode=%s scene_digest=%s voxelgi_baked=%s bake_ms=%d" % [
+		gi_mode, frames, int(should_quit), tag, vp_size.x, vp_size.y, mesh_count, light_count, lights_mode,
 		_scene_digest(), str(is_instance_valid(voxel_gi) and voxel_gi.visible), bake_ms])
 	if env.sdfgi_enabled:
 		print("[PARITY] sdfgi cascades=%d min_cell_size=%.3f energy=%.3f bounce_feedback=%.3f occlusion=%d read_sky_light=%d normal_bias=%.3f probe_bias=%.3f y_scale=%d" % [

@@ -66,7 +66,13 @@ def parse_lines(path):
                     fields[k] = True
             tag = fields.get("tag", "?")
             tex = fields.get("tex")
-            key = (tag, tex) if tex else (tag, "<params>")
+            buf = fields.get("buf")
+            if buf:
+                key = (tag, "buf:" + str(buf))
+            elif tex:
+                key = (tag, str(tex))
+            else:
+                key = (tag, "<params>")
             out.setdefault(key, {}).update(fields)
     return out
 
