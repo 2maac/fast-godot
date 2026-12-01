@@ -1662,6 +1662,35 @@ atlas/mip copies now have real depth writes to refresh.
 shows shadows, so the ~1.35-1.6 ms shadow-atlas cost is a real quality/perf
 trade-off.
 
+## TPS demo settings fixes — upscaler default and reversible shadow toggle (2026-12-01)
+
+Two long-standing demo-side issues, fixed in the demo project
+(`docs/tps_settings_and_shadow_toggle.patch`; the demo is not part of the patch
+stack):
+
+- **A stale saved scaling filter made Settings look like FSR 2 forever.** The
+  demo loads `user://settings.ini` (IndexedDB on web) and only fills *missing*
+  keys, so an old value saved by an earlier build survived every launch: the
+  PMNDRS spatial mode 6 that the old demo's "Bilinear" button used to store, a
+  removed temporal upscaler mode, or a MetalFX mode on the WebGPU driver. The
+  Settings screen's unknown-value fallback then selected **FSR 2**, so simply
+  opening Settings and pressing Apply re-saved FSR 2 — the "settings always
+  defaults back to fsr 2" report. `menu/settings.gd` now sanitizes the saved
+  filter to a mode the screen can represent on the current driver (Bilinear
+  default; MetalFX only on the Metal driver) and persists it, and the
+  `menu/menu.gd` fallback selects Bilinear instead of FSR 2. Verified on the web
+  build: seed `video/scale_filter=6` → the next load sanitizes it to 0 and
+  saves it.
+- **Shadow Mapping was not reversible in-session.** Disabling it turned
+  `shadow_enabled` off on every light; re-enabling only re-applied the
+  environment settings, so all lights stayed shadowless until a restart (the
+  demo's own FIXME). `menu/settings.gd` now records exactly the lights it
+  disabled and restores those when the setting is turned back on — lights that
+  were already shadowless stay shadowless (the menu's `SpotLightBounce` stays
+  `noshadow`), so the level's performance is not affected. Verified in Chrome
+  and native Metal: toggle off → no cast shadow, toggle on → the cast shadow
+  returns in the same session.
+
 ## Safari support — Forward+ works (2026-11-28/29)
 
 Safari on macOS 27.2 / Apple M5 (WebKit WebGPU) now runs the TPS demo on the

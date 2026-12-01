@@ -338,7 +338,11 @@ allows it, but it must now be treated as a real visual-quality decision.
 
 1. **Saved settings win over defaults.** The demo stores `user://settings.ini`
    (IndexedDB on web); an old saved `scale_filter` (MetalFX/FSR/PMNDRS) or
-   `volumetric_fog=true` changes the numbers by 2–4x. The native user config on
+   `volumetric_fog=true` changes the numbers by 2–4x. (Since 2026-12-01 the
+   demo sanitizes a saved `scale_filter` it cannot represent on the current
+   driver — removed temporal mode, PMNDRS mode 6, MetalFX on WebGPU — back to
+   the Bilinear default and saves it, so a stale value no longer silently
+   selects another upscaler.) The native user config on
    this machine had `scale_filter=4` (MetalFX Temporal) and `display_mode=0`
    (windowed), so earlier manual numbers were not the bilinear/fullscreen case.
 2. **Unbaked shaders on web.** The HTML5 Fast preset ships
