@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..b64a9251418
+index 00000000000..3d6c2fd07e0
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11133 @@
+@@ -0,0 +1,11141 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -11032,27 +11032,35 @@ index 00000000000..b64a9251418
 +		uint32_t y = MAX(sr.position.y, 0);
 +		uint32_t w = MAX(sr.size.x, 0);
 +		uint32_t h = MAX(sr.size.y, 0);
-+		// Clamp scissor to the SMALLER of (render area) and (actual framebuffer size).
-+		// WebGPU requires scissor to fit within attachment dimensions.
++		// WebGPU requires the scissor rect to fit within the render pass ATTACHMENT
++		// dimensions; there is no render "area" in WebGPU. Clamp to the attachment
++		// texture size only. Clamping to the RD render area (the region the draw list
++		// was started with) as well breaks every pass that renders into a sub-rect of
++		// a larger texture: a positional-shadow-atlas cell or a directional-shadow
++		// cascade at x/y > 0 has region size = cell size but framebuffer size = atlas
++		// size, so the old MIN(render_area, attachment) collapsed the scissor to
++		// (0,0,0,0) and the whole shadow pass rasterized nothing. Only the top-left
++		// atlas cell/cascade rendered, which is why directional cascade 0 showed a
++		// shadow on WebGPU while positional (spot/omni) shadows were missing.
 +		uint32_t clamp_w = 0;
 +		uint32_t clamp_h = 0;
-+		if (cmd->render_state.render_area_width > 0) {
-+			clamp_w = cmd->render_state.render_area_width;
-+			clamp_h = cmd->render_state.render_area_height;
-+		}
 +		if (cmd->render_state.framebuffer) {
-+			uint32_t fb_w = cmd->render_state.framebuffer->width;
-+			uint32_t fb_h = cmd->render_state.framebuffer->height;
-+			// Use actual attachment texture dimensions when available — fb->width/height
-+			// may reflect the Godot-level render-area (window size) rather than the GPU
-+			// texture size, which is what WebGPU validates the scissor rect against.
 +			const WGFramebuffer *wgfb = cmd->render_state.framebuffer;
 +			if (!wgfb->attachments.is_empty() && wgfb->attachments[0] != nullptr) {
-+				fb_w = wgfb->attachments[0]->width;
-+				fb_h = wgfb->attachments[0]->height;
++				clamp_w = wgfb->attachments[0]->width;
++				clamp_h = wgfb->attachments[0]->height;
++			} else {
++				// Swap-chain framebuffers wrap the surface texture without a
++				// WGTexture; width/height carry the actual canvas size.
++				clamp_w = wgfb->width;
++				clamp_h = wgfb->height;
 +			}
-+			clamp_w = clamp_w > 0 ? MIN(clamp_w, fb_w) : fb_w;
-+			clamp_h = clamp_h > 0 ? MIN(clamp_h, fb_h) : fb_h;
++		}
++		if (clamp_w == 0 || clamp_h == 0) {
++			// No framebuffer information: fall back to the RD render area so the
++			// scissor stays valid.
++			clamp_w = cmd->render_state.render_area_width;
++			clamp_h = cmd->render_state.render_area_height;
 +		}
 +		if (clamp_w > 0 && clamp_h > 0) {
 +			if (x >= clamp_w || y >= clamp_h) {

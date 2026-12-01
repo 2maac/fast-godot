@@ -143,6 +143,16 @@ Current state in one screen:
   (0 GPU/shader/worker errors), uncapped threaded 131.3 fps. Branch
   `4.8-rc1` created with the rebase (the repo is tag-free — all tags were
   deleted later that day); see the rc1 section and the environment snapshot.
+- **Realtime shadows are FIXED on WebGPU (2026-12-01, patch `0004`)** — spot,
+  omni and all four directional cascades now cast shadows. Root cause: the
+  WebGPU driver clamped `setScissorRect` to the *size* of the RD render area
+  while a shadow pass's scissor is an absolute atlas rect, so every shadow-atlas
+  cell / directional cascade at x/y > 0 collapsed to a zero scissor and the pass
+  rasterized nothing (0.0 depth = "lit" with reverse-Z + COMPARE_GREATER). The
+  menu robot's cast shadow now matches native Metal (web-vs-native diff 0.04 %
+  of the frame vs 33 % pre-fix); TPS level 0 validation errors, ~104 fps with
+  shadows on at the 5K/fullscreen 0.375 settings. See the "WebGPU shadow-atlas
+  scissor fix" section.
 - Forward Mobile: **no longer part of the HTML5/WebGPU backend** (removed
   2026-11-30). The native Mobile renderer is unchanged and still builds in the
   editor/native templates; the Forward Mobile web results in the historical
@@ -279,7 +289,7 @@ for what changed and the remaining limitations.
 | doc | status |
 |---|---|
 | `README.md` | repo mechanics (patch stack, tools, rules) |
-| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (staged web-template zips still pre-fix), **web/mobile shader-bake renderer mismatch + export guard (2026-11-29)**, pmndrs spatial upscaler (mode 6), web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
+| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the **WebGPU shadow-atlas scissor fix (2026-12-01: spot/omni/all directional cascades cast shadows again)**, the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (staged web-template zips still pre-fix), **web/mobile shader-bake renderer mismatch + export guard (2026-11-29)**, pmndrs spatial upscaler (mode 6), web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
 | `PATCH_STACK.md` (same folder) | what every patch layer contains; apply/regenerate commands |
 | `WGSL_COMPUTE_PATH.md` (same folder) | raw-WGSL compute path in the WebGPU driver/RD: API, binding convention, as-built notes |
 | `PMNDRS_UPSCALER_SPATIAL.md` (same folder) | pmndrs/upscaler spatial-path port spec: vendored WGSL provenance, constants layout, per-pass bindings, integration plan (shipped, mode 6) |
@@ -337,7 +347,7 @@ already have a toolchain are unaffected).
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, above the Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **506,374 B**, `0002` 203,698 B, `0003` **55,365 B**, `0004` **936,278 B**, `0005` **5,948,448 B**, `0006` 15,133,768 B, `0007` **3,543,703 B**, `0099` **78,585 B** (regenerated again 2026-11-30 for the Forward+ steady-state perf changes: `0004` deferred submits / render-pass command replay / coalesced uploads, `0005` instance-buffer used-size flushes; 1,802 tracked changed paths, unchanged) (the 2026-11-30 Forward Mobile removal regenerated `0001`/`0003`/`0004`/`0005`/`0007`; `0004` also carries the requirement-gate and specialization-override/ubershader-gate work from 2026-11-29; the Fast export button, export-progress-dialog, debug-symbol-removal and custom-template-removal rounds regenerated `0001`/`0003`/`0005`/`0099`); 1,807 layer paths total (`0003` 18, `0004` 34, `0005` 165, `0099` 30) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the patch-stack tip is the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, above the Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes: `0001` **506,374 B**, `0002` 203,698 B, `0003` **55,365 B**, `0004` **936,748 B**, `0005` **5,948,448 B**, `0006` 15,133,768 B, `0007` **3,543,703 B**, `0099` **78,585 B** (`0004` regenerated again 2026-12-01 for the WebGPU shadow-atlas scissor fix: 936,278 -> 936,748 B, all other patches byte-identical; regenerated 2026-11-30 for the Forward+ steady-state perf changes: `0004` deferred submits / render-pass command replay / coalesced uploads, `0005` instance-buffer used-size flushes; 1,802 tracked changed paths, unchanged) (the 2026-11-30 Forward Mobile removal regenerated `0001`/`0003`/`0004`/`0005`/`0007`; `0004` also carries the requirement-gate and specialization-override/ubershader-gate work from 2026-11-29; the Fast export button, export-progress-dialog, debug-symbol-removal and custom-template-removal rounds regenerated `0001`/`0003`/`0005`/`0099`); 1,807 layer paths total (`0003` 18, `0004` 34, `0005` 165, `0099` 30) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
 | build worktree | **`/tmp/godot48-rc1`** — detached at upstream `7c97c297793` with the whole stack applied as working-tree changes (**1,802 layer-tracked changed paths, covered by the 1,807-path layer union** — the five Forward Mobile renderer files reverted to upstream stay layer-listed but produce no diff; plus 5 untracked editor-regenerated `test_project/.godot` cache files that are not layer-listed and never enter `patches/`). The rebase was applied with `git apply --3way`; the patch stack was regenerated from it 2026-11-28 ~12:30, so a fresh checkout of `7c97c29779` + `tools/apply.sh` reproduces it; on 2026-11-29 the Safari fixes and the requirement-gate changes were applied there and the stack was regenerated from it (1,792 paths). The old `/tmp/godot48` beta worktree (`port48` @ `582d619026`) is retained as history |
@@ -1585,6 +1595,70 @@ only to a throwaway folder (threaded build, `/tmp/tpsfixsite`, 18:36; wasm
 default nothreads site export. Later on 2026-11-29 the Safari fixes landed in
 `0003`/`0005` and the site was re-exported as a threads+baked build (see the
 Safari section); the staged web-template zips are still the 12:36 artifacts.
+
+## WebGPU shadow-atlas scissor fix — realtime shadows visible again (2026-12-01)
+
+**Symptom.** Realtime shadows were invisible in the HTML5 Fast / WebGPU export:
+the animated robot in the TPS menu cast a clear shadow on native macOS/Metal but
+none on web, and in the level the dynamic player received shadowing only from
+some lights. Toggling `shadow_enabled` changed **zero** pixels of the web floor
+(with the idle animation frozen the shadow-on and shadow-off frames were
+bit-identical, while native differed by 6.6 % of the frame), yet the shadow
+pass was submitted (web menu: 32 draws / 9 passes with shadows vs 24 / 8
+without) and there were 0 WebGPU validation/shader errors.
+
+**Characterization** (menu scene, runtime light variants in `bench/autobench.gd`,
+frozen animation so only shadows differ; native Metal = ground truth):
+
+| light under test | native | web pre-fix | web post-fix |
+|---|---|---|---|
+| menu `SpotLight3D` | cast shadow | **none** (on/off = 0 px) | cast shadow |
+| added `DirectionalLight3D` | cast shadow | cast shadow (matches native to 21 px) | cast shadow |
+| added `OmniLight3D` | cast shadow | **none** (on/off = 0 px) | cast shadow |
+
+The split is positional atlas vs directional cascade 0: directional cascade 0
+renders at atlas rect `(0,0)`, everything that failed renders at `x/y > 0`.
+
+**Root cause.** WebGPU has no render "area": `setScissorRect` is validated
+against the render pass **attachment** dimensions. `RenderingDeviceDriverWebGPU
+::command_render_set_scissor()` clamped the scissor to
+`MIN(render_area_width, framebuffer_width)`, where `command_begin_render_pass()`
+sets `render_area_width = p_rect.size.x` (the RD region *size*, not its origin).
+A shadow pass renders into a cell of a larger atlas texture: the menu spot cell
+is `rect=(1024,0 512x512)` inside a 2048x2048 positional atlas (directional
+cascades 1-3 sit at `(2048,0)`/`(0,2048)` etc. inside 4096x4096). The old clamp
+gave `clamp_w = MIN(512, 2048) = 512`; the scissor origin `x=1024` was
+`>= clamp_w`, so the driver emitted `setScissorRect(0,0,0,0)` and the whole
+shadow pass rasterized nothing. The atlas kept its clear value 0.0; Godot's
+reverse-Z convention + `COMPARE_OP_GREATER` then read 0.0 as "no occluder", so
+the shadow term was 1.0 everywhere. Nothing else was wrong: the same shadow
+pipeline, comparison sampler and WGSL work for directional cascade 0, and the
+directional web shadow matched native nearly pixel-for-pixel.
+
+**Fix (patch `0004`, `0004` 936,278 -> 936,748 B).** `command_render_set_scissor()`
+now clamps only to the actual attachment texture dimensions (attachment texture
+size; `framebuffer->width/height` for swap-chain framebuffers, which wrap the
+surface with a null attachment entry), with the RD render area kept only as a
+fallback when no framebuffer is known. The zero-the-rect path for a scissor
+that starts outside the attachment is kept (a zero scissor is legal and means
+"draw nothing").
+
+**Verification** (same 5120x2880 kiosk-fullscreen Dawn/Metal session, fresh
+profiles): fixed web menu shadows-on vs shadows-off now differs by **975,145 px
+(6.61 %)** vs native's 996,907 px (6.8 %) - the same cast shadow - and fixed web
+vs native differ by only **5,331 px (0.04 %)**, all on robot edges (pre-fix the
+native/web gap was 33 % of the frame). The omni variant's shadow appears too. TPS
+level on the fixed build: 0 WebGPU validation errors, 0 shader errors, ~5.6k-3.9k
+draws/f and ~104 fps (shadows on) / ~128 fps (shadows off) at the 5K fullscreen
+0.375 settings - the fixed build's submission counters and CPU cost are
+unchanged (the shadow passes were already submitted; they now rasterize). The
+`[PERF]` depth-copy counter rises (14.5/frame with shadows on) because the
+atlas/mip copies now have real depth writes to refresh.
+
+**Note.** The earlier perf workaround "turn Shadow Mapping off on web" (see
+`TPS_WEBGPU_VS_NATIVE_PERF.md`) is no longer a visual no-op: shadows-on now
+shows shadows, so the ~1.35-1.6 ms shadow-atlas cost is a real quality/perf
+trade-off.
 
 ## Safari support — Forward+ works (2026-11-28/29)
 
