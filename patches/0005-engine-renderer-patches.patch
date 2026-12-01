@@ -90320,7 +90320,7 @@ index 496e7ac3594..03cbc2d2a72 100644
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..75faf50bd36 100644
+index 028f18de6bc..c5b5645428a 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -31,6 +31,7 @@
@@ -90651,7 +90651,7 @@ index 028f18de6bc..75faf50bd36 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,7 +5440,85 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,7 +5440,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -90734,10 +90734,16 @@ index 028f18de6bc..75faf50bd36 100644
 +	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/pmndrs_temporal/debug_view", PROPERTY_HINT_RANGE, "0,8,1"), 0);
 +	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/pmndrs_temporal/camera_cut_rotation_degrees", PROPERTY_HINT_RANGE, "10,180,1"), 60.0);
 +	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/pmndrs_temporal/camera_cut_translation", PROPERTY_HINT_RANGE, "0.1,1000,0.1,or_greater"), 20.0);
++	// The pmndrs temporal upscaler runs its accumulate and RCAS passes at *display*
++	// resolution, so its cost scales with the output size (~1.7x the spatial upscaler's
++	// frame time at 5K). Above this many output pixels it falls back to the spatial
++	// upscaler (mode 6) instead of silently running at half the frame rate; set it to 0
++	// to disable the guard and always force mode 7.
++	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/pmndrs_temporal/max_upscale_pixels", PROPERTY_HINT_RANGE, "0,67108864,1024,or_greater"), 9000000);
  	singleton = this;
  
  	/* SCENE SHADER */
-@@ -5297,6 +5582,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5588,17 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -90755,7 +90761,7 @@ index 028f18de6bc..75faf50bd36 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5388,6 +5684,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5388,6 +5690,17 @@ RenderForwardClustered::RenderForwardClustered() {
  
  	taa = memnew(RendererRD::TAA);
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
@@ -90773,7 +90779,7 @@ index 028f18de6bc..75faf50bd36 100644
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-@@ -5411,6 +5718,11 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,6 +5724,11 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -90785,7 +90791,7 @@ index 028f18de6bc..75faf50bd36 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_effect) {
  		memdelete(mfx_temporal_effect);
-@@ -5460,4 +5772,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5778,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -92580,7 +92586,7 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..9a18fe6028e 100644
+index 60374910e21..68d8337d3d5 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
 @@ -159,15 +159,86 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
@@ -92690,7 +92696,39 @@ index 60374910e21..9a18fe6028e 100644
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
  					target_width = p_viewport->size.width;
-@@ -1059,6 +1132,14 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -276,6 +349,31 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+ 					break;
+ 			}
+ 
++			// pmndrs temporal (mode 7) runs in the FSR2 slot with its accumulate and
++			// RCAS passes at *display* resolution, so its cost scales with the output
++			// size: on a 5120x2592 fullscreen output (0.375 render scale -> 1920x972
++			// internal) it measured 45.5 fps / 21.97 ms against the spatial upscaler's
++			// 76.5 fps / 13.06 ms. Above `rendering/pmndrs_temporal/max_upscale_pixels`
++			// fall back to the spatial upscaler (mode 6) rather than silently halving
++			// the frame rate; set the setting to 0 to force mode 7 at any size.
++			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_PMNDRS_TEMPORAL) {
++				const int64_t max_upscale_pixels = GLOBAL_GET_CACHED(int64_t, "rendering/pmndrs_temporal/max_upscale_pixels");
++				const int64_t target_pixels = int64_t(target_width) * int64_t(target_height);
++				if (max_upscale_pixels > 0 && target_pixels > max_upscale_pixels) {
++					scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_PMNDRS_SPATIAL;
++					scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
++					WARN_PRINT_ONCE(vformat("pmndrs temporal upscaling is disabled at this output size (%d x %d px > rendering/pmndrs_temporal/max_upscale_pixels = %d): its display-resolution passes cost ~1.7x the spatial upscaler. Falling back to pmndrs spatial; raise or disable the setting to force mode 7.", target_width, target_height, int(max_upscale_pixels)));
++				} else {
++					// Quality caveat: the temporal reconstruction is tuned for FSR
++					// "performance"-class ratios (<=2x per axis). Beyond that the history
++					// reprojection error grows and thin/transparent content ghosts more.
++					const real_t upscale_ratio = real_t(target_width) / real_t(MAX(render_width, 1));
++					if (upscale_ratio > 2.05f) {
++						WARN_PRINT_ONCE(vformat("pmndrs temporal upscaling at %.2fx per axis (render scale %.3f) may ghost on thin, transparent or sky content; a render scale of 0.5 or higher (<=2x) is recommended.", double(upscale_ratio), double(scaling_3d_scale)));
++					}
++				}
++			}
++
+ 			uint32_t jitter_phase_count = 0;
+ 			if (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
+ 				// Implementation has been copied from ffxFsr2GetJitterPhaseCount.
+@@ -1059,6 +1157,14 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
