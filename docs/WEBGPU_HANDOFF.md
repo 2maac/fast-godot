@@ -1,5 +1,76 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
+## 2026-12-01 (final): SDFGI looked broken — the demo's disabled depth prepass starved the SDFGI region pass
+
+**Problem.** The same level, demo settings and driver rendered a bright, correctly bounced
+SDFGI scene with the official 4.8-rc1 editor + official TPS demo, but an almost unlit scene
+(only direct light and emissives; SDFGI never converged) with our editor + our TPS demo copy.
+The MetalFX fix above does not touch SDFGI, and the requested code comparison shows our SDFGI
+code is equivalent to upstream on native Metal — so neither was the cause.
+
+**Root cause (isolated by controlling every variable).** With *one* engine binary, the
+official demo clone rendered correctly and our demo copy rendered dark; keeping our copy's
+assets but restoring the official `project.godot`/`menu/` scripts fixed it. Instrumenting the
+loaded `Environment` showed the only relevant difference: SSAO was enabled in the working runs
+and disabled in the dark ones. Forward+ renders SDFGI/VoxelGI pending regions inside
+`_needs_post_prepass_render()`/`_post_prepass_render()`, which only execute inside the
+`if (depth_pre_pass)` block, and
+`depth_pre_pass = force_depth_pre_pass || scene_shader.depth_prepass_enabled`. The TPS demo
+sets `rendering/driver/depth_prepass/enable=false` (the documented web-perf experiment) and
+our `menu/settings.gd` fix correctly keeps SSAO/SSIL off for that config, so no force flag
+remained: SDFGI stayed `sdfgi_enabled=true` but its cascades silently never updated. The
+official demo only looks fine because its un-fixed `apply_graphics_settings()` re-enables SSAO
+HIGH even when the menu says "Disabled" (non-chained `if`), which forces the prepass.
+Upstream 4.8-rc1 contains the same latent behaviour: a project with the prepass disabled and
+no SSAO/SSR/SSIL/contact-shadow forcing it gets no GI updates.
+
+**Official-code comparison (our SDFGI vs upstream `7c97c29779`), as requested.** The delta is
+WebGPU-gating; native Metal takes the upstream path:
+- `environment/gi.cpp`: the atomic usage bit is requested only when
+  `RD::SUPPORTS_IMAGE_ATOMIC_32_BIT` exists, and the `SDFGI_LIGHT_FLOAT` RGBA16F light/probe
+  textures, dummy occlusion binding and forced `uses_occlusion=false` only exist when that
+  feature is missing. Metal reports it for Apple6+ (so the M5 takes upstream's packed-UINT +
+  occlusion path); only WebGPU takes the float fallback.
+- `sdfgi_direct_light.glsl` / `sdfgi_integrate.glsl`: `SDFGI_LIGHT_FLOAT` imageStore branches;
+  the light-distance sentinel changed `1e20 -> 1e6` on both paths (no visible difference).
+- `gi.glsl`: integer voxel-GI binding pin (dummy `texelFetch` only for `grid_size.x < 0`).
+- `renderer_scene_render_rd.cpp` / `render_forward_clustered.cpp`: WebGPU pass/framebuffer
+  adaptations for the SDF depth pass (colour framebuffer + explicit pass when side-effect-only
+  fragment shaders are unsupported); the SDFGI region flow is unchanged from upstream.
+
+**Fix.** `RenderForwardClustered::_render_scene()` now forces the depth prepass when
+`using_sdfgi || using_voxelgi`, so a project that disables the prepass can no longer starve
+GI (inline comment documents why). This deliberately diverges from upstream's latent bug; the
+TPS demo keeps its prepass-off web tuning and SDFGI works again.
+
+**Verified.**
+- Native (Apple M5, Metal, fixed camera, identical settings, `depth_prepass=false`, SSAO off,
+  `gi_type=SDFGI`): before = dark/unconverged; after = correctly lit, and our demo copy and a
+  clone of the official demo render identically. `--bench` SDFGI run 118 fps, no GPU/shader
+  errors.
+- WebGPU (headless Chrome 158, Dawn-Metal, COOP/COEP, TPS HTML5 Fast, render scale 0.375):
+  published pre-fix build SDFGI `draws/f` **~4 030-4 110** (no prepass) and a dark frame;
+  fixed build SDFGI `draws/f` **~5 490-5 517** (forced prepass) with a fully lit frame,
+  `[BENCH] SUMMARY fps=59.8-60.0`, **0 GPUValidationError / 0 shader errors**. The default
+  lightmap-GI path is unchanged (`draws/f` 4 076-4 193), i.e. the prepass is only paid when
+  SDFGI/VoxelGI is active.
+
+**Artifacts (2026-12-01 18:55-18:57; the engine wasm changed, so the published site was
+re-exported).** Bundle `0005` is **6,462,634 B** (other seven patches unchanged, 1,812 changed
+paths / 1,817 layer union / `0005` 169; `roundtrip.sh` all 8 patches byte-identical):
+
+- staged/installed editor `Contents/MacOS/Godot` **111,404,736 B**, sha256
+  **`7a19391f…`**; `Fast_Godot_4.8-macos.zip` **58,438,446 B**, sha256 **`91bca588…`**;
+- nothreads template zip **14,035,200 B**, sha256 `4593f7a1…` (`godot.wasm` 50,157,876 B,
+  sha256 `26bf935e…`);
+- threaded template zip **14,013,741 B**, sha256 `4ba5d2e0…` (`godot.wasm` 49,667,072 B,
+  sha256 `f33f9ba8…`);
+- published site re-exported: `index.wasm` **50,957,546 B**, sha256 **`73bde31a…`**;
+  `index.pck` **596,858,368 B**, sha256 `2bcfa8ee…` (unchanged; the demo project was not
+  modified). Site SDFGI re-check: `draws/f` 5 490-5 517, 0 validation errors.
+
+The MetalFX section below lists that cycle's artifact hashes; the numbers here supersede them.
+
 ## 2026-12-01 (later): MetalFX spatial upscaler red output fixed — native-only, WebGPU build byte-identical
 
 **Problem.** Selecting the TPS demo's *MetalFX Spatial* 3D scaling mode (mode 3, native
@@ -37,8 +108,8 @@ are touched; the WebGPU build never creates MetalFX.
   the fix is compiled out of web builds. The published HTML5 site was therefore **not**
   re-exported; its WebGPU output cannot change from this fix.
 
-**Artifacts refreshed from `/tmp/godot48-rc1` (final stack + this fix).** Bundle `0005` is
-now **6,461,092 B** (other seven patches unchanged, 1,812 changed paths / 1,817 layer
+**Artifacts refreshed from `/tmp/godot48-rc1` (final stack + the MetalFX fix).** Bundle `0005`
+was **6,461,092 B** at that point (other seven patches unchanged, 1,812 changed paths / 1,817 layer
 paths / 0 uncovered; `roundtrip.sh` reports all 8 patches byte-identical):
 
 - staged/installed editor `Contents/MacOS/Godot` **111,404,736 B**, sha256
@@ -1418,9 +1489,9 @@ that configuration. Two guard rails were added to the shipped stack:
 **"pmndrs Spatial"** and **"pmndrs Temporal"** buttons (mode 6/7, live Apply; FSR 1/2 stay
 selectable for A/B). Per the owner's request the mode-7 build is the **only build served**:
 it is what **https://godotexamples.com/** publishes, and the former `/temporal/` sub-copy
-and the non-temporal export were removed. Current build (re-exported 2026-12-01 16:07 from
-the final stack, unbaked, including the output-size guard below): `index.wasm`
-**50,957,536 B** sha256 **`979091f3…`**, `index.pck` **596,858,368 B** sha256
+and the non-temporal export were removed. Current build (re-exported 2026-12-01 18:57 for the SDFGI depth-prepass fix, unbaked,
+including the output-size guard below): `index.wasm` **50,957,546 B** sha256
+**`73bde31a…`**, `index.pck` **596,858,368 B** sha256
 **`2bcfa8ee…`**. Its mode-7 console line is
 `[PMNDRS] temporal upscaler running
 (reconstruct/clip/reactive/exposure/shading-change/accumulate/RCAS) 600x375 -> 1600x1000,

@@ -92369,7 +92369,7 @@ index 496e7ac3594..03cbc2d2a72 100644
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..9a5cfad4eb8 100644
+index 028f18de6bc..7fd2a9b41a3 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -31,6 +31,7 @@
@@ -92483,7 +92483,25 @@ index 028f18de6bc..9a5cfad4eb8 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -2325,7 +2385,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2195,7 +2255,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 
+ 	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
+ 	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
+-	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil;
++	// SDFGI and VoxelGI process their pending regions inside the depth prepass
++	// block below (_needs_post_prepass_render / _post_prepass_render). A project
++	// can disable the depth prepass with
++	// `rendering/driver/depth_prepass/enable=false` (the TPS demo does this for its
++	// web performance tuning); if no screen-space effect forces the prepass either,
++	// the GI cascades then silently never update and SDFGI renders a dark,
++	// effectively unlit scene. Force the prepass whenever a GI method that needs
++	// the pre-resolve is active so disabling the prepass can't break global
++	// illumination.
++	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil || using_sdfgi || using_voxelgi;
+ 	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
+ 
+ 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
+@@ -2325,7 +2394,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
  			} else {
  				Vector<Color> motion_vector_clear_colors;
@@ -92496,7 +92514,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, motion_vector_clear_colors);
  				RD::get_singleton()->draw_list_end();
  			}
-@@ -2609,6 +2673,110 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2609,6 +2682,110 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  			}
  
  			RD::get_singleton()->draw_command_end_label();
@@ -92607,7 +92625,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  		} else if (scale_type == SCALE_MFX) {
  #ifdef METAL_MFXTEMPORAL_ENABLED
  			bool reset = rb_data->ensure_mfx_temporal(mfx_temporal_effect);
-@@ -2901,6 +3069,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+@@ -2901,6 +3078,7 @@ void RenderForwardClustered::_render_shadow_begin() {
  	_update_render_base_uniform_set();
  
  	render_list[RENDER_LIST_SECONDARY].clear();
@@ -92615,7 +92633,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
  	// because _fill_instance_data will do that if it detects p_offset == 0u.
  }
-@@ -2984,7 +3153,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+@@ -2984,7 +3162,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
  void RenderForwardClustered::_render_shadow_process() {
  	RenderingDevice *rd = RenderingDevice::get_singleton();
  	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
@@ -92627,7 +92645,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  	}
  
  	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
-@@ -3269,7 +3441,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3269,7 +3450,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  
  		HashMap<Size2i, RID>::Iterator E = sdfgi_framebuffer_size_cache.find(fb_size);
  		if (!E) {
@@ -92655,7 +92673,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -4650,6 +4841,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4850,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -92676,7 +92694,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +5109,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5118,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -92700,7 +92718,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,7 +5440,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,7 +5449,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -92792,7 +92810,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  	singleton = this;
  
  	/* SCENE SHADER */
-@@ -5297,6 +5588,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5597,17 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -92810,7 +92828,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5388,6 +5690,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5388,6 +5699,17 @@ RenderForwardClustered::RenderForwardClustered() {
  
  	taa = memnew(RendererRD::TAA);
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
@@ -92828,7 +92846,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-@@ -5411,6 +5724,11 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,6 +5733,11 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -92840,7 +92858,7 @@ index 028f18de6bc..9a5cfad4eb8 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_effect) {
  		memdelete(mfx_temporal_effect);
-@@ -5460,4 +5778,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5787,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
