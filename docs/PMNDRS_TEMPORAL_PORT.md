@@ -1,15 +1,15 @@
 # pmndrs/upscaler temporal path — raw-WGSL port contract (Godot 4.8 / WebGPU)
 
-> **STATUS (2026-12-01): RE-IMPLEMENTED AS MILESTONE 2b — PENDING OWNER REVIEW, NOT
-> SHIPPED BY DEFAULT.** The milestone-2 code was recovered from the revert commit's
+> **STATUS (2026-12-01): RE-IMPLEMENTED AS MILESTONE 2b — OWNER-VERIFIED (no ghosting),
+> opt-in mode 7.** The milestone-2 code was recovered from the revert commit's
 > history (the M2 and revert patch bundles diff the same beta base, so their delta is
 > the temporal change) and re-applied to the 4.8-rc1 stack, with the four required
 > follow-ups implemented on top: reactive mask (from the pre-tonemap colour alpha),
 > shading-change detector, camera-cut reset, and deterministic jitter/velocity
 > validation plus a ground-truth A/B harness. Automated same-frame A/Bs show no
 > ghosting, 0 GPU validation errors and no fps regression; the **owner's subjective
-> browser review is the remaining shipping gate**, and TPS particle/explosion content
-> is still unexercised. Mode 7 is opt-in and nothing selects it by default. See
+> browser review PASSED on 2026-12-01 (no ghosting)**, and TPS particle/explosion content
+> remains a suggested extra test. Mode 7 is opt-in and nothing selects it by default. See
 > `WEBGPU_HANDOFF.md` → "pmndrs/upscaler milestone 2b (temporal) — implemented
 > 2026-12-01" for the as-built state, evidence and bookkeeping. The 2026-11-28 banner
 > below is kept as history: it records the first attempt and why it was reverted,

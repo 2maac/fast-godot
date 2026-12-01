@@ -176,7 +176,7 @@ the installed editor, both staged web templates, the published Forward+ site and
 Mobile is removed from the HTML5/WebGPU backend and Web export is WebGPU/Forward+ only with the
 single webgpu(forward_plus) setting**; see the environment snapshot. The shadow-residual fix
 and the pmndrs-temporal milestone 2b are both integrated — mode 7 is opt-in, no shipped preset
-selects it, and the F4 textured-sky ghosting limitation remains pending the owner's review).
+selects it; the owner verified mode 7 has no ghosting on 2026-12-01, and the F4 textured-sky rotation limitation remains a documented remaining item).
 The previous state was the 2026-11-29 ~17:40 staged editor rebuilt with the
 Forward Mobile `@id` override bake, so shader compiles happen at export; the
 web/mobile shader-bake renderer mismatch fix, Safari Forward+ support and the
@@ -301,8 +301,8 @@ Current state in one screen:
   the same build shows no running line and 0 errors. See the milestone-1
   section below.
 - **pmndrs/upscaler milestone 2 (temporal path) — ATTEMPTED, REVERTED
-  (2026-11-28), THEN RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01), PENDING OWNER
-  REVIEW.** The first slice (Viewport mode 7, `RendererRD::PmndrsTemporal` in the
+  (2026-11-28), THEN RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01), OWNER-VERIFIED
+  (no ghosting).** The first slice (Viewport mode 7, `RendererRD::PmndrsTemporal` in the
   FSR2 slot) was built and browser-verified in automation but ghosted severely in
   the owner's test and was fully removed. The 2b retry **recovered that code from
   the revert commit's history** (the M2 and revert patch bundles diff the same beta
@@ -408,12 +408,12 @@ for what changed and the remaining limitations.
 | doc | status |
 |---|---|
 | `README.md` | repo mechanics (patch stack, tools, rules) |
-| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the **WebGPU shadow-atlas scissor fix (2026-12-01: spot/omni/all directional cascades cast shadows again)**, the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (staged web-template zips still pre-fix), **web/mobile shader-bake renderer mismatch + export guard (2026-11-29)**, pmndrs spatial upscaler (mode 6), **pmndrs temporal upscaler milestone 2b (mode 7, 2026-12-01: recovered from the revert history + reactive mask / shading-change / camera-cut reset / jitter-velocity validation; pending owner review)**, web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
+| **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the **WebGPU shadow-atlas scissor fix (2026-12-01: spot/omni/all directional cascades cast shadows again)**, the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (staged web-template zips still pre-fix), **web/mobile shader-bake renderer mismatch + export guard (2026-11-29)**, pmndrs spatial upscaler (mode 6), **pmndrs temporal upscaler milestone 2b (mode 7, 2026-12-01: recovered from the revert history + reactive mask / shading-change / camera-cut reset / jitter-velocity validation; owner-verified, no ghosting)**, web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, temporal-attempt history, open work |
 | `PATCH_STACK.md` (same folder) | what every patch layer contains; apply/regenerate commands |
 | `WGSL_COMPUTE_PATH.md` (same folder) | raw-WGSL compute path in the WebGPU driver/RD: API, binding convention, as-built notes |
 | `PMNDRS_UPSCALER_SPATIAL.md` (same folder) | pmndrs/upscaler spatial-path port spec: vendored WGSL provenance, constants layout, per-pass bindings, integration plan (shipped, mode 6) |
-| `PMNDRS_TEMPORAL_PORT.md` (same folder) | pmndrs/upscaler temporal-path contract. **RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01) — pending owner review, opt-in mode 7**; the 2026-11-28 revert history is kept at the top of the file |
-| `GODOT_TEMPORAL_UPSCALER_INTEGRATION.md` (same folder) | mode-7 engine-seam guide. **RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01) — pending owner review**; the "As built" section is the historical first attempt |
+| `PMNDRS_TEMPORAL_PORT.md` (same folder) | pmndrs/upscaler temporal-path contract. **RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01) — owner-verified, no ghosting; opt-in mode 7**; the 2026-11-28 revert history is kept at the top of the file |
+| `GODOT_TEMPORAL_UPSCALER_INTEGRATION.md` (same folder) | mode-7 engine-seam guide. **RE-IMPLEMENTED AS MILESTONE 2b (2026-12-01) — owner-verified, no ghosting**; the "As built" section is the historical first attempt |
 | `WEBGPU_DRIVER_MIGRATION.md` | archived history of the komm64 driver adoption (4.7) |
 
 ## What this repository is
@@ -1188,11 +1188,12 @@ shipping; and the deferred passes/limitations recorded in the archived docs
 (every-texel exposure, moments, debug view, linear-depth mode, split-frame,
 blit fallback at `sharpness <= 0`). Multi-view/XR remains unsupported.
 
-## pmndrs/upscaler milestone 2b (temporal) — implemented 2026-12-01, pending owner review
+## pmndrs/upscaler milestone 2b (temporal) — implemented 2026-12-01, owner-verified (no ghosting)
 
-**Status: implemented, integrated into the stack, automated evidence clean; NOT shipped
-by default and NOT yet declared done — the owner's subjective browser review is the
-gate, and the temporal mode is opt-in (mode 7) so no shipped preset selects it.**
+**Status: implemented, integrated into the stack, and the owner's subjective browser
+review PASSED on 2026-12-01 ("no ghosting on mode 7 (pmndrs Temporal)"). The temporal mode
+stays opt-in (mode 7 — no shipped preset selects it by default), and the F4
+textured-sky rotation limitation below is still recorded as a known remaining item.**
 
 **How the reverted milestone-2 code came back (2026-12-01).** The revert commit
 `d5638f1b614` ("revert the pmndrs temporal upscaler (milestone 2) — spatial-only
@@ -1264,11 +1265,11 @@ sheets, diff maps and metrics: `/tmp/fg-temporal-evidence/` (`report/` — e.g.
 `AB_static.png`, `AB_pan.png`, `AB_fastpan.png`, `AB_camera_cut.png`, `AB_toggles.png`,
 `debug_views.png`, `metrics_2b.json`; `runs*/`, `tps/`).
 
-**Ghosting verdict — honest:** no ghosting is visible in the automated same-frame A/Bs
-on the corrected-reactive build, but (a) the owner's subjective browser review has not
-happened and remains the shipping gate, (b) the first 2b iteration had the real reactive
-bug above (found by debug view 8), and (c) TPS particle/explosion content was not
-exercised — the synthetic harness's semi-transparent quad is the reactive test, and
+**Ghosting verdict — owner-verified.** The owner reviewed the mode-7 build in a real
+browser on 2026-12-01 and confirmed **no ghosting** ("i can confirm no ghosting on mode 7
+(pmndrs Temporal)"), matching the automated same-frame A/Bs on the corrected-reactive
+build. History: the first 2b iteration had the real reactive bug above (found by debug
+view 8), and TPS particle/explosion content was not exercised — the synthetic harness's semi-transparent quad is the reactive test, and
 (d) **moving-content quality remains behind the spatial path independently of the
 jitter fix:** on an animated scene with a static camera (mode 7 vs native-res ground
 truth, scale 0.5) mode 7 measures 0.8147/255 mean with 1.026 % of px >16 vs spatial6
@@ -1366,7 +1367,7 @@ to `/tmp/site-review7`, served locally at **http://127.0.0.1:8321/index.html**
 (COOP/COEP), and per the owner's 2026-12-01 request it is the **only build published on
 the web server** — at **https://godotexamples.com/** (it was promoted from a `/temporal/`
 sub-folder to the root and the previous non-temporal root build was removed). Treat the
-public site as an evaluation build until the milestone-2b review gate passes. It is re-exported (2026-12-01 14:51) from the fixed stack **including the
+public site as the mode-7 build, which the owner has now verified (no ghosting, 2026-12-01). It is re-exported (2026-12-01 14:51) from the fixed stack **including the
 output-size guard below**: `index.wasm` 50,860,275 B sha256 `ab5ac84a…`,
 `index.pck` 596,858,032 B sha256 `9ab9487b…`. Its mode-7 console line is
 `[PMNDRS] temporal upscaler running
@@ -1413,10 +1414,12 @@ built variant-B experiment build, with bit-identical repeats. The owner-review b
 below is re-exported from the fully fixed stack (cycle 3 + the output-size guard), so it
 includes F1/F2/F3 and the guard.
 
-**Not shipped.** Mode 7 is opt-in and nothing selects it by default; the effect is gated
-on `SUPPORTS_RAW_WGSL_COMPUTE` (WebGPU only) and falls back like the spatial mode on
-other drivers. Do not advertise mode 7 until the owner's review passes and the remaining
-items above are closed.
+**Opt-in, owner-verified.** Mode 7 is a selectable scaling mode (nothing selects it by
+default) and now works on WebGPU and native SPIR-V drivers alike - it is gated only on
+the device formats/usages the graph needs, and falls back like the spatial mode when
+those are unavailable. The owner's review passed on 2026-12-01; the remaining known
+items are the F4 textured-sky rotation ghosting, moving-content quality measurements and
+the display-size cost guard, all documented above.
 
 ## WebGPU-native upscaler port (pmndrs/upscaler) — plan (milestone 1 done; temporal retry next)
 

@@ -1,13 +1,13 @@
 # Temporal 3D upscaler integration guide (pmndrs temporal, Viewport scaling mode 7)
 
-> **STATUS (2026-12-01): RE-IMPLEMENTED AS MILESTONE 2b — PENDING OWNER REVIEW, NOT
-> SHIPPED BY DEFAULT.** Mode 7 and the temporal effect were recovered from the
+> **STATUS (2026-12-01): RE-IMPLEMENTED AS MILESTONE 2b — OWNER-VERIFIED (no ghosting),
+> opt-in mode 7.** Mode 7 and the temporal effect were recovered from the
 > milestone-2 commit's history and re-applied to the 4.8-rc1 stack, with the four
 > required 2b follow-ups (reactive mask, shading-change detector, camera-cut reset,
 > deterministic jitter/velocity validation) implemented and a ground-truth A/B
 > harness added. Automated evidence: 0 GPU validation errors, no fps regression, no
-> ghosting in same-frame A/Bs; the **owner's subjective review is the remaining
-> shipping gate**. Mode 7 is opt-in. As-built state and evidence:
+> ghosting in same-frame A/Bs, and the **owner's review passed on 2026-12-01 (no
+> ghosting)**. Mode 7 is opt-in. As-built state and evidence:
 > `WEBGPU_HANDOFF.md` → "pmndrs/upscaler milestone 2b (temporal) — implemented
 > 2026-12-01". The 2026-11-28 banner below and the "As built" section it introduces
 > are **historical** (first attempt, reverted for ghosting).
@@ -30,7 +30,7 @@ depends on a detail from it is marked **[port contract]**).
 | upstream | pmndrs/upscaler `f6e52098edffb66e16298a30c53b4da37b4b7d7f` (`v0.6.0`) |
 | existing milestone 1 | `docs/PMNDRS_UPSCALER_SPATIAL.md` (spatial EASU/RCAS, mode 6), `docs/WGSL_COMPUTE_PATH.md` (raw-WGSL RD path) |
 | FSR2 reference implementation | `thirdparty/amd-fsr2` wired in `servers/rendering/renderer_rd/effects/fsr2.{h,cpp}` + `render_forward_clustered.cpp` |
-| status | **re-implemented as milestone 2b (2026-12-01), PENDING OWNER REVIEW, not shipped by default**; mode 7 is opt-in. The "As built" section below is the historical 2026-11-28 first attempt (reverted for ghosting) — see `WEBGPU_HANDOFF.md` for the 2b as-built state |
+| status | **re-implemented as milestone 2b (2026-12-01), owner-verified (no ghosting)**, opt-in mode 7. The "As built" section below is the historical 2026-11-28 first attempt (reverted for ghosting) — see `WEBGPU_HANDOFF.md` for the 2b as-built state |
 
 `file:line` refs are relative to the engine tree `/tmp/godot48` unless they name a
 workspace doc (`docs/...`). **The worktree is live**: parallel tasks are already landing

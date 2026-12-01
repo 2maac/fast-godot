@@ -597,7 +597,7 @@ hosting; baking grows the TPS pck to 987,140,736 B. See `WEBGPU_HANDOFF.md`.
   (severe ghosting) and **re-implemented as milestone 2b on 2026-12-01** (reactive
   mask, shading-change detector, camera-cut reset, deterministic jitter/velocity
   handling, plus the F1/F2/F3 review fixes). It is **opt-in (mode 7, no shipped
-  preset selects it) and pending the owner's subjective review**; the known
+  preset selects it) and owner-verified (no ghosting), 2026-12-01**; the known
   limitation **F4 — textured-sky ghosting under continuous camera rotation — is
   not fixed**. See the milestone-2b section in `WEBGPU_HANDOFF.md` and the
   recovery contract in `PMNDRS_TEMPORAL_PORT.md` /
