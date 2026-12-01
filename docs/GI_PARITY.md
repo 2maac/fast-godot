@@ -178,18 +178,77 @@ path natively; the dump now also covers lightprobe layers, the indirect dispatch
 the packed ProcessVoxel list and the CPU-filled uniform buffers; the scene gained
 `lights=all|sun|omni|emissive` to isolate light contributions.
 
+## 4.2 Round-4 results: VoxelGI parity and the whole-image check
+
+Two things were added this round.
+
+**(a) VoxelGI is now compared with deep data too.** `[GIPAR]` dumps the VoxelGI
+instance 3D texture (RGBA8, mip 0) plus the octree/data buffers and the
+bake write buffer (`tag=voxelgi`). Runtime `VoxelGI.bake()` cannot run on WebGPU:
+`MeshStorage::mesh_get_surface()` reads the vertex/index buffers back through
+`RD::buffer_get_data()`, which is asynchronous on WebGPU, so the bake sees empty CPU
+mesh data (`mesh_create_arrays_from_surface_data` error, then a hard abort). That is
+the *editor/tool* path, not the runtime GI path, so the comparison scene bakes once
+natively (`save_bake=1`) and ships `demos/gi_parity/voxelgi_baked.res`; both drivers
+then load identical bytes and only run the GPU fill/mipmap/cone-trace path.
+
+Result (same resource, native Metal vs WebGPU):
+
+| object | result |
+|---|---|
+| `voxelgi_texture` (128x64x128 RGBA8 mip 0) | hash identical (`6ce648a315f499e4`), per-channel means/slices identical |
+| `voxelgi_octree_buffer` | hash + prefix hash identical |
+| `voxelgi_data_buffer` | hash + prefix hash identical |
+| `voxelgi_write_buffer` | differs (scratch buffer; the final texture hash is identical) |
+| rendered frame (1280x720) | mean linear luminance ratio 1.0000, max \|lum diff\| 0.00058 |
+
+**(b) Whole-image confirmation for SDFGI.** With occlusion disabled on both sides
+(the one remaining intentional WebGPU fallback, see §5) the rendered frames match:
+
+| metric | value |
+|---|---|
+| mean linear luminance | native 0.096161 / web 0.096159 (ratio 1.0000) |
+| mean \|linear luminance diff\| | 0.000008 |
+| p99 \|lum diff\| | 0.000117 |
+| pixels with \|lum diff\| > 0.01 | 0.000 % |
+| max \|lum diff\| | 0.005 |
+
+The [GIPAR] dump at the same run still shows `light_c0`/`light_c1`/aniso/probe
+*numeric* equality (only the order-sensitive hashes differ), so the image agreement
+is explained by the internal data rather than by eyeballing.
+
+**(c) Descriptor-layout invariant fix (native VoxelGI + WebGPU SDFGI regression).**
+When the per-cascade SDFGI bindings were introduced, they were wrapped in
+`#ifdef USE_SDFGI`. That changed the descriptor set layout *between variants of the
+same shader*, while `GI::process_gi` builds its uniform set from one fixed variant
+(`variant_base`) but binds it to whichever variant runs. The result: WebGPU rejected
+the bind group ("entries 13 vs 29") and the whole SDFGI pass silently did nothing;
+native Metal meanwhile crashed inside its SPIR-V->MSL converter for the VoxelGI
+variant. Fix: all `gi.glsl` variants keep the identical descriptor layout (the
+per-cascade texture declarations and the two sampling helpers are unconditional),
+and `RenderBuffersGI` remembers which `Mode` its cached uniform set was built for
+(`uniform_set_mode[]`) and rebuilds it when the mode changes. Native VoxelGI no
+longer crashes and WebGPU SDFGI is back to the round-3 parity numbers.
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
-1. **Fixed this round:** descriptor arrays of sampled textures are no longer flattened
-   for SDFGI — `gi.glsl`, `sdfgi_integrate.glsl` and `sdfgi_direct_light.glsl` now bind
-   one texture per cascade (bindings 20–51) and select with explicit per-cascade
-   sampling helpers (`_sdfgi_append_cascade_textures` on the CPU side). VoxelGI's
-   `voxel_gi_textures[8]` still degrades to element 0 (single-instance VoxelGI is
-   unaffected; multi-instance needs the same treatment).
-2. **Light volume divergence: fixed this round** — it was the geometry-facing atomic
-   race, not the light path (see §4.1).
+1. **SDFGI occlusion on WebGPU** is the only feature still disabled: the occlusion
+   pass uses 8 storage-image arrays (`dst_occlusion[8]`, `src_occlusion[8]`), which
+   WebGPU cannot express (8 storage textures per stage is the whole limit and the
+   pass needs 15). Plan: pack the 8 octant volumes into one 3D texture (width =
+   `8 * cascade_size`, 16 MB either way) and index with an x offset; the final packed
+   `occlusion_data` uses `R4G4B4A4_UNORM` views that WebGPU has no equivalent for,
+   so the consumer also needs integer sampling + manual nibble decode.
+2. **VoxelGI multi-instance** still degrades `voxel_gi_textures[8]` to element 0 on
+   WebGPU. Single-instance VoxelGI is now verified end-to-end (§4.2); multi-instance
+   needs the same per-index binding treatment SDFGI got.
+3. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
+   a synchronous (or deferred) CPU path for async-readback backends; pre-baked
+   resources are the supported workflow (documented in `demos/gi_parity/README.md`).
+4. TPS demo re-verification, removal of the demo-level LightmapGI fallback, and
+   regenerating the patch stack from `/tmp/godot48-rc1`.
 3. **Compute-pass usage guard** does not classify read-only storage textures as reads
    (`_note_compute_set_usage`); benign on Dawn (per-dispatch synchronization scopes are
    required by the WebGPU spec) but latent.

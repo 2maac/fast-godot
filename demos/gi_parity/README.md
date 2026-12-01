@@ -20,6 +20,7 @@ fixed, so both drivers render the exact same frame at every frame number.
 | `main.gd` | builds room/props/lights/camera/VoxelGI, selects the GI mode before frame 1, prints `[PARITY]` lines, screenshots, quits |
 | `run_native.sh` | runs the Fast Godot app (`--rendering-method forward_plus --rendering-driver metal --resolution 1280x720`), tees to `logs/` |
 | `export_presets.cfg` | single `"HTML5 Fast"` preset (Grit, threads, `export_path="exports/web/index.html"`) |
+| `voxelgi_baked.res` | pre-baked `VoxelGIData` for the VoxelGI comparison (see below) |
 | `.gitignore` | `.godot/`, `exports/`, `logs/` |
 
 ## Scene
@@ -85,12 +86,38 @@ generic `key=value` pairs:
 | `sdfgi_normal_bias` | `1.1` | " |
 | `sdfgi_probe_bias` | `1.1` | " |
 | `sdfgi_y_scale` | `2` | 0 = 50 %, 1 = 75 %, 2 = 100 % |
+| `lights` | `all` | `all` \| `sun` \| `omni` \| `emissive`: which lights are added (isolates direct-light contributions) |
+| `voxelgi_data` | `res://voxelgi_baked.res` | `VoxelGIData` resource loaded instead of baking |
+| `force_bake` | `0` | ignore the resource and bake natively |
+| `save_bake` | `0` | write the bake result to `voxelgi_data` (`err=0` on success) |
 
 Example:
 
 ```bash
 ./run_native.sh sdfgi frames=240 sdfgi_bounce_feedback=0 sdfgi_min_cell_size=0.5
 ```
+
+### VoxelGI on WebGPU uses the pre-baked resource
+
+`VoxelGI.bake()` is a CPU-side runtime path: it calls `Mesh.surface_get_arrays()`
+for every mesh inside the probe, which on this renderer ends in
+`MeshStorage::mesh_get_surface()` -> `RD::buffer_get_data()` of the vertex/index
+buffers. On WebGPU that readback is asynchronous, so the first call returns empty
+data and the bake aborts (or crashes). Baked VoxelGI data is normally produced in
+the editor and shipped as a `VoxelGIData` resource, which is exactly what the web
+comparison uses:
+
+```bash
+# once, natively (bake + save into the project):
+./run_native.sh voxelgi frames=2 force_bake=1 save_bake=1
+# later, both platforms load voxelgi_baked.res and only run the GPU-side
+# fill/mipmap/cone-trace path:
+./run_native.sh voxelgi frames=120
+npx --yes serve-coop exports/web ...   # or tools/webgpu_harness
+```
+
+The baked resource also makes the native vs web comparison exact: both drivers
+load the same bytes instead of baking independently.
 
 ## Output contract (`[PARITY]` lines)
 

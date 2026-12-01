@@ -82,6 +82,13 @@ var sun: DirectionalLight3D
 var omni_warm: OmniLight3D
 var omni_cool: OmniLight3D
 var voxel_gi: VoxelGI
+## Baked VoxelGIData resource.  WebGPU cannot bake at runtime (mesh surface
+## readback is asynchronous, so VoxelGI.bake() sees empty CPU mesh data), so the
+## web comparison loads a resource baked natively instead.  Generate it with
+##   ./run_native.sh voxelgi frames=2 force_bake=1 save_bake=1
+var voxelgi_data_path := "res://voxelgi_baked.res"
+var save_bake := false
+var force_bake := false
 
 
 func _ready() -> void:
@@ -166,6 +173,9 @@ func _apply_options() -> void:
 	do_shot = _opt_bool("shot", not OS.has_feature("web"))
 	tag = _opt_str("tag", "web" if OS.has_feature("web") else "native")
 	lights_mode = _opt_str("lights", "all").to_lower()
+	voxelgi_data_path = _opt_str("voxelgi_data", "res://voxelgi_baked.res")
+	save_bake = _opt_bool("save_bake", false)
+	force_bake = _opt_bool("force_bake", false)
 	if not (lights_mode in ["all", "sun", "omni", "emissive"]):
 		push_warning("Unknown lights=%s, using all" % lights_mode)
 		lights_mode = "all"
@@ -502,6 +512,28 @@ func _apply_gi_mode() -> void:
 ## _ready(), i.e. before the first frame, so the first rendered frame already
 ## has GI.  Prints BEFORE/AFTER markers with wall-clock timings.
 func _bake_voxelgi_now() -> void:
+	# Prefer a pre-baked resource when present: WebGPU cannot run VoxelGI.bake() at
+	# runtime because MeshStorage::mesh_get_surface() reads vertex data back from the
+	# GPU, which is asynchronous on WebGPU (the readback returns empty on the first
+	# call).  Baking natively and shipping the .res exercises the same VoxelGI
+	# rendering pipeline on both drivers.
+	if not force_bake and ResourceLoader.exists(voxelgi_data_path):
+		var baked: VoxelGIData = load(voxelgi_data_path)
+		if baked != null:
+			voxel_gi.data = baked
+			voxel_gi.visible = true
+			bake_ms = 0
+			print("[PARITY] voxelgi loaded baked resource path=%s bounds=%s octree_size=%s" % [
+				voxelgi_data_path, str(baked.get_bounds()), str(baked.get_octree_size())])
+			return
+
+	if OS.has_feature("web"):
+		# Avoid the hard failure/crash of a runtime bake on WebGPU; keep the probe
+		# disabled and report clearly.
+		push_error("VoxelGI runtime bake is unsupported on WebGPU (async mesh readback); provide %s" % voxelgi_data_path)
+		voxel_gi.visible = false
+		return
+
 	var t0 := Time.get_ticks_msec()
 	print("[PARITY] voxelgi bake BEGIN t_ms=%d size=%s subdiv=%d" % [
 		t0, str(voxel_gi.size), int(voxel_gi.subdiv)])
@@ -520,6 +552,9 @@ func _bake_voxelgi_now() -> void:
 	voxel_gi.visible = ok
 	print("[PARITY] voxelgi bake END t_ms=%d duration_ms=%d ok=%s bounds=%s octree_size=%s" % [
 		Time.get_ticks_msec(), bake_ms, str(ok), str(bounds), str(octree_size)])
+	if ok and save_bake:
+		var err := ResourceSaver.save(data, voxelgi_data_path)
+		print("[PARITY] voxelgi saved baked resource path=%s err=%d" % [voxelgi_data_path, err])
 
 
 # ---------------------------------------------------------------------------
