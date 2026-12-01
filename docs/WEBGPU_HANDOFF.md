@@ -1,5 +1,48 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
+## 2026-12-01 (pragmatic fallback): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
+
+**What we measured.** A deterministic fixed-camera A/B (same TPS demo, same settings, player and
+robots removed so captures are repeatable, identical 1920x1080 resolution, headless Chrome 158 /
+Dawn-Metal vs native Metal) shows:
+
+- **LightmapGI: WebGPU and native are pixel-identical** (linear-luminance ratio 1.00 in every
+  screen tile, mean abs diff 0.0004). Rendering, exposure, tonemapping and resolution handling are
+  therefore fine.
+- **SDFGI: stable on native, but wrong and time-dependent on WebGPU.** Native holds mean luminance
+  0.0206 from 5 s to 50 s. Web starts at 0.0095 (18 s), grows to 0.024 (35 s) and plateaus around
+  **0.05 (50 s+)** — i.e. it keeps brightening for about a minute and ends ~2.4x brighter, with
+  broad light leaks on floors and edges. Repeat runs are deterministic; the growth needs SDFGI's
+  multi-bounce feedback (`sdfgi_bounce_feedback=0` on WebGPU is stable at ~0.025 vs native 0.015).
+
+**What was ruled out.** Forcing each WebGPU fallback on native Metal (the RGBA16F
+`SDFGI_LIGHT_FLOAT` path, the non-atomic geometry-facing path, the attachment-only SDF pass)
+reproduces the native image exactly, so those documented fallbacks are not the cause. Clamping
+RGBA16F values to the packed RGBE range and even emulating the full E5B9G9R9 quantisation in the
+float path changed nothing. `texture-formats-tier1` is present in Chrome/Metal (tier2 and read-write
+storage textures too); forcing it off made the output worse, not better. Instrumented readbacks show
+the WebGPU pipeline runs (light cascades, probes, GI buffer and the raster albedo/geom-facing
+volumes are populated), but the SDF distance volume itself differs: native cascade-0 slice-0 mean is
+12.3/255 while WebGPU's is 4.3/255 (same solid fraction), so rays terminate far too early and pick
+up nearby bright surfaces — the source of the leaks. That points at SDF voxelisation/jump-flood
+differences on the WebGPU driver and needs a separate deeper investigation.
+
+**Pragmatic fix (demo level, engine unchanged).** SDFGI on WebGPU is treated as experimental: the
+TPS demo now sanitises the GI type on the `webgpu` driver to **LightmapGI** at startup and hides the
+SDFGI/VoxelGI buttons in the web Settings screen (`docs/tps_webgpu_lightmap_fallback.patch`). Native
+drivers keep all three GI methods. This makes the web build render the same as native (the verified
+identical path) instead of showing a divergent, slowly-brightening SDFGI. Engine-side SDFGI code is
+untouched, so the feature remains available for future work; the web bench autoload can still force
+`gi=0` for engine experiments.
+
+**Published site refreshed** from the clean stack plus this demo fallback (the Grit AOT-compiled demo
+scripts changed, so the wasm changed too): `index.wasm` **50,969,266 B** sha256 **`05badd2a…`**,
+`index.pck` **596,858,928 B** sha256 **`9fb69d07…`**. Browser check of the published build:
+`[DEMO] WebGPU: using LightmapGI (SDFGI/VoxelGI hidden in Settings)` logged,
+`[BENCH] SUMMARY fps=60.0 mean=16.66 ms`, 0 GPU validation / shader errors. Editor and web
+templates are unchanged (same documented hashes); only the site PCK and its Grit-compiled wasm
+changed.
+
 ## 2026-12-01 (final): SDFGI looked broken — the demo's disabled depth prepass starved the SDFGI region pass
 
 **Problem.** The same level, demo settings and driver rendered a bright, correctly bounced
@@ -1489,10 +1532,10 @@ that configuration. Two guard rails were added to the shipped stack:
 **"pmndrs Spatial"** and **"pmndrs Temporal"** buttons (mode 6/7, live Apply; FSR 1/2 stay
 selectable for A/B). Per the owner's request the mode-7 build is the **only build served**:
 it is what **https://godotexamples.com/** publishes, and the former `/temporal/` sub-copy
-and the non-temporal export were removed. Current build (re-exported 2026-12-01 18:57 for the SDFGI depth-prepass fix, unbaked,
-including the output-size guard below): `index.wasm` **50,957,546 B** sha256
-**`73bde31a…`**, `index.pck` **596,858,368 B** sha256
-**`2bcfa8ee…`**. Its mode-7 console line is
+and the non-temporal export were removed. Current build (re-exported 2026-12-01 22:32 with the WebGPU GI fallback, unbaked,
+including the output-size guard below): `index.wasm` **50,969,266 B** sha256
+**`05badd2a…`**, `index.pck` **596,858,928 B** sha256
+**`9fb69d07…`**. Its mode-7 console line is
 `[PMNDRS] temporal upscaler running
 (reconstruct/clip/reactive/exposure/shading-change/accumulate/RCAS) 600x375 -> 1600x1000,
 frame 0 (reset)`, with 0 GPU validation / shader / JS errors in a headful Chrome 158 run.

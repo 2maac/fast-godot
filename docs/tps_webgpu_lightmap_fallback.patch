@@ -1,0 +1,62 @@
+--- a/menu/settings.gd	2026-12-01 22:32:48
++++ b/menu/settings.gd	2026-12-01 22:32:48
+@@ -67,8 +67,31 @@
+ 			if not config_file.has_section_key(section, key):
+ 				config_file.set_value(section, key, DEFAULTS[section][key])
+ 	_sanitize_scale_filter()
++	_sanitize_gi_type()
++	if is_webgpu():
++		print("[DEMO] WebGPU: using LightmapGI (SDFGI/VoxelGI hidden in Settings)")
+ 
+ 
++func is_webgpu() -> bool:
++	return RenderingServer.get_current_rendering_driver_name() == "webgpu"
++
++
++# WebGPU SDFGI does not match the native renderer yet: the RGBA16F light/probe
++# fallback (no image atomics / no E5B9G9R9 view formats) converges to a different,
++# time-dependent result than the packed native path, which shows as light leaks and
++# a scene that keeps brightening for ~a minute. The demo therefore uses the baked
++# LightmapGI on WebGPU, which we verified renders pixel-identically to native.
++# SDFGI/VoxelGI stay selectable on every native driver.
++func _sanitize_gi_type() -> void:
++	if not is_webgpu():
++		return
++	if int(config_file.get_value("rendering", "gi_type")) == GIType.LIGHTMAP_GI:
++		return
++	print("[DEMO] WebGPU: stored GI type is not supported yet, falling back to LightmapGI")
++	config_file.set_value("rendering", "gi_type", GIType.LIGHTMAP_GI)
++	config_file.save(CONFIG_FILE_PATH)
++
++
+ # Upscalers the demo's Settings screen can represent on this platform.
+ func supported_scale_filters() -> Array[int]:
+ 	var modes: Array[int] = [
+--- a/menu/menu.gd	2026-12-01 22:32:48
++++ b/menu/menu.gd	2026-12-01 22:32:48
+@@ -168,6 +168,13 @@
+ 	# Apply relevant settings directly.
+ 	Settings.apply_graphics_settings(get_window(), world_environment.environment, self)
+ 
++	# WebGPU SDFGI/VoxelGI do not match native yet (see Settings._sanitize_gi_type);
++	# only the baked LightmapGI is offered on the web build.
++	if Settings.is_webgpu():
++		gi_sdfgi.hide()
++		gi_voxelgi.hide()
++		gi_lightmapgi.button_pressed = true
++
+ 	if DisplayServer.get_name() == "headless":
+ 		_on_host_pressed.call_deferred()
+ 
+@@ -312,8 +319,10 @@
+ 		# and pressing Apply re-saved it - the setting never stuck.
+ 		scale_filter_bilinear.button_pressed = true
+ 
+-	if Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
++	if Settings.is_webgpu():
+ 		gi_lightmapgi.button_pressed = true
++	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
++		gi_lightmapgi.button_pressed = true
+ 	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.VOXEL_GI:
+ 		gi_voxelgi.button_pressed = true
+ 	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.SDFGI:
