@@ -184,7 +184,8 @@ Current state in one screen:
   `Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL` = 6 (the
   `rendering/scaling_3d/mode` "pmndrs (Spatial - Fast)" option). The TPS demo's
   Settings → Resolution Scale Filter screen now has a dedicated **"pmndrs
-  Spatial"** button (shown only on the WebGPU driver, applied live). At render
+  Spatial"** button (shown only on the WebGPU driver, applied live; re-added to
+  the current demo copy 2026-12-01 — see the demo settings fixes section). At render
   scale 0.667, 960x540: 640x360 -> 960x540, `[PMNDRS] spatial upscaler running`
   logged, 59-60 fps, 0 validation/shader errors; the default FSR1 selection on
   the same build shows no running line and 0 errors. See the milestone-1
@@ -1664,9 +1665,10 @@ trade-off.
 
 ## TPS demo settings fixes — upscaler default and reversible shadow toggle (2026-12-01)
 
-Two long-standing demo-side issues, fixed in the demo project
-(`docs/tps_settings_and_shadow_toggle.patch`; the demo is not part of the patch
-stack):
+Demo-side fixes, applied to the demo project (the demo is not part of the patch
+stack; the changes are kept for reference as
+`docs/tps_settings_and_shadow_toggle.patch` and, applied on top of it,
+`docs/tps_pmndrs_spatial_button.patch`):
 
 - **A stale saved scaling filter made Settings look like FSR 2 forever.** The
   demo loads `user://settings.ini` (IndexedDB on web) and only fills *missing*
@@ -1690,6 +1692,18 @@ stack):
   `noshadow`), so the level's performance is not affected. Verified in Chrome
   and native Metal: toggle off → no cast shadow, toggle on → the cast shadow
   returns in the same session.
+- **The `pmndrs Spatial` upscaler is selectable again (2026-12-01).** The fork's
+  `Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL` (mode 6, raw-WGSL EASU+RCAS on
+  WebGPU) had no button in the current demo copy, so a saved mode 6 could only
+  be produced by the old broken button mapping. The Settings → Resolution Scale
+  Filter row gained a **"pmndrs Spatial"** button again (shown only when the
+  rendering driver is `webgpu`, hidden on Metal) and `menu/settings.gd` counts
+  mode 6 as supported on that driver (so a saved 6 is kept instead of
+  sanitized). Verified on the web build: opening Settings shows the button;
+  selecting it applies `scale_filter=6` (`[PMNDRS] spatial upscaler active
+  (EASU+RCAS, raw WGSL)` / `running 1920x1080 -> 5120x2880, 640x360 groups`),
+  the value persists across reloads and the button shows as selected. Native
+  Metal keeps the button hidden (mode 6 would fall back to FSR 1 internally).
 
 ## Safari support — Forward+ works (2026-11-28/29)
 

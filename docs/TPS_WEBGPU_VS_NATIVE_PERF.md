@@ -114,7 +114,10 @@ Two things stand out:
   `[PMNDRS] spatial upscaler running (EASU+RCAS) 1920x1080 -> 5120x2880, 640x360
   groups` in the console. The demo's Settings screen used to store that mode when
   the user clicked **Bilinear** (see below), so a "bilinear" web run could
-  silently have been running it.
+  silently have been running it. Since 2026-12-01 the demo exposes
+  `SCALING_3D_MODE_PMNDRS_SPATIAL` (6) as an explicit **"pmndrs Spatial"**
+  button on the WebGPU driver, so the mode can be selected deliberately and a
+  saved 6 is kept instead of being sanitized away.
 - **Upscaler modes are far more expensive on web than on native**: bilinear ->
   PMNDRS costs +4.3 ms/frame (9.40 -> 13.66) on web but FSR1 only costs +2.2 ms
   (7.04 -> 9.28) on native. On WebGPU the spatial-upscale path needs an extra
