@@ -230,25 +230,57 @@ and `RenderBuffersGI` remembers which `Mode` its cached uniform set was built fo
 (`uniform_set_mode[]`) and rebuilds it when the mode changes. Native VoxelGI no
 longer crashes and WebGPU SDFGI is back to the round-3 parity numbers.
 
+## 4.3 Round-5 results: SDFGI occlusion is now faithful on WebGPU too
+
+SDFGI occlusion was the last disabled feature. Native implements it with eight
+per-octant **storage-image arrays** (`dst_occlusion[8]` / `src_occlusion[8]`) and a
+packed `R4G4B4A4_UNORM` occlusion volume; WebGPU has neither storage-image arrays nor
+the `R4G4B4A4` texture format, and its storage-texture read/write modes are restricted
+(`readonly_and_readwrite_storage_textures` was not available in the test browser). The
+port now uses two equivalent representations, selected at shader-compile time:
+
+* **Volumes**: on WebGPU the eight occlusion volumes live in one **storage buffer**
+  (`SDFGI_OCCLUSION_SSBO`, one u8 per voxel, four voxels per uint, bounds-checked
+  because WebGPU clamps OOB buffer indices instead of discarding them); native keeps
+  the eight read-write `r8` images.
+* **Packed volume**: native keeps `R16_UINT` + `R4G4B4A4_UNORM` view; WebGPU stores
+  `R8G8B8A8_UNORM` with `byte = nibble * 17` (because `byte/255 == nibble/15` this is
+  *bit-exactly* the same float value the nibble decodes to, so the consumer shader is
+  unchanged and linear filtering interpolates the same numbers). `rgba8unorm` is a
+  core WebGPU *write-only storage* format yet still sampleable/filterable, unlike a
+  uint format.
+* The occlusion compute pass also had to OR the WebGPU geometry-facing atomic buffer:
+  it previously read only the facing *texture*, which on WebGPU only holds scrolled
+  bits, so every voxel looked unoccluded (occlusion came out as 1.0 everywhere).
+
+Verification (occlusion enabled on both sides, `sdfgi_use_occlusion=1`, same scene):
+
+| object | native | WebGPU |
+|---|---|---|
+| `occlusion_data_c0` (decoded 4-bit packed volume) | pooled 0.96274, means 0.940/0.949/0.955/0.964/0.961/0.969/0.978/0.985 | pooled 0.96272, means 0.940/0.949/0.955/0.963/0.961/0.969/0.978/0.985 |
+| `light_c0`/`c1`, `light_aniso0/1`, `lightprobe_irr/rad` | — | all printed means/max/nz/slices equal (only order-sensitive hashes differ) |
+| rendered frame 1280x720 | mean linear lum 0.097912 | 0.097911 (ratio 1.0000), mean \|lum diff\| 8e-6, p99 1.1e-4, max 0.005, 0.000 % pixels > 0.01 |
+
+This removes the only intentional SDFGI difference; WebGPU now runs the complete
+SDFGI pipeline with the same features as native.
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
-1. **SDFGI occlusion on WebGPU** is the only feature still disabled: the occlusion
-   pass uses 8 storage-image arrays (`dst_occlusion[8]`, `src_occlusion[8]`), which
-   WebGPU cannot express (8 storage textures per stage is the whole limit and the
-   pass needs 15). Plan: pack the 8 octant volumes into one 3D texture (width =
-   `8 * cascade_size`, 16 MB either way) and index with an x offset; the final packed
-   `occlusion_data` uses `R4G4B4A4_UNORM` views that WebGPU has no equivalent for,
-   so the consumer also needs integer sampling + manual nibble decode.
-2. **VoxelGI multi-instance** still degrades `voxel_gi_textures[8]` to element 0 on
-   WebGPU. Single-instance VoxelGI is now verified end-to-end (§4.2); multi-instance
-   needs the same per-index binding treatment SDFGI got.
-3. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
+1. **VoxelGI multi-instance** still degrades `voxel_gi_textures[8]` to element 0 on
+   WebGPU. Single-instance VoxelGI is verified end-to-end (§4.2); multi-instance needs
+   the same per-index binding treatment SDFGI got (the scene shader's
+   `voxel_gi_textures[8]`/`voxel_gi_octree_buffers[8]` arrays).
+2. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
    a synchronous (or deferred) CPU path for async-readback backends; pre-baked
    resources are the supported workflow (documented in `demos/gi_parity/README.md`).
-4. TPS demo re-verification, removal of the demo-level LightmapGI fallback, and
+3. TPS demo re-verification, removal of the demo-level LightmapGI fallback, and
    regenerating the patch stack from `/tmp/godot48-rc1`.
+4. Optional polish: SDFGI occlusion now renders a 64 MB packed volume on WebGPU
+   (32 MB natively); if memory matters, a packed `rgba8` layout with two 4-bit
+   values per channel plus a manual decode would halve it, at the cost of exact
+   parity with native's nibble interpolation.
 3. **Compute-pass usage guard** does not classify read-only storage textures as reads
    (`_note_compute_set_usage`); benign on Dawn (per-dispatch synchronization scopes are
    required by the WebGPU spec) but latent.
