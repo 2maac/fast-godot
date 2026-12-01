@@ -93151,7 +93151,7 @@ index 506190968ab..4fa4514405d 100644
  	virtual bool is_xr_enabled() const override { return RendererCompositor::is_xr_enabled(); }
  
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
-index 38540f43961..aee364f2136 100644
+index 38540f43961..b0be5f81f42 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 @@ -442,9 +442,20 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
@@ -93218,18 +93218,30 @@ index 38540f43961..aee364f2136 100644
  				buffers.base_fb = FramebufferCacheRD::get_singleton()->get_cache(buffers.base_texture); // TODO move this into bokeh_dof_raster, we can do this internally
  
  				// In stereo p_render_data->z_near and p_render_data->z_far can be offset for our combined frustum.
-@@ -871,7 +901,26 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
+@@ -871,7 +901,38 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
  				RID source_texture = rb->get_texture_slice(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"), v, 0);
  				RID dest_texture = texture_storage->render_target_get_rd_texture_slice(render_target, v);
  
 -				spatial_upscaler->process(rb, source_texture, dest_texture);
-+				// Both spatial upscalers write their destination as an RGBA16F storage
-+				// image. Render-target textures are often not usable for that (WebGPU
-+				// swap-chain textures are not storage-capable; native render targets
-+				// can be storage-capable but RGBA8), so upscale into a storage-capable
-+				// RGBA16F intermediate and blit that to the target.
++				// FSR 1 and the pmndrs spatial upscaler write their destination as an
++				// RGBA16F storage image. Render-target textures are often not usable for
++				// that (WebGPU swap-chain textures are not storage-capable; native render
++				// targets can be storage-capable but RGBA8), so upscale into a
++				// storage-capable RGBA16F intermediate and blit that to the target.
 +				RD::TextureFormat dest_format = RD::get_singleton()->texture_get_format(dest_texture);
-+				if (!(dest_format.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) || dest_format.format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT) {
++				bool needs_rgba16f_storage = !(dest_format.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) || dest_format.format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
++#ifdef METAL_ENABLED
++				// MetalFX is native only (the WebGPU/web build never creates it) and it
++				// writes the render target with its own encoder, in the format its scaler
++				// was created with. It must not be routed through the RGBA16F storage
++				// intermediate, which would be a format mismatch; keep it on the upstream
++				// direct-to-render-target path by exempting it here. The shared WebGPU
++				// path above is unchanged by this fix.
++				if (spatial_upscaler == mfx_spatial) {
++					needs_rgba16f_storage = false;
++				}
++#endif
++				if (needs_rgba16f_storage) {
 +					if (!rb->has_texture(SNAME("FSR"), SNAME("upscaled_output"))) {
 +						rb->create_texture(SNAME("FSR"), SNAME("upscaled_output"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT,
 +								RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT,
@@ -93246,7 +93258,7 @@ index 38540f43961..aee364f2136 100644
  			}
  		} else {
  			// If no spatial upscaler is set, we are using bilinear or nearest filtering for scaling.
-@@ -1167,6 +1216,9 @@ RD::DataFormat RendererSceneRenderRD::_render_buffers_get_preferred_color_format
+@@ -1167,6 +1228,9 @@ RD::DataFormat RendererSceneRenderRD::_render_buffers_get_preferred_color_format
  }
  
  bool RendererSceneRenderRD::_render_buffers_can_be_storage() {
@@ -93256,7 +93268,7 @@ index 38540f43961..aee364f2136 100644
  	return true;
  }
  
-@@ -1886,6 +1938,11 @@ void RendererSceneRenderRD::init() {
+@@ -1886,6 +1950,11 @@ void RendererSceneRenderRD::init() {
  	if (can_use_storage) {
  		fsr = memnew(RendererRD::FSR);
  	}
@@ -93268,7 +93280,7 @@ index 38540f43961..aee364f2136 100644
  #ifdef METAL_ENABLED
  	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
  #endif
-@@ -1903,6 +1960,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
+@@ -1903,6 +1972,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
  	memdelete(tone_mapper);
  	memdelete(vrs);
  	memdelete(fsr);
