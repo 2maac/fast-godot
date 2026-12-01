@@ -5,7 +5,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta and the 2026-12-02 SDFGI/VoxelGI parity work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 951,523 B, `0005` 6,565,679 B, `0007` 3,558,999 B, 1,815 changed paths covered by the 1,818-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta and the 2026-12-02 SDFGI/VoxelGI parity work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 951,946 B, `0005` 6,588,738 B, `0007` 3,558,999 B, 1,816 changed paths covered by the 1,819-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -685,4 +685,24 @@ Round-trip verification (2026-12-02): the bundle applies cleanly to a pristine
 layer with its `patches/layers/*.files` list reproduces all 8 patches
 **byte-identically**; and the applied tree is byte-identical to the
 `/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
+differences).
+
+## 2026-12-02 (round 7): VoxelGI multi-instance bindings
+
+WebGPU lowers shader descriptor arrays to a single binding, so `texture3D
+voxel_gi_textures[8]` (scene `scene_forward_gi_inc.glsl`, GI compute `gi.glsl`,
+volumetric fog `volumetric_fog_process.glsl`) silently made every runtime-indexed
+access read element 0. The bundle now carries a driver API trait
+(`API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED`, reported by the WebGPU driver only),
+`RenderingDevice::texture_binding_arrays_supported()`, a
+`VOXEL_GI_PER_INSTANCE_BINDINGS` shader variant with eight single bindings + switch
+helpers, and the matching four uniform-set sites (scene set with/without instances,
+GI `process_gi`, volumetric fog). The `0005` layer list also gained the previously
+unlisted `servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl`.
+
+Patch sizes: `0004` **951,946 B** (+423), `0005` **6,588,738 B** (+23,059); other
+layers unchanged. Round-trip verification repeated (2026-12-02): `tools/apply.sh`
+applies the bundle cleanly to a pristine `7c97c29779` worktree (`/tmp/verify-r7`),
+re-diffing every layer reproduces all 8 patches **byte-identically**, and the applied
+tree equals the `/tmp/godot48-rc1` build tree (rsync `--checksum` dry run: 0
 differences).

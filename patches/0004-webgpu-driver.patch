@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..675f4617867
+index 00000000000..167e6c67d62
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11391 @@
+@@ -0,0 +1,11397 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -13346,6 +13346,12 @@ index 00000000000..675f4617867
 +		// + frame-deferred async map (see ASYNC BUFFER READBACK section).
 +		case API_TRAIT_TEXTURE_GET_DATA_VIA_DRIVER: return 1;
 +		case API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER: return 1;
++		// WGSL has no sized binding arrays here (Chrome lacks the
++		// 'sized_binding_array' language feature), so the driver flattens
++		// `texture3D arr[N]` to a single binding and indexed accesses collapse to
++		// element 0. Renderers that actually index with a runtime value (VoxelGI
++		// instances, lightmap arrays) compile per-element bindings instead.
++		case API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED: return 1;
 +		// Skip transfer-worker path for layered Texture2DArray uploads; we
 +		// implement texture_initialize_direct_layered using wgpuQueueWriteTexture
 +		// directly (no GPU staging buffer, no command encoder, no barriers).

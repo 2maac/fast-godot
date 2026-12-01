@@ -297,17 +297,58 @@ with a deterministic fixed-camera TPS A/B (the bench spawns randomized
 player/robot positions, so an image/stats A/B of the level needs the demo's
 deterministic-capture variant); that is the remaining TPS item.
 
+## 4.5 Round-7: VoxelGI multi-instance on WebGPU
+
+VoxelGI's `scene_forward_gi_inc.glsl` / `gi.glsl` / `volumetric_fog_process.glsl`
+index `texture3D voxel_gi_textures[8]` with a runtime instance index. WebGPU lowers
+shader descriptor arrays to a single binding (no `sized_binding_array` in this
+Chrome), so **every instance silently sampled element 0** — the single-instance case
+was fine, but two or more probes rendered with the wrong probe data.
+
+Fix (only active on backends without descriptor arrays):
+
+- New driver API trait `API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED` (WebGPU returns
+  1; other drivers inherit 0 from the base optional-trait table) and
+  `RenderingDevice::texture_binding_arrays_supported()`.
+- When unsupported, the three shaders compile with
+  `VOXEL_GI_PER_INSTANCE_BINDINGS`: eight single `texture3D` bindings per array site
+  (scene set 1 bindings 40–47, GI compute set 0 bindings 60–67, volumetric fog set 0
+  bindings 40–47) and small switch helpers (`voxel_gi_cone_trace[_45]`,
+  `voxel_gi_texture_sample`) that pick the instance texture. Native keeps the arrays.
+- The four CPU uniform-set sites (Forward+ scene sets with/without instances, GI
+  `process_gi`, volumetric fog) bind either the array or the eight per-instance
+  textures.
+- `[GIPAR]` now dumps **every** VoxelGI instance texture (`voxelgi_texture_<i>`) so
+  multi-probe bakes can be compared.
+
+The comparison scene (`demos/gi_parity`) gained `voxelgi_probes=2`: a second
+`VoxelGI` node (7×5×7 m, subdiv 64) with its own baked resource
+(`voxelgi_baked2.res`, mean luminance 0.003 vs 0.396 for the main probe, so the two
+probes cannot be confused). Results (native Metal vs WebGPU, same baked resources):
+
+| object / metric | result |
+|---|---|
+| `voxelgi_texture_0` (64³ probe) hash | **identical** (`79486ec9ac01557b`) |
+| `voxelgi_texture_1` (128×64×128 probe) hash | **identical** (`6ce648a315f499e4`) |
+| single-probe rendered frame | max \|lum diff\| **0.000581** (same as before, no regression) |
+| dual-probe rendered frame | max \|lum diff\| **0.000581**, mean \|lum diff\| 0.000000, 0.000 % pixels > 0.01 |
+
+With the old flattened bindings the 128³ probe would have sampled the 64³ probe's
+near-black texture (mean 0.003 vs 0.396), so the pixel-identical dual-probe image is
+direct evidence that runtime instance selection now works on WebGPU.
+The SDFGI path was re-checked after the binding change: `[GIPAR]` light/aniso/probe
+values stay numerically equal to native and the frame differs by mean \|lum diff\|
+6.5e-4 (<1 % of pixels above 0.01; probe-history timing at the capture point, not a
+binding difference).
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
-1. **VoxelGI multi-instance** still degrades `voxel_gi_textures[8]` to element 0 on
-   WebGPU. Single-instance VoxelGI is verified end-to-end (§4.2); multi-instance needs
-   the same per-index binding treatment SDFGI got (the scene shader's
-   `voxel_gi_textures[8]`/`voxel_gi_octree_buffers[8]` arrays).
-2. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
+1. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
    a synchronous (or deferred) CPU path for async-readback backends; pre-baked
    resources are the supported workflow (documented in `demos/gi_parity/README.md`).
+   Multi-instance rendering itself is verified (§4.5).
 3. **TPS demo:** the demo-level `LightmapGI` fallback can be removed (SDFGI now
    runs on WebGPU at 60 fps with bit-identical SDF volumes); do it with a
    deterministic fixed-camera A/B of the level. Patch stack already regenerated

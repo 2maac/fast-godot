@@ -87,6 +87,11 @@ var voxel_gi: VoxelGI
 ## web comparison loads a resource baked natively instead.  Generate it with
 ##   ./run_native.sh voxelgi frames=2 force_bake=1 save_bake=1
 var voxelgi_data_path := "res://voxelgi_baked.res"
+## Optional second VoxelGI instance (different size/subdiv + its own bake) used to
+## exercise multi-instance rendering on both drivers.
+var voxelgi_data2_path := "res://voxelgi_baked2.res"
+var voxelgi_probes := 1
+var voxel_gi2: VoxelGI
 var save_bake := false
 var force_bake := false
 
@@ -174,6 +179,8 @@ func _apply_options() -> void:
 	tag = _opt_str("tag", "web" if OS.has_feature("web") else "native")
 	lights_mode = _opt_str("lights", "all").to_lower()
 	voxelgi_data_path = _opt_str("voxelgi_data", "res://voxelgi_baked.res")
+	voxelgi_data2_path = _opt_str("voxelgi_data2", "res://voxelgi_baked2.res")
+	voxelgi_probes = _opt_int("voxelgi_probes", 1)
 	save_bake = _opt_bool("save_bake", false)
 	force_bake = _opt_bool("force_bake", false)
 	if not (lights_mode in ["all", "sun", "omni", "emissive"]):
@@ -450,6 +457,19 @@ func _build_voxel_gi() -> void:
 	voxel_gi.visible = false
 	add_child(voxel_gi)
 
+	if voxelgi_probes >= 2:
+		# A second, independently baked probe (smaller volume, coarser subdiv) so a
+		# renderer that collapses the instance array to element 0 renders visibly
+		# different light from the real second probe.
+		voxel_gi2 = VoxelGI.new()
+		voxel_gi2.name = "VoxelGI2"
+		voxel_gi2.size = Vector3(7.0, 5.0, 7.0)
+		voxel_gi2.subdiv = VoxelGI.SUBDIV_64
+		voxel_gi2.position = Vector3(3.0, 2.5, -3.0)
+		voxel_gi2.data = VoxelGIData.new()
+		voxel_gi2.visible = false
+		add_child(voxel_gi2)
+
 
 func _add_box(node_name: String, size: Vector3, pos: Vector3, material: StandardMaterial3D) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
@@ -489,6 +509,8 @@ func _apply_gi_mode() -> void:
 	env.sdfgi_enabled = false
 	if is_instance_valid(voxel_gi):
 		voxel_gi.visible = false
+	if is_instance_valid(voxel_gi2):
+		voxel_gi2.visible = false
 
 	match gi_mode:
 		"sdfgi":
@@ -525,6 +547,13 @@ func _bake_voxelgi_now() -> void:
 			bake_ms = 0
 			print("[PARITY] voxelgi loaded baked resource path=%s bounds=%s octree_size=%s" % [
 				voxelgi_data_path, str(baked.get_bounds()), str(baked.get_octree_size())])
+			if voxelgi_probes >= 2 and is_instance_valid(voxel_gi2) and ResourceLoader.exists(voxelgi_data2_path):
+				var baked2: VoxelGIData = load(voxelgi_data2_path)
+				if baked2 != null:
+					voxel_gi2.data = baked2
+					voxel_gi2.visible = true
+					print("[PARITY] voxelgi2 loaded baked resource path=%s bounds=%s octree_size=%s" % [
+						voxelgi_data2_path, str(baked2.get_bounds()), str(baked2.get_octree_size())])
 			return
 
 	if OS.has_feature("web"):
@@ -555,6 +584,27 @@ func _bake_voxelgi_now() -> void:
 	if ok and save_bake:
 		var err := ResourceSaver.save(data, voxelgi_data_path)
 		print("[PARITY] voxelgi saved baked resource path=%s err=%d" % [voxelgi_data_path, err])
+
+	if voxelgi_probes >= 2 and is_instance_valid(voxel_gi2):
+		if force_bake:
+			var t1 := Time.get_ticks_msec()
+			voxel_gi2.bake()
+			var data2: VoxelGIData = voxel_gi2.get_probe_data()
+			var ok2 := data2 != null
+			voxel_gi2.visible = ok2
+			print("[PARITY] voxelgi2 bake END t_ms=%d duration_ms=%d ok=%s octree_size=%s" % [
+				Time.get_ticks_msec(), Time.get_ticks_msec() - t1, str(ok2),
+				str(data2.get_octree_size()) if ok2 else "n/a"])
+			if ok2 and save_bake:
+				var err2 := ResourceSaver.save(data2, voxelgi_data2_path)
+				print("[PARITY] voxelgi2 saved baked resource path=%s err=%d" % [voxelgi_data2_path, err2])
+		elif ResourceLoader.exists(voxelgi_data2_path):
+			var baked2: VoxelGIData = load(voxelgi_data2_path)
+			if baked2 != null:
+				voxel_gi2.data = baked2
+				voxel_gi2.visible = true
+				print("[PARITY] voxelgi2 loaded baked resource path=%s bounds=%s octree_size=%s" % [
+					voxelgi_data2_path, str(baked2.get_bounds()), str(baked2.get_octree_size())])
 
 
 # ---------------------------------------------------------------------------

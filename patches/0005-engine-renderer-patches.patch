@@ -92200,10 +92200,22 @@ index 9125301c431..d553569cec7 100644
  		just_allocated = true;
  	}
 diff --git a/servers/rendering/renderer_rd/environment/fog.cpp b/servers/rendering/renderer_rd/environment/fog.cpp
-index d55f5c4085a..b3ea306ea0f 100644
+index d55f5c4085a..6c2068a8af6 100644
 --- a/servers/rendering/renderer_rd/environment/fog.cpp
 +++ b/servers/rendering/renderer_rd/environment/fog.cpp
-@@ -908,15 +908,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+@@ -217,6 +217,11 @@ void Fog::init_fog_shader(uint32_t p_max_directional_lights, int p_roughness_lay
+ 
+ 	{
+ 		String defines = "#define SAMPLERS_BINDING_FIRST_INDEX " + itos(SAMPLERS_BINDING_FIRST_INDEX) + "\n";
++		if (!RD::get_singleton()->texture_binding_arrays_supported()) {
++			// No descriptor arrays on this backend: VoxelGI instances are bound one
++			// per element (bindings 40-47) instead of texture3D[8].
++			defines += "#define VOXEL_GI_PER_INSTANCE_BINDINGS\n";
++		}
+ 		// Initialize local fog shader
+ 		Vector<ShaderRD::VariantDefine> volumetric_fog_modes;
+ 		volumetric_fog_modes.push_back(ShaderRD::VariantDefine(VolumetricFogShader::SHADER_GROUP_BASE, "", false));
+@@ -908,15 +913,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
  			copy_uniforms.push_back(u);
  		}
  
@@ -92219,11 +92231,36 @@ index d55f5c4085a..b3ea306ea0f 100644
  		{
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+@@ -926,7 +922,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+ 			copy_uniforms.push_back(u);
+ 		}
+ 
+-		{
++		if (RD::get_singleton()->texture_binding_arrays_supported()) {
+ 			RD::Uniform u;
+ 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+ 			u.binding = 13;
+@@ -935,6 +931,15 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+ 			}
+ 			uniforms.push_back(u);
+ 			copy_uniforms.push_back(u);
++		} else {
++			for (int i = 0; i < RendererRD::GI::MAX_VOXEL_GI_INSTANCES; i++) {
++				RD::Uniform u;
++				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++				u.binding = 40 + i;
++				u.append_id(p_settings.rbgi->voxel_gi_textures[i]);
++				uniforms.push_back(u);
++				copy_uniforms.push_back(u);
++			}
+ 		}
+ 		{
+ 			RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.cpp b/servers/rendering/renderer_rd/environment/gi.cpp
-index 3130c766486..c8ba7df02d6 100644
+index 3130c766486..4d25a62634b 100644
 --- a/servers/rendering/renderer_rd/environment/gi.cpp
 +++ b/servers/rendering/renderer_rd/environment/gi.cpp
-@@ -40,10 +40,703 @@
+@@ -40,10 +40,710 @@
  #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
  #include "servers/rendering/rendering_server_globals.h"
  
@@ -92356,7 +92393,7 @@ index 3130c766486..c8ba7df02d6 100644
 +	}
 +	return s;
 +}
- 
++
 +// Decode the packed RGBE8985 light format used on native (see
 +// sdfgi_direct_light.glsl) into luminance so native's packed path and the
 +// WebGPU RGBA16F fallback can be compared as numbers.
@@ -92385,7 +92422,7 @@ index 3130c766486..c8ba7df02d6 100644
 +double _gipar_half(uint16_t p_h) {
 +	return double(Math::half_to_float(p_h));
 +}
-+
+ 
 +void _gipar_print_entry(const GIParittDumpEntry &p_entry, const Vector<uint8_t> &p_data) {
 +	const uint32_t voxels = p_entry.width * p_entry.height * p_entry.depth;
 +	if (voxels == 0 && !p_entry.is_buffer) {
@@ -92861,15 +92898,22 @@ index 3130c766486..c8ba7df02d6 100644
 +	_gipar_poll();
 +}
 +
-+// VoxelGI parity dump: the baked 3D light texture (RGBA8) plus the octree/data
-+// buffers the cone trace reads. Dumped once, on the first frame >= 60 that has a
-+// VoxelGI instance (the runtime bake has completed by then).
-+void _gipar_begin_voxelgi(GI::VoxelGIInstance *p_instance, const Vector3i &p_octree_size, RID p_octree_buffer, RID p_data_buffer, RID p_write_buffer) {
++// VoxelGI parity dump: for every instance, the baked 3D light texture (RGBA8 mip 0),
++// plus the octree/data/write buffers of the first instance. Dumped once, on the first
++// frame >= 60 that has a VoxelGI instance (the runtime bake has completed by then).
++void _gipar_begin_voxelgi(const Vector<RID> &p_instance_textures, const Vector<Vector3i> &p_octree_sizes, RID p_octree_buffer, RID p_data_buffer, RID p_write_buffer) {
 +	if (!_gipar_begin("voxelgi")) {
 +		return;
 +	}
-+	print_line("[GIPAR] params tag=voxelgi driver=" + String(RenderingServer::get_singleton()->get_current_rendering_driver_name()) + " octree=(" + itos(p_octree_size.x) + "," + itos(p_octree_size.y) + "," + itos(p_octree_size.z) + ")");
-+	_gipar_add(gipar_state, p_instance->texture, "voxelgi_texture", RD::DATA_FORMAT_R8G8B8A8_UNORM, GIPAR_RGBA8, p_octree_size.x, p_octree_size.y, p_octree_size.z);
++	String params_line = "[GIPAR] params tag=voxelgi driver=" + String(RenderingServer::get_singleton()->get_current_rendering_driver_name()) + " instances=" + itos(p_instance_textures.size());
++	for (int i = 0; i < p_instance_textures.size(); i++) {
++		params_line += " octree" + itos(i) + "=(" + itos(p_octree_sizes[i].x) + "," + itos(p_octree_sizes[i].y) + "," + itos(p_octree_sizes[i].z) + ")";
++	}
++	print_line(params_line);
++	for (int i = 0; i < p_instance_textures.size(); i++) {
++		String name = p_instance_textures.size() > 1 ? "voxelgi_texture_" + itos(i) : String("voxelgi_texture");
++		_gipar_add(gipar_state, p_instance_textures[i], name.utf8().get_data(), RD::DATA_FORMAT_R8G8B8A8_UNORM, GIPAR_RGBA8, p_octree_sizes[i].x, p_octree_sizes[i].y, p_octree_sizes[i].z);
++	}
 +	_gipar_add_buffer(gipar_state, p_octree_buffer, "voxelgi_octree_buffer", GIPAR_RAW, 0);
 +	_gipar_add_buffer(gipar_state, p_data_buffer, "voxelgi_data_buffer", GIPAR_RAW, 0);
 +	_gipar_add_buffer(gipar_state, p_write_buffer, "voxelgi_write_buffer", GIPAR_RAW, 0);
@@ -92928,7 +92972,7 @@ index 3130c766486..c8ba7df02d6 100644
  GI *GI::singleton = nullptr;
  
  ////////////////////////////////////////////////////////////////////////////////
-@@ -415,10 +1108,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -415,10 +1115,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
  
@@ -92942,7 +92986,7 @@ index 3130c766486..c8ba7df02d6 100644
  	y_scale_mode = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_y_scale(p_env);
  	static const float y_scale[3] = { 2.0, 1.5, 1.0 };
  	y_mult = y_scale[y_scale_mode];
-@@ -438,6 +1134,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -438,6 +1141,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	tf_sdf.texture_type = RD::TEXTURE_TYPE_3D;
  	tf_sdf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
  
@@ -92955,7 +92999,7 @@ index 3130c766486..c8ba7df02d6 100644
  	{
  		RD::TextureFormat tf_render = tf_sdf;
  		tf_render.format = RD::DATA_FORMAT_R16_UINT;
-@@ -449,14 +1151,31 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -449,14 +1158,31 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  
  		tf_render.format = RD::DATA_FORMAT_R8_UNORM; //at least its easy to visualize
  
@@ -92990,7 +93034,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  		tf_render.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
  		render_sdf[0] = create_clear_texture(tf_render, "SDFGI Render SDF 0");
-@@ -470,17 +1189,56 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -470,17 +1196,56 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		render_sdf_half[1] = create_clear_texture(tf_render, "SDFGI Render SDF Half 1");
  	}
  
@@ -93053,7 +93097,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  	RD::TextureFormat tf_aniso0 = tf_sdf;
  	tf_aniso0.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
-@@ -514,17 +1272,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -514,17 +1279,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		//octahedral lightprobes
  		RD::TextureFormat tf_octprobes = tf_probes;
  		tf_octprobes.array_layers = cascades.size() * 2;
@@ -93085,7 +93129,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  		//texture handling ambient data, to integrate with volumetric foc
  		RD::TextureFormat tf_ambient = tf_probes;
-@@ -540,7 +1304,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -540,7 +1311,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	cascades_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SDFGI::Cascade::UBO) * SDFGI::MAX_CASCADES);
  
  	occlusion_data = create_clear_texture(tf_occlusion, "SDFGI Occlusion Data");
@@ -93097,7 +93141,7 @@ index 3130c766486..c8ba7df02d6 100644
  		RD::TextureView tv;
  		tv.format_override = RD::DATA_FORMAT_R4G4B4A4_UNORM_PACK16;
  		occlusion_texture = RD::get_singleton()->texture_create_shared(tv, occlusion_data);
-@@ -556,7 +1323,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -556,7 +1330,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		cascade.light_aniso_0_tex = create_clear_texture(tf_aniso0, "SDFGI Cascade Light Aniso 0 Texture");
  		cascade.light_aniso_1_tex = create_clear_texture(tf_aniso1, "SDFGI Cascade Light Aniso 1 Texture");
  
@@ -93108,7 +93152,7 @@ index 3130c766486..c8ba7df02d6 100644
  			RD::TextureView tv;
  			tv.format_override = RD::DATA_FORMAT_E5B9G9R9_UFLOAT_PACK32;
  			cascade.light_tex = RD::get_singleton()->texture_create_shared(tv, cascade.light_data);
-@@ -589,7 +1358,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -589,7 +1365,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		cascade.solid_cell_buffer = RD::get_singleton()->storage_buffer_create(sizeof(SDFGI::Cascade::SolidCell) * solid_cell_count);
  		cascade.solid_cell_dispatch_buffer_storage = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>());
  		cascade.solid_cell_dispatch_buffer_call = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
@@ -93117,7 +93161,7 @@ index 3130c766486..c8ba7df02d6 100644
  		{
  			Vector<RD::Uniform> uniforms;
  			{
-@@ -606,7 +1375,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -606,7 +1382,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				u.append_id(render_albedo);
  				uniforms.push_back(u);
  			}
@@ -93126,7 +93170,7 @@ index 3130c766486..c8ba7df02d6 100644
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  				u.binding = 3;
-@@ -666,6 +1435,21 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -666,6 +1442,21 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				uniforms.push_back(u);
  			}
  
@@ -93148,7 +93192,7 @@ index 3130c766486..c8ba7df02d6 100644
  			cascade.sdf_store_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_STORE), 0);
  		}
  
-@@ -718,7 +1502,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -718,7 +1509,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		}
  		{
  			Vector<RD::Uniform> uniforms;
@@ -93157,7 +93201,7 @@ index 3130c766486..c8ba7df02d6 100644
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  				u.binding = 1;
-@@ -734,6 +1518,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -734,6 +1525,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				u.append_id(occlusion_data);
  				uniforms.push_back(u);
  			}
@@ -93171,7 +93215,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  			cascade.scroll_occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
  		}
-@@ -743,17 +1534,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -743,17 +1541,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	for (SDFGI::Cascade &cascade : cascades) {
  		Vector<RD::Uniform> uniforms;
  		{
@@ -93190,7 +93234,7 @@ index 3130c766486..c8ba7df02d6 100644
  		}
  		{
  			RD::Uniform u;
-@@ -968,7 +1749,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -968,7 +1756,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  			u.append_id(render_albedo);
  			uniforms.push_back(u);
  		}
@@ -93199,7 +93243,7 @@ index 3130c766486..c8ba7df02d6 100644
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  			u.binding = 2;
-@@ -984,6 +1765,22 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -984,6 +1772,22 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  			u.append_id(render_geom_facing);
  			uniforms.push_back(u);
  		}
@@ -93222,7 +93266,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  		occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
  	}
-@@ -994,56 +1791,16 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -994,56 +1798,16 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		Vector<RD::Uniform> uniforms;
  
  		{
@@ -93283,7 +93327,7 @@ index 3130c766486..c8ba7df02d6 100644
  		}
  		{
  			RD::Uniform u;
-@@ -1159,11 +1916,26 @@ GI::SDFGI::~SDFGI() {
+@@ -1159,11 +1923,26 @@ GI::SDFGI::~SDFGI() {
  	RD::get_singleton()->free_rid(render_sdf_half[0]);
  	RD::get_singleton()->free_rid(render_sdf_half[1]);
  
@@ -93311,7 +93355,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  	RD::get_singleton()->free_rid(lightprobe_data);
  	RD::get_singleton()->free_rid(lightprobe_history_scroll);
-@@ -1246,6 +2018,27 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
+@@ -1246,6 +2025,27 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
  			}
  		}
  	}
@@ -93339,7 +93383,7 @@ index 3130c766486..c8ba7df02d6 100644
  }
  
  void GI::SDFGI::update_light() {
-@@ -2053,7 +2846,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
+@@ -2053,7 +2853,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
  		}
  
  		if (idx > 0) {
@@ -93348,7 +93392,7 @@ index 3130c766486..c8ba7df02d6 100644
  		}
  
  		cascade_dynamic_light_count[i] = idx;
-@@ -2078,10 +2871,13 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+@@ -2078,10 +2878,13 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
  		RD::get_singleton()->texture_clear(render_emission, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(render_emission_aniso, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(render_geom_facing, Color(0, 0, 0, 0), 0, 1, 0, 1);
@@ -93363,7 +93407,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  	if (cascade_next != cascade) {
  		RD::get_singleton()->draw_command_begin_label("SDFGI Pre-Process Cascade");
-@@ -2389,6 +3185,34 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+@@ -2389,6 +3192,34 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
  		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_0_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_1_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
  
@@ -93398,7 +93442,7 @@ index 3130c766486..c8ba7df02d6 100644
  #if 0
  		Vector<uint8_t> data = RD::get_singleton()->texture_get_data(cascades[cascade].sdf, 0);
  		Ref<Image> img;
-@@ -2544,7 +3368,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
+@@ -2544,7 +3375,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
  			}
  
  			if (idx > 0) {
@@ -93407,7 +93451,7 @@ index 3130c766486..c8ba7df02d6 100644
  			}
  
  			light_count[i] = idx;
-@@ -2640,7 +3464,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
+@@ -2640,7 +3471,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
  			tf.texture_type = RD::TEXTURE_TYPE_3D;
  			tf.mipmaps = levels.size();
  
@@ -93416,7 +93460,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  			texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
  			RD::get_singleton()->set_resource_name(texture, "VoxelGI Instance Texture");
-@@ -3643,6 +4467,15 @@ void GI::init(SkyRD *p_sky) {
+@@ -3643,6 +4474,15 @@ void GI::init(SkyRD *p_sky) {
  		preprocess_modes.push_back("\n#define MODE_OCCLUSION\n");
  		preprocess_modes.push_back("\n#define MODE_STORE\n");
  		String defines = "\n#define OCCLUSION_SIZE " + itos(SDFGI::CASCADE_SIZE / SDFGI::PROBE_DIVISOR) + "\n";
@@ -93432,7 +93476,7 @@ index 3130c766486..c8ba7df02d6 100644
  		sdfgi_shader.preprocess.initialize(preprocess_modes, defines);
  		sdfgi_shader.preprocess_shader = sdfgi_shader.preprocess.version_create();
  		for (int i = 0; i < SDFGIShader::PRE_PROCESS_MAX; i++) {
-@@ -3653,6 +4486,9 @@ void GI::init(SkyRD *p_sky) {
+@@ -3653,6 +4493,9 @@ void GI::init(SkyRD *p_sky) {
  	{
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
@@ -93442,7 +93486,7 @@ index 3130c766486..c8ba7df02d6 100644
  
  		Vector<String> direct_light_modes;
  		direct_light_modes.push_back("\n#define MODE_PROCESS_STATIC\n");
-@@ -3668,6 +4504,9 @@ void GI::init(SkyRD *p_sky) {
+@@ -3668,6 +4511,9 @@ void GI::init(SkyRD *p_sky) {
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
  		defines += "\n#define SH_SIZE " + itos(SDFGI::SH_SIZE) + "\n";
@@ -93452,7 +93496,19 @@ index 3130c766486..c8ba7df02d6 100644
  		if (p_sky->sky_use_octmap_array) {
  			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
  		}
-@@ -3977,6 +4816,24 @@ void GI::RenderBuffersGI::free_data() {
+@@ -3714,6 +4560,11 @@ void GI::init(SkyRD *p_sky) {
+ 	{
+ 		//calculate tables
+ 		String defines = "\n#define SDFGI_OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
++		if (!RD::get_singleton()->texture_binding_arrays_supported()) {
++			// No descriptor arrays on this backend: VoxelGI instances are bound one
++			// per element (see gi.glsl / _setup_voxel_gi_textures).
++			defines += "\n#define VOXEL_GI_PER_INSTANCE_BINDINGS\n";
++		}
+ 
+ 		Vector<ShaderRD::VariantDefine> variants;
+ 		for (uint32_t vrs = 0; vrs < 2; vrs++) {
+@@ -3977,6 +4828,42 @@ void GI::RenderBuffersGI::free_data() {
  
  void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances) {
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -93462,14 +93518,32 @@ index 3130c766486..c8ba7df02d6 100644
 +	// have been submitted, so the WebGPU frame-deferred readback sees them.
 +	if (_gipar_enabled()) {
 +		if (!gipar_voxelgi_done && RSG::rasterizer->get_frame_number() >= 60 && p_voxel_gi_instances.size() > 0) {
-+			RID instance_rid = p_voxel_gi_instances[0];
-+			VoxelGIInstance *instance = voxel_gi_instance_owner.get_or_null(instance_rid);
-+			if (instance != nullptr && instance->texture.is_valid()) {
-+				Vector3i octree_size = voxel_gi_get_octree_size(instance->probe);
-+				if (octree_size != Vector3i()) {
-+					gipar_voxelgi_done = true;
-+					_gipar_begin_voxelgi(instance, octree_size, voxel_gi_get_octree_buffer(instance->probe), voxel_gi_get_data_buffer(instance->probe), instance->write_buffer);
++			Vector<RID> instance_textures;
++			Vector<Vector3i> octree_sizes;
++			RID first_octree_buffer;
++			RID first_data_buffer;
++			RID first_write_buffer;
++			for (uint32_t i = 0; i < p_voxel_gi_instances.size(); i++) {
++				RID instance_rid = p_voxel_gi_instances[i];
++				VoxelGIInstance *instance = voxel_gi_instance_owner.get_or_null(instance_rid);
++				if (instance == nullptr || !instance->texture.is_valid()) {
++					continue;
 +				}
++				Vector3i octree_size = voxel_gi_get_octree_size(instance->probe);
++				if (octree_size == Vector3i()) {
++					continue;
++				}
++				if (instance_textures.is_empty()) {
++					first_octree_buffer = voxel_gi_get_octree_buffer(instance->probe);
++					first_data_buffer = voxel_gi_get_data_buffer(instance->probe);
++					first_write_buffer = instance->write_buffer;
++				}
++				instance_textures.push_back(instance->texture);
++				octree_sizes.push_back(octree_size);
++			}
++			if (!instance_textures.is_empty()) {
++				gipar_voxelgi_done = true;
++				_gipar_begin_voxelgi(instance_textures, octree_sizes, first_octree_buffer, first_data_buffer, first_write_buffer);
 +			}
 +		}
 +		_gipar_poll();
@@ -93477,7 +93551,7 @@ index 3130c766486..c8ba7df02d6 100644
  	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
  
  	ERR_FAIL_COND_MSG(p_view_count > 2, "Maximum of 2 views supported for Processing GI.");
-@@ -4099,57 +4956,25 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4099,57 +4986,25 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  		// setup our uniform set
  		if (rbgi->uniform_set[v].is_null() || !RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
  			Vector<RD::Uniform> uniforms;
@@ -93551,7 +93625,7 @@ index 3130c766486..c8ba7df02d6 100644
  			}
  			{
  				RD::Uniform u;
-@@ -4221,7 +5046,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4221,7 +5076,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
  				u.binding = 14;
@@ -93560,6 +93634,30 @@ index 3130c766486..c8ba7df02d6 100644
  				u.append_id(buffer);
  				uniforms.push_back(u);
  			}
+@@ -4239,7 +5094,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+ 				u.append_id(rbgi->get_voxel_gi_buffer());
+ 				uniforms.push_back(u);
+ 			}
+-			{
++			if (RD::get_singleton()->texture_binding_arrays_supported()) {
+ 				RD::Uniform u;
+ 				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+ 				u.binding = 17;
+@@ -4247,6 +5102,14 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+ 					u.append_id(rbgi->voxel_gi_textures[i]);
+ 				}
+ 				uniforms.push_back(u);
++			} else {
++				for (int i = 0; i < MAX_VOXEL_GI_INSTANCES; i++) {
++					RD::Uniform u;
++					u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++					u.binding = 60 + i;
++					u.append_id(rbgi->voxel_gi_textures[i]);
++					uniforms.push_back(u);
++				}
+ 			}
+ 			{
+ 				RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.h b/servers/rendering/renderer_rd/environment/gi.h
 index 496e7ac3594..7245220164e 100644
 --- a/servers/rendering/renderer_rd/environment/gi.h
@@ -93632,7 +93730,7 @@ index 496e7ac3594..7245220164e 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..b5e3f1bfd09 100644
+index 028f18de6bc..5752f3705b1 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -30,7 +30,10 @@
@@ -93953,7 +94051,56 @@ index 028f18de6bc..b5e3f1bfd09 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -3894,7 +4096,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3612,23 +3814,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+ 		uniforms.push_back(u);
+ 	}
+ 	{
+-		RD::Uniform u;
+-		u.binding = 8;
+-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+ 		RID default_tex = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
++		LocalVector<RID> instance_textures;
+ 		for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
++			RID tex = default_tex;
+ 			if (p_render_data && i < (int)p_render_data->voxel_gi_instances->size()) {
+-				RID tex = gi.voxel_gi_instance_get_texture((*p_render_data->voxel_gi_instances)[i]);
+-				if (!tex.is_valid()) {
+-					tex = default_tex;
++				RID instance_tex = gi.voxel_gi_instance_get_texture((*p_render_data->voxel_gi_instances)[i]);
++				if (instance_tex.is_valid()) {
++					tex = instance_tex;
+ 				}
+-				u.append_id(tex);
+-			} else {
+-				u.append_id(default_tex);
+ 			}
++			instance_textures.push_back(tex);
+ 		}
+ 
+-		uniforms.push_back(u);
++		if (RD::get_singleton()->texture_binding_arrays_supported()) {
++			RD::Uniform u;
++			u.binding = 8;
++			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++			for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
++				u.append_id(instance_textures[i]);
++			}
++			uniforms.push_back(u);
++		} else {
++			// No descriptor arrays on this backend (WebGPU): one binding per instance,
++			// matching VOXEL_GI_PER_INSTANCE_BINDINGS in the scene shaders.
++			for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
++				RD::Uniform u;
++				u.binding = 40 + i;
++				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++				u.append_id(instance_textures[i]);
++				uniforms.push_back(u);
++			}
++		}
+ 	}
+ 
+ 	{
+@@ -3894,7 +4111,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
  }
  
@@ -93962,7 +94109,40 @@ index 028f18de6bc..b5e3f1bfd09 100644
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	thread_local LocalVector<RD::Uniform> uniforms;
  	uniforms.clear();
-@@ -4090,10 +4292,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -3983,16 +4200,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+ 
+ 	{
+ 		// No VoxelGIs
+-		RD::Uniform u;
+-		u.binding = 8;
+-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-
+ 		RID default_tex = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
+-		for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
+-			u.append_id(default_tex);
++		if (RD::get_singleton()->texture_binding_arrays_supported()) {
++			RD::Uniform u;
++			u.binding = 8;
++			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++			for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
++				u.append_id(default_tex);
++			}
++			uniforms.push_back(u);
++		} else {
++			for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
++				RD::Uniform u;
++				u.binding = 40 + i;
++				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++				u.append_id(default_tex);
++				uniforms.push_back(u);
++			}
+ 		}
+-
+-		uniforms.push_back(u);
+ 	}
+ 
+ 	{
+@@ -4090,10 +4315,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  		uniforms.push_back(u);
  	}
  	{
@@ -93985,7 +94165,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  		uniforms.push_back(u);
  	}
  	{
-@@ -4190,7 +4401,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
+@@ -4190,7 +4424,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
  	static const uint32_t history_frames_to_converge[RSE::ENV_SDFGI_CONVERGE_MAX] = { 5, 10, 15, 20, 25, 30 };
  	uint32_t requested_history_size = history_frames_to_converge[gi.sdfgi_frames_to_converge];
  
@@ -93994,7 +94174,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  		//configuration changed, erase
  		sdfgi.unref();
  		rb->set_custom_data(RB_SCOPE_SDFGI, sdfgi);
-@@ -4650,6 +4861,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4884,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -94015,7 +94195,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +5129,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5152,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -94039,7 +94219,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,7 +5460,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,7 +5483,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -94131,7 +94311,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  	singleton = this;
  
  	/* SCENE SHADER */
-@@ -5297,6 +5608,28 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5631,34 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -94147,6 +94327,12 @@ index 028f18de6bc..b5e3f1bfd09 100644
 +			String force_no_atomics = OS::get_singleton()->get_environment("FAST_GI_FORCE_NO_IMAGE_ATOMICS");
 +			const bool no_image_atomics = !RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) ||
 +					(!force_no_atomics.is_empty() && force_no_atomics != "0");
++			if (!RD::get_singleton()->texture_binding_arrays_supported()) {
++				// WebGPU lowers descriptor arrays to a single binding (every indexed
++				// access then reads element 0). VoxelGI instances are therefore bound
++				// one texture per instance (bindings 40-47) with switch helpers.
++				defines += "\n#define VOXEL_GI_PER_INSTANCE_BINDINGS\n";
++			}
 +			if (no_image_atomics) {
 +				defines += "\n#define NO_IMAGE_ATOMICS\n";
 +				// The SDF voxelization must OR geometry-facing bits per voxel. WebGPU
@@ -94160,7 +94346,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5388,6 +5721,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5388,6 +5750,17 @@ RenderForwardClustered::RenderForwardClustered() {
  
  	taa = memnew(RendererRD::TAA);
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
@@ -94178,7 +94364,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-@@ -5411,6 +5755,11 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,6 +5784,11 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -94190,7 +94376,7 @@ index 028f18de6bc..b5e3f1bfd09 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_effect) {
  		memdelete(mfx_temporal_effect);
-@@ -5460,4 +5809,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5838,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -95249,7 +95435,7 @@ index 94bc126d91b..0887503f513 100644
  layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D output_buffer;
  
 diff --git a/servers/rendering/renderer_rd/shaders/environment/gi.glsl b/servers/rendering/renderer_rd/shaders/environment/gi.glsl
-index 7ec95668e7c..9ec44ae6b7c 100644
+index 7ec95668e7c..c7b14df2d86 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/gi.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/gi.glsl
 @@ -22,15 +22,58 @@ layout(constant_id = 2) const bool sc_use_vrs = false;
@@ -95315,7 +95501,28 @@ index 7ec95668e7c..9ec44ae6b7c 100644
  struct ProbeCascadeData {
  	vec3 position;
  	float to_probe;
-@@ -412,11 +455,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
+@@ -99,7 +142,20 @@ layout(set = 0, binding = 16, std140) uniform VoxelGIs {
+ }
+ voxel_gi_instances;
+ 
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++// WebGPU has no descriptor arrays: one binding per VoxelGI instance (see the
++// helpers below the cone-trace functions).
++layout(set = 0, binding = 60) uniform texture3D voxel_gi_texture_0;
++layout(set = 0, binding = 61) uniform texture3D voxel_gi_texture_1;
++layout(set = 0, binding = 62) uniform texture3D voxel_gi_texture_2;
++layout(set = 0, binding = 63) uniform texture3D voxel_gi_texture_3;
++layout(set = 0, binding = 64) uniform texture3D voxel_gi_texture_4;
++layout(set = 0, binding = 65) uniform texture3D voxel_gi_texture_5;
++layout(set = 0, binding = 66) uniform texture3D voxel_gi_texture_6;
++layout(set = 0, binding = 67) uniform texture3D voxel_gi_texture_7;
++#else
+ layout(set = 0, binding = 17) uniform texture3D voxel_gi_textures[MAX_VOXEL_GI_INSTANCES];
++#endif
+ 
+ layout(set = 0, binding = 18, std140) uniform SceneData {
+ 	mat4x4 inv_projection[2];
+@@ -412,11 +468,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
  					vec3 pos = ray_pos - sdfgi.cascades[i].position;
  					pos *= sdfgi.cascades[i].to_cell * pos_to_uvw;
  
@@ -95329,7 +95536,7 @@ index 7ec95668e7c..9ec44ae6b7c 100644
  						hit_light.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
  						hit_light.a = clamp(1.0 - (fdistance / softness), 0.0, 1.0);
  						hit_light.rgb *= hit_light.a;
-@@ -428,11 +471,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
+@@ -428,11 +484,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
  						pos = ray_pos - sdfgi.cascades[next_i].position;
  						pos *= sdfgi.cascades[next_i].to_cell * pos_to_uvw;
  
@@ -95343,7 +95550,80 @@ index 7ec95668e7c..9ec44ae6b7c 100644
  							hit_light2.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
  							hit_light2.a = clamp(1.0 - (fdistance2 / softness), 0.0, 1.0);
  							hit_light2.rgb *= hit_light2.a;
-@@ -675,6 +718,9 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
+@@ -530,6 +586,45 @@ vec4 voxel_cone_trace_45_degrees(texture3D probe, vec3 cell_size, vec3 pos, vec3
+ 	return color;
+ }
+ 
++// Runtime-selected VoxelGI instance cone trace (see the binding note above).
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++vec4 voxel_gi_cone_trace(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	switch (index) {
++		case 0: return voxel_cone_trace(voxel_gi_texture_0, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 1: return voxel_cone_trace(voxel_gi_texture_1, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 2: return voxel_cone_trace(voxel_gi_texture_2, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 3: return voxel_cone_trace(voxel_gi_texture_3, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 4: return voxel_cone_trace(voxel_gi_texture_4, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 5: return voxel_cone_trace(voxel_gi_texture_5, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 6: return voxel_cone_trace(voxel_gi_texture_6, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 7: return voxel_cone_trace(voxel_gi_texture_7, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 voxel_gi_cone_trace_45(uint index, vec3 cell_size, vec3 pos, vec3 direction, float max_distance, float p_bias) {
++	switch (index) {
++		case 0: return voxel_cone_trace_45_degrees(voxel_gi_texture_0, cell_size, pos, direction, max_distance, p_bias);
++		case 1: return voxel_cone_trace_45_degrees(voxel_gi_texture_1, cell_size, pos, direction, max_distance, p_bias);
++		case 2: return voxel_cone_trace_45_degrees(voxel_gi_texture_2, cell_size, pos, direction, max_distance, p_bias);
++		case 3: return voxel_cone_trace_45_degrees(voxel_gi_texture_3, cell_size, pos, direction, max_distance, p_bias);
++		case 4: return voxel_cone_trace_45_degrees(voxel_gi_texture_4, cell_size, pos, direction, max_distance, p_bias);
++		case 5: return voxel_cone_trace_45_degrees(voxel_gi_texture_5, cell_size, pos, direction, max_distance, p_bias);
++		case 6: return voxel_cone_trace_45_degrees(voxel_gi_texture_6, cell_size, pos, direction, max_distance, p_bias);
++		case 7: return voxel_cone_trace_45_degrees(voxel_gi_texture_7, cell_size, pos, direction, max_distance, p_bias);
++		default: return vec4(0.0);
++	}
++}
++#else
++vec4 voxel_gi_cone_trace(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	return voxel_cone_trace(voxel_gi_textures[index], cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++}
++
++vec4 voxel_gi_cone_trace_45(uint index, vec3 cell_size, vec3 pos, vec3 direction, float max_distance, float p_bias) {
++	return voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, pos, direction, max_distance, p_bias);
++}
++#endif
++
+ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3 normal_xform, float roughness, inout vec4 out_spec, inout vec4 out_diff, inout float out_blend) {
+ 	position = (voxel_gi_instances.data[index].xform * vec4(position, 1.0)).xyz;
+ 	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
+@@ -570,7 +665,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
+ 
+ 		for (uint i = 0; i < cone_dir_count; i++) {
+ 			vec3 dir = normalize(dir_xform * cone_dirs[i]);
+-			light += cone_weights[i] * voxel_cone_trace(voxel_gi_textures[index], cell_size, position, dir, cone_angle_tan, max_distance, voxel_gi_instances.data[index].bias);
++			light += cone_weights[i] * voxel_gi_cone_trace(index, cell_size, position, dir, cone_angle_tan, max_distance, voxel_gi_instances.data[index].bias);
+ 		}
+ 	} else {
+ 		const uint cone_dir_count = 4;
+@@ -583,7 +678,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
+ 		float cone_weights[cone_dir_count] = float[](0.25, 0.25, 0.25, 0.25);
+ 		for (int i = 0; i < cone_dir_count; i++) {
+ 			vec3 dir = normalize(dir_xform * cone_dirs[i]);
+-			light += cone_weights[i] * voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, position, dir, max_distance, voxel_gi_instances.data[index].bias);
++			light += cone_weights[i] * voxel_gi_cone_trace_45(index, cell_size, position, dir, max_distance, voxel_gi_instances.data[index].bias);
+ 		}
+ 	}
+ 
+@@ -595,7 +690,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
+ 	out_diff += light * blend;
+ 
+ 	//radiance
+-	vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
++	vec4 irr_light = voxel_gi_cone_trace(index, cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
+ 	irr_light.rgb *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
+ 	if (!voxel_gi_instances.data[index].blend_ambient) {
+ 		irr_light.a = 1.0;
+@@ -675,6 +770,9 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
  }
  
  void main() {
@@ -95647,15 +95927,17 @@ index afd2db0e12b..7ee73f66bc0 100644
 +#endif
  }
 diff --git a/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl b/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
-index cb4c6637a18..575f03e5c0b 100644
+index cb4c6637a18..b0950129543 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
-@@ -54,8 +54,31 @@ uvec4 group_load(ivec3 p_pos) {
+@@ -54,8 +54,33 @@ uvec4 group_load(ivec3 p_pos) {
  #ifdef MODE_OCCLUSION
  
  layout(r16ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_color;
 +#ifndef SDFGI_OCCLUSION_SSBO
  layout(r8, set = 0, binding = 2) uniform restrict image3D dst_occlusion[8];
++#define OCC_LOAD(p_pos) imageLoad(dst_occlusion[params.occlusion_index], p_pos).r
++#define OCC_STORE(p_pos, p_value) imageStore(dst_occlusion[params.occlusion_index], p_pos, vec4(p_value))
 +#else
 +#ifdef SDFGI_OCCLUSION_SSBO
 +// WebGPU cannot bind storage-image arrays and its storage-texture read modes are
@@ -95682,7 +95964,7 @@ index cb4c6637a18..575f03e5c0b 100644
  
  const uvec2 group_size_offset[11] = uvec2[](uvec2(1, 0), uvec2(3, 1), uvec2(6, 4), uvec2(10, 10), uvec2(15, 20), uvec2(21, 35), uvec2(28, 56), uvec2(36, 84), uvec2(42, 120), uvec2(46, 162), uvec2(48, 208));
  const uint group_pos[256] = uint[](0,
-@@ -84,13 +107,41 @@ uint get_facing(ivec3 p_pos) {
+@@ -84,13 +109,41 @@ uint get_facing(ivec3 p_pos) {
  
  layout(rgba8ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_positions;
  layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_albedo;
@@ -95724,7 +96006,7 @@ index cb4c6637a18..575f03e5c0b 100644
  
  layout(set = 0, binding = 10, std430) restrict buffer DispatchData {
  	uint x;
-@@ -150,8 +201,22 @@ src_process_voxels;
+@@ -150,8 +203,22 @@ src_process_voxels;
  
  #ifdef MODE_SCROLL_OCCLUSION
  
@@ -95747,7 +96029,7 @@ index cb4c6637a18..575f03e5c0b 100644
  
  #endif
  
-@@ -170,6 +235,41 @@ layout(push_constant, std430) uniform Params {
+@@ -170,6 +237,41 @@ layout(push_constant, std430) uniform Params {
  }
  params;
  
@@ -95789,7 +96071,7 @@ index cb4c6637a18..575f03e5c0b 100644
  void main() {
  #ifdef MODE_SCROLL
  
-@@ -211,6 +311,22 @@ void main() {
+@@ -211,6 +313,22 @@ void main() {
  	ivec3 write_pos = pos + max(ivec3(0), params.scroll);
  
  	read_pos.z += params.cascade * params.grid_size;
@@ -95812,7 +96094,7 @@ index cb4c6637a18..575f03e5c0b 100644
  	uint occlusion = imageLoad(src_occlusion, read_pos).r;
  	read_pos.x += params.grid_size;
  	occlusion |= imageLoad(src_occlusion, read_pos).r << 16;
-@@ -221,6 +337,7 @@ void main() {
+@@ -221,6 +339,7 @@ void main() {
  		float o = float((occlusion >> occlusion_shift[i]) & 0xF) / 15.0;
  		imageStore(dst_occlusion[i], write_pos, vec4(o));
  	}
@@ -95820,7 +96102,7 @@ index cb4c6637a18..575f03e5c0b 100644
  
  #endif
  
-@@ -518,6 +635,11 @@ void main() {
+@@ -518,6 +637,11 @@ void main() {
  				ivec3 foffset = region_offset + offset + ivec3(j, 0, 0);
  				if (all(greaterThanEqual(foffset, ivec3(0))) && all(lessThan(foffset, ivec3(params.grid_size)))) {
  					uint f = imageLoad(src_facing, foffset).r;
@@ -95832,7 +96114,7 @@ index cb4c6637a18..575f03e5c0b 100644
  					facing_pack |= f << (j * 8);
  				}
  			}
-@@ -609,7 +731,7 @@ void main() {
+@@ -609,7 +733,7 @@ void main() {
  							uint facing_x = get_facing(read_x - region_offset);
  							if (facing_x == 0) {
  								if (all(greaterThanEqual(read_x, ivec3(0))) && all(lessThan(read_x, ivec3(params.grid_size)))) {
@@ -95841,7 +96123,7 @@ index cb4c6637a18..575f03e5c0b 100644
  									avg += 1.0;
  								}
  							} else {
-@@ -621,7 +743,7 @@ void main() {
+@@ -621,7 +745,7 @@ void main() {
  							uint facing_y = get_facing(read_y - region_offset);
  							if (facing_y == 0) {
  								if (all(greaterThanEqual(read_y, ivec3(0))) && all(lessThan(read_y, ivec3(params.grid_size)))) {
@@ -95850,7 +96132,7 @@ index cb4c6637a18..575f03e5c0b 100644
  									avg += 1.0;
  								}
  							} else {
-@@ -633,7 +755,7 @@ void main() {
+@@ -633,7 +757,7 @@ void main() {
  							uint facing_z = get_facing(read_z - region_offset);
  							if (facing_z == 0) {
  								if (all(greaterThanEqual(read_z, ivec3(0))) && all(lessThan(read_z, ivec3(params.grid_size)))) {
@@ -95859,7 +96141,7 @@ index cb4c6637a18..575f03e5c0b 100644
  									avg += 1.0;
  								}
  							} else {
-@@ -647,7 +769,7 @@ void main() {
+@@ -647,7 +771,7 @@ void main() {
  							}
  						}
  
@@ -95868,7 +96150,7 @@ index cb4c6637a18..575f03e5c0b 100644
  					}
  				}
  			}
-@@ -700,7 +822,7 @@ void main() {
+@@ -700,7 +824,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95877,7 +96159,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -712,7 +834,7 @@ void main() {
+@@ -712,7 +836,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95886,7 +96168,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -724,7 +846,7 @@ void main() {
+@@ -724,7 +848,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95895,7 +96177,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -738,7 +860,7 @@ void main() {
+@@ -738,7 +862,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95904,7 +96186,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -750,7 +872,7 @@ void main() {
+@@ -750,7 +874,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95913,7 +96195,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -762,7 +884,7 @@ void main() {
+@@ -762,7 +886,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95922,7 +96204,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -776,7 +898,7 @@ void main() {
+@@ -776,7 +900,7 @@ void main() {
  						if (f == 0) {
  							read_offset += region_offset;
  							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
@@ -95931,7 +96213,7 @@ index cb4c6637a18..575f03e5c0b 100644
  								avg += 1.0;
  							}
  						}
-@@ -786,7 +908,7 @@ void main() {
+@@ -786,7 +910,7 @@ void main() {
  						occ /= avg;
  					}
  
@@ -95940,7 +96222,7 @@ index cb4c6637a18..575f03e5c0b 100644
  				}
  			}
  		}
-@@ -920,9 +1042,9 @@ void main() {
+@@ -920,9 +1044,9 @@ void main() {
  				}
  
  				if (occlude_total > 0.0) {
@@ -95952,7 +96234,7 @@ index cb4c6637a18..575f03e5c0b 100644
  				}
  			}
  		}
-@@ -968,7 +1090,21 @@ void main() {
+@@ -968,7 +1092,21 @@ void main() {
  	imageStore(dst_sdf, pos, vec4(d));
  
  	// STORE OCCLUSION
@@ -95975,7 +96257,7 @@ index cb4c6637a18..575f03e5c0b 100644
  	uint occlusion = 0;
  	const uint occlusion_shift[8] = uint[](12, 8, 4, 0, 28, 24, 20, 16);
  	for (int i = 0; i < 8; i++) {
-@@ -982,6 +1118,7 @@ void main() {
+@@ -982,6 +1120,7 @@ void main() {
  		occ_pos.x += params.grid_size;
  		imageStore(dst_occlusion, occ_pos, uvec4(occlusion >> 16));
  	}
@@ -95983,7 +96265,7 @@ index cb4c6637a18..575f03e5c0b 100644
  
  	// STORE POSITIONS
  
-@@ -1020,6 +1157,13 @@ void main() {
+@@ -1020,6 +1159,13 @@ void main() {
  
  		uint rgb = imageLoad(src_albedo, pos).r;
  		uint facing = imageLoad(src_facing, pos).r;
@@ -95998,7 +96280,7 @@ index cb4c6637a18..575f03e5c0b 100644
  		store_positions[index].albedo = rgb >> 1; //store as it comes (555) to avoid precision loss (and move away the alpha bit)
  		store_positions[index].albedo |= (facing & 0x3F) << 15; // store facing in bits 15-21
 diff --git a/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl b/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
-index f102bce9a8b..94f6dc6d46e 100644
+index f102bce9a8b..997361a0301 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
 @@ -73,8 +73,6 @@ layout(rgba16f, set = 0, binding = 9) uniform restrict readonly image3D source_m
@@ -96010,6 +96292,56 @@ index f102bce9a8b..94f6dc6d46e 100644
  #define MAX_VOXEL_GI_INSTANCES 8
  
  struct VoxelGIData {
+@@ -97,10 +95,40 @@ layout(set = 0, binding = 12, std140) uniform VoxelGIs {
+ }
+ voxel_gi_instances;
+ 
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++// WebGPU has no descriptor arrays: one binding per VoxelGI instance.
++layout(set = 0, binding = 40) uniform texture3D voxel_gi_texture_0;
++layout(set = 0, binding = 41) uniform texture3D voxel_gi_texture_1;
++layout(set = 0, binding = 42) uniform texture3D voxel_gi_texture_2;
++layout(set = 0, binding = 43) uniform texture3D voxel_gi_texture_3;
++layout(set = 0, binding = 44) uniform texture3D voxel_gi_texture_4;
++layout(set = 0, binding = 45) uniform texture3D voxel_gi_texture_5;
++layout(set = 0, binding = 46) uniform texture3D voxel_gi_texture_6;
++layout(set = 0, binding = 47) uniform texture3D voxel_gi_texture_7;
++#else
+ layout(set = 0, binding = 13) uniform texture3D voxel_gi_textures[MAX_VOXEL_GI_INSTANCES];
++#endif
+ 
+ layout(set = 0, binding = 14) uniform sampler linear_sampler_with_mipmaps;
+ 
++vec4 voxel_gi_texture_sample(uint index, vec3 uvw, float lod) {
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++	switch (index) {
++		case 0: return textureLod(sampler3D(voxel_gi_texture_0, linear_sampler_with_mipmaps), uvw, lod);
++		case 1: return textureLod(sampler3D(voxel_gi_texture_1, linear_sampler_with_mipmaps), uvw, lod);
++		case 2: return textureLod(sampler3D(voxel_gi_texture_2, linear_sampler_with_mipmaps), uvw, lod);
++		case 3: return textureLod(sampler3D(voxel_gi_texture_3, linear_sampler_with_mipmaps), uvw, lod);
++		case 4: return textureLod(sampler3D(voxel_gi_texture_4, linear_sampler_with_mipmaps), uvw, lod);
++		case 5: return textureLod(sampler3D(voxel_gi_texture_5, linear_sampler_with_mipmaps), uvw, lod);
++		case 6: return textureLod(sampler3D(voxel_gi_texture_6, linear_sampler_with_mipmaps), uvw, lod);
++		case 7: return textureLod(sampler3D(voxel_gi_texture_7, linear_sampler_with_mipmaps), uvw, lod);
++		default: return vec4(0.0);
++	}
++#else
++	return textureLod(sampler3D(voxel_gi_textures[index], linear_sampler_with_mipmaps), uvw, lod);
++#endif
++}
++
+ #ifdef ENABLE_SDFGI
+ 
+ // SDFGI Integration on set 1
+@@ -710,7 +738,7 @@ void main() {
+ 
+ 				vec4 light = vec4(0.0);
+ 				for (uint j = 0; j < voxel_gi_instances.data[i].mipmaps; j++) {
+-					vec4 slight = textureLod(sampler3D(voxel_gi_textures[i], linear_sampler_with_mipmaps), position, float(j));
++					vec4 slight = voxel_gi_texture_sample(i, position, float(j));
+ 					float a = (1.0 - light.a);
+ 					light += a * slight;
+ 				}
 diff --git a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
 index de1cb92e51e..05387f6a574 100644
 --- a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
@@ -96099,7 +96431,7 @@ index de1cb92e51e..05387f6a574 100644
  
  #endif
 diff --git a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
-index 807b2fb9710..93e89889874 100644
+index 807b2fb9710..ecb37f75e8f 100644
 --- a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
 +++ b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
 @@ -5,8 +5,22 @@
@@ -96127,7 +96459,28 @@ index 807b2fb9710..93e89889874 100644
  
  #include "../cluster_data_inc.glsl"
  #include "../decal_data_inc.glsl"
-@@ -428,7 +442,20 @@ layout(set = 1, binding = 12 + 11) uniform sampler SAMPLER_LINEAR_WITH_MIPMAPS_A
+@@ -399,7 +413,20 @@ layout(set = 1, binding = 6) uniform texture2D directional_shadow_atlas;
+ 
+ layout(set = 1, binding = 7) uniform texture2DArray lightmap_textures[MAX_LIGHTMAP_TEXTURES * 2];
+ 
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++// WebGPU has no descriptor arrays: one binding per VoxelGI instance, selected by the
++// helpers in scene_forward_gi_inc.glsl.
++layout(set = 1, binding = 40) uniform texture3D voxel_gi_texture_0;
++layout(set = 1, binding = 41) uniform texture3D voxel_gi_texture_1;
++layout(set = 1, binding = 42) uniform texture3D voxel_gi_texture_2;
++layout(set = 1, binding = 43) uniform texture3D voxel_gi_texture_3;
++layout(set = 1, binding = 44) uniform texture3D voxel_gi_texture_4;
++layout(set = 1, binding = 45) uniform texture3D voxel_gi_texture_5;
++layout(set = 1, binding = 46) uniform texture3D voxel_gi_texture_6;
++layout(set = 1, binding = 47) uniform texture3D voxel_gi_texture_7;
++#else
+ layout(set = 1, binding = 8) uniform texture3D voxel_gi_textures[MAX_VOXEL_GI_INSTANCES];
++#endif
+ 
+ layout(set = 1, binding = 9, std430) buffer restrict readonly ClusterBuffer {
+ 	uint data[];
+@@ -428,7 +455,20 @@ layout(set = 1, binding = 12 + 11) uniform sampler SAMPLER_LINEAR_WITH_MIPMAPS_A
  layout(r16ui, set = 1, binding = 24) uniform restrict writeonly uimage3D albedo_volume_grid;
  layout(r32ui, set = 1, binding = 25) uniform restrict writeonly uimage3D emission_grid;
  layout(r32ui, set = 1, binding = 26) uniform restrict writeonly uimage3D emission_aniso_grid;
@@ -96148,6 +96501,76 @@ index 807b2fb9710..93e89889874 100644
  
  //still need to be present for shaders that use it, so remap them to something
  #define depth_buffer shadow_atlas
+diff --git a/servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl b/servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl
+index 47d07da3a0e..e3534e91be1 100644
+--- a/servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl
+@@ -48,6 +48,47 @@ vec4 voxel_cone_trace_45_degrees(texture3D probe, vec3 cell_size, vec3 pos, vec3
+ 	return color;
+ }
+ 
++// Cone trace on the VoxelGI instance selected at runtime. Native binds one
++// texture3D array; WebGPU (no descriptor arrays) binds one texture per instance and
++// this switch picks it.
++#ifdef VOXEL_GI_PER_INSTANCE_BINDINGS
++vec4 voxel_gi_cone_trace(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	switch (index) {
++		case 0: return voxel_cone_trace(voxel_gi_texture_0, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 1: return voxel_cone_trace(voxel_gi_texture_1, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 2: return voxel_cone_trace(voxel_gi_texture_2, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 3: return voxel_cone_trace(voxel_gi_texture_3, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 4: return voxel_cone_trace(voxel_gi_texture_4, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 5: return voxel_cone_trace(voxel_gi_texture_5, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 6: return voxel_cone_trace(voxel_gi_texture_6, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 7: return voxel_cone_trace(voxel_gi_texture_7, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 voxel_gi_cone_trace_45(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	switch (index) {
++		case 0: return voxel_cone_trace_45_degrees(voxel_gi_texture_0, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 1: return voxel_cone_trace_45_degrees(voxel_gi_texture_1, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 2: return voxel_cone_trace_45_degrees(voxel_gi_texture_2, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 3: return voxel_cone_trace_45_degrees(voxel_gi_texture_3, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 4: return voxel_cone_trace_45_degrees(voxel_gi_texture_4, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 5: return voxel_cone_trace_45_degrees(voxel_gi_texture_5, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 6: return voxel_cone_trace_45_degrees(voxel_gi_texture_6, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		case 7: return voxel_cone_trace_45_degrees(voxel_gi_texture_7, cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++		default: return vec4(0.0);
++	}
++}
++#else
++vec4 voxel_gi_cone_trace(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	return voxel_cone_trace(voxel_gi_textures[index], cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++}
++
++vec4 voxel_gi_cone_trace_45(uint index, vec3 cell_size, vec3 pos, vec3 direction, float tan_half_angle, float max_distance, float p_bias) {
++	return voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, pos, direction, tan_half_angle, max_distance, p_bias);
++}
++#endif
++
+ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3 normal_xform, float roughness, vec3 ambient, vec3 environment, inout vec4 out_spec, inout vec4 out_diff) {
+ 	position = (voxel_gi_instances.data[index].xform * vec4(position, 1.0)).xyz;
+ 	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
+@@ -85,7 +126,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
+ 	for (int i = 0; i < MAX_CONE_DIRS; i++) {
+ 		vec3 dir = normalize((voxel_gi_instances.data[index].xform * vec4(normal_xform * cone_dirs[i], 0.0)).xyz);
+ 
+-		vec4 cone_light = voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, position, dir, cone_angle_tan, max_distance, voxel_gi_instances.data[index].bias);
++		vec4 cone_light = voxel_gi_cone_trace_45(index, cell_size, position, dir, cone_angle_tan, max_distance, voxel_gi_instances.data[index].bias);
+ 
+ 		if (voxel_gi_instances.data[index].blend_ambient) {
+ 			cone_light.rgb = mix(ambient, cone_light.rgb, min(1.0, cone_light.a / 0.95));
+@@ -98,7 +139,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
+ 	out_diff += vec4(light * blend, blend);
+ 
+ 	//irradiance
+-	vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
++	vec4 irr_light = voxel_gi_cone_trace(index, cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
+ 	if (voxel_gi_instances.data[index].blend_ambient) {
+ 		irr_light.rgb = mix(environment, irr_light.rgb, min(1.0, irr_light.a / 0.95));
+ 	}
 diff --git a/servers/rendering/renderer_rd/shaders/skeleton.glsl b/servers/rendering/renderer_rd/shaders/skeleton.glsl
 index 8348f33f336..2eacdebbe2a 100644
 --- a/servers/rendering/renderer_rd/shaders/skeleton.glsl
@@ -96865,7 +97288,7 @@ index 60374910e21..faa93df4f6c 100644
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..1c4de2c2c2f 100644
+index eceb8b7ab67..c2aa5c4fd47 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -96905,7 +97328,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  				p_staging_buffers.blocks.write[block_idx].frame_used = 0;
  				p_staging_buffers.blocks.write[block_idx].fill_amount = 0;
-@@ -1248,6 +1255,20 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
+@@ -1248,6 +1255,24 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
  	return _buffer_update(buffer, p_buffer, p_offset, p_size, p_data);
  }
  
@@ -96923,10 +97346,14 @@ index eceb8b7ab67..1c4de2c2c2f 100644
 +	return driver->api_trait_get(RDD::API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID) != 0;
 +}
 +
++bool RenderingDevice::texture_binding_arrays_supported() {
++	return driver->api_trait_get(RDD::API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED) == 0;
++}
++
  Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void *p_userdata, VectorView<CallbackResource> p_resources) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -1369,6 +1390,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
+@@ -1369,6 +1394,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
  				"Size is larger than the buffer.");
  	}
  
@@ -96942,7 +97369,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	_check_transfer_worker_buffer(buffer);
  
  	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-@@ -1502,12 +1532,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
+@@ -1502,12 +1536,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
  	return driver->buffer_persistent_map_advance(buffer->driver_id, frames_drawn);
  }
  
@@ -96957,7 +97384,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  }
  
  RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
-@@ -1545,15 +1575,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -1545,15 +1579,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  	}
  
  	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -96979,7 +97406,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -1576,7 +1609,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1576,7 +1613,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  	Buffer texture_buffer;
  	texture_buffer.size = size_bytes;
  	BitField<RDD::BufferUsageBits> usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_TEXEL_BIT);
@@ -96992,7 +97419,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	ERR_FAIL_COND_V(!texture_buffer.driver_id, RID());
  
  	// Texture buffers are assumed to be immutable unless they don't have initial data.
-@@ -1591,7 +1628,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1591,7 +1632,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  		ERR_FAIL_V(RID());
  	}
  
@@ -97001,7 +97428,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  		_buffer_initialize(&texture_buffer, p_data);
  	}
  
-@@ -1762,7 +1799,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1762,7 +1803,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	tv.swizzle_a = p_view.swizzle_a;
  
  	// Create.
@@ -97009,7 +97436,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	Texture texture;
  	format.usage_bits |= forced_usage_bits;
  	format.samples = driver->texture_get_nearest_supported_samples(format);
-@@ -1819,15 +1855,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1819,15 +1859,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	if (data.size()) {
  		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
  		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
@@ -97039,7 +97466,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	return id;
  }
  
-@@ -2196,6 +2243,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2196,6 +2247,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -97052,7 +97479,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	// The algorithm operates on two passes, one to figure out the total size the staging buffer will require to allocate and another one where the copy is actually performed.
  	uint32_t staging_worker_offset = 0;
  	uint32_t staging_local_offset = 0;
-@@ -2260,7 +2313,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2260,7 +2317,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
  					uint64_t staging_buffer_offset = staging_worker_offset + staging_local_offset;
  					uint8_t *write_ptr_mipmap_layer = write_ptr + staging_buffer_offset;
@@ -97071,7 +97498,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = staging_buffer_offset;
-@@ -2311,6 +2374,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2311,6 +2378,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	return OK;
  }
  
@@ -97267,7 +97694,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -2354,6 +2606,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2354,6 +2610,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -97283,7 +97710,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	uint32_t region_size = texture_upload_region_size_px;
  
  	const uint8_t *read_ptr = p_data.ptr();
-@@ -2413,7 +2674,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2413,7 +2678,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  					ERR_FAIL_COND_V(region_w % block_w, ERR_BUG);
  					ERR_FAIL_COND_V(region_h % block_h, ERR_BUG);
  
@@ -97303,7 +97730,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = alloc_offset;
-@@ -2753,6 +3025,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
+@@ -2753,6 +3029,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
  
  	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
  		return driver->texture_get_data(tex->driver_id, p_layer);
@@ -97318,7 +97745,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	} else {
  		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
  		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
-@@ -2880,12 +3160,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
+@@ -2880,12 +3164,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
  	get_data_request.depth = tex->depth;
  	get_data_request.format = tex->format;
  	get_data_request.mipmaps = tex->mipmaps;
@@ -97340,7 +97767,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	uint32_t required_align = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
  	uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
  	uint32_t region_size = texture_download_region_size_px;
-@@ -3258,6 +3546,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
+@@ -3258,6 +3550,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
  		RDD::Attachment description;
  		description.format = p_attachments[i].format;
  		description.samples = p_attachments[i].samples;
@@ -97348,7 +97775,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  		// We can setup a framebuffer where we write to our VRS texture to set it up.
  		// We make the assumption here that if our texture is actually used as our VRS attachment.
-@@ -3941,10 +4230,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3941,10 +4234,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -97364,7 +97791,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
-@@ -3953,7 +4244,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3953,7 +4248,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -97373,7 +97800,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4159,10 +4450,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4159,10 +4454,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -97389,7 +97816,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
  
  	// Index buffers are assumed to be immutable unless they don't have initial data.
-@@ -4171,7 +4464,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4171,7 +4468,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
  	}
  
@@ -97398,7 +97825,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  		_buffer_initialize(&index_buffer, p_data);
  	}
  
-@@ -4265,6 +4558,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
+@@ -4265,6 +4562,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
  	Ref<RenderingShaderContainer> shader_container = container_format.create_container();
  	ERR_FAIL_COND_V(shader_container.is_null(), Vector<uint8_t>());
  
@@ -97427,7 +97854,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	// Compile shader binary from SPIR-V.
  	bool code_compiled = shader_container->set_code_from_spirv(p_shader_name, p_spirv);
  	ERR_FAIL_COND_V_MSG(!code_compiled, Vector<uint8_t>(), vformat("Failed to compile code to native for SPIR-V."));
-@@ -4304,6 +4619,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4304,6 +4623,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
  	ERR_FAIL_COND_V(!shader_id, RID());
  
@@ -97440,7 +97867,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	_THREAD_SAFE_METHOD_
  
  	// All good, let's create modules.
-@@ -4318,11 +4639,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4318,11 +4643,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	Shader *shader = shader_owner.get_or_null(id);
  	ERR_FAIL_NULL_V(shader, RID());
  
@@ -97456,7 +97883,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  	for (int i = 0; i < shader->uniform_sets.size(); i++) {
  		uint32_t format = 0; // No format, default.
-@@ -4382,6 +4702,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4382,6 +4706,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	return id;
  }
  
@@ -97530,7 +97957,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  void RenderingDevice::shader_destroy_modules(RID p_shader) {
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL(shader);
-@@ -4425,10 +4812,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4425,10 +4816,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		// stick to the known/intended use cases and scream if we deviate from it.
  		buffer.usage.clear_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT);
  	}
@@ -97546,7 +97973,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Uniform buffers are assumed to be immutable unless they don't have initial data.
-@@ -4437,7 +4826,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4437,7 +4830,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -97555,7 +97982,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -6127,7 +6516,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -6127,7 +6520,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -97564,7 +97991,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6651,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6655,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -97573,7 +98000,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6673,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6677,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -97582,7 +98009,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8369,6 +8758,33 @@ void RenderingDevice::_end_frame() {
+@@ -8369,6 +8762,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -97616,7 +98043,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +8882,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8886,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -97634,7 +98061,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +8904,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8908,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -97848,7 +98275,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	}
  }
  
-@@ -8643,11 +9128,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9132,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	if (is_main_instance) {
  		// Only the singleton instance with a display should print this information.
  		String rendering_method;
@@ -97865,7 +98292,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  
  		// Output our device version.
  		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
-@@ -8812,6 +9302,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8812,6 +9306,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -97881,7 +98308,7 @@ index eceb8b7ab67..1c4de2c2c2f 100644
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..3a7291353d8 100644
+index f54a109b61f..d2f9a570dc2 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -46,6 +46,7 @@
@@ -97902,13 +98329,17 @@ index f54a109b61f..3a7291353d8 100644
  	struct StagingBufferBlock {
  		RDD::BufferID driver_id;
  		uint64_t frame_used = 0;
-@@ -269,12 +273,15 @@ public:
+@@ -269,12 +273,19 @@ public:
  	 * @return				Status result of the operation.
  	 */
  	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
 +	void buffer_update_direct(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data);
 +	bool supports_buffer_direct_write();
 +	bool force_omni_dual_paraboloid_shadows();
++
++	// False when the backend cannot express shader descriptor arrays (WebGPU):
++	// shaders must then declare one binding per array element.
++	bool texture_binding_arrays_supported();
  	Error buffer_clear(RID p_buffer, uint32_t p_offset, uint32_t p_size);
  	Vector<uint8_t> buffer_get_data(RID p_buffer, uint32_t p_offset = 0, uint32_t p_size = 0); // This causes stall, only use to retrieve large buffers for saving.
  	Error buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset = 0, uint32_t p_size = 0);
@@ -97919,7 +98350,7 @@ index f54a109b61f..3a7291353d8 100644
  
  private:
  	/******************/
-@@ -419,6 +426,7 @@ public:
+@@ -419,6 +430,7 @@ public:
  	uint32_t _texture_layer_count(Texture *p_texture) const;
  	uint32_t _texture_alignment(Texture *p_texture) const;
  	Error _texture_initialize(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data, RDD::TextureLayout p_dst_layout, bool p_immediate_flush);
@@ -97927,7 +98358,7 @@ index f54a109b61f..3a7291353d8 100644
  	void _texture_check_shared_fallback(Texture *p_texture);
  	void _texture_update_shared_fallback(RID p_texture_rid, Texture *p_texture, bool p_for_writing);
  	void _texture_free_shared_fallback(Texture *p_texture);
-@@ -439,6 +447,8 @@ public:
+@@ -439,6 +451,8 @@ public:
  		uint32_t depth = 0;
  		uint32_t mipmaps = 0;
  		RDD::DataFormat format = RDD::DATA_FORMAT_MAX;
@@ -97936,7 +98367,7 @@ index f54a109b61f..3a7291353d8 100644
  	};
  
  public:
-@@ -958,6 +968,11 @@ private:
+@@ -958,6 +972,11 @@ private:
  
  	RID_Owner<Shader, true> shader_owner;
  
@@ -97948,7 +98379,7 @@ index f54a109b61f..3a7291353d8 100644
  #ifndef DISABLE_DEPRECATED
  public:
  	enum BarrierMask {
-@@ -1037,7 +1052,10 @@ public:
+@@ -1037,7 +1056,10 @@ public:
  
  	bool has_feature(const Features p_feature) const;
  
@@ -97960,7 +98391,7 @@ index f54a109b61f..3a7291353d8 100644
  	Vector<uint8_t> shader_compile_binary_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
  
  	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
-@@ -1045,6 +1063,43 @@ public:
+@@ -1045,6 +1067,43 @@ public:
  	RID shader_create_placeholder();
  	void shader_destroy_modules(RID p_shader);
  
@@ -98004,7 +98435,7 @@ index f54a109b61f..3a7291353d8 100644
  	uint64_t shader_get_vertex_input_attribute_mask(RID p_shader);
  
  	/******************/
-@@ -1568,7 +1623,7 @@ public:
+@@ -1568,7 +1627,7 @@ public:
  	void draw_list_set_line_width(DrawListID p_list, float p_width);
  	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
  
@@ -98013,7 +98444,7 @@ index f54a109b61f..3a7291353d8 100644
  	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
  
  	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
-@@ -1799,7 +1854,26 @@ private:
+@@ -1799,7 +1858,26 @@ private:
  	// nature of the GPU. They will get deleted
  	// when the frame is cycled.
  
@@ -98041,7 +98472,7 @@ index f54a109b61f..3a7291353d8 100644
  		// List in usage order, from last to free to first to free.
  		List<Buffer> buffers_to_dispose_of;
  		List<Texture> textures_to_dispose_of;
-@@ -1812,17 +1886,6 @@ private:
+@@ -1812,17 +1890,6 @@ private:
  		List<AccelerationStructure> acceleration_structures_to_dispose_of;
  		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
  
@@ -98059,7 +98490,7 @@ index f54a109b61f..3a7291353d8 100644
  		// The command pool used by the command buffer.
  		RDD::CommandPoolID command_pool;
  
-@@ -1900,6 +1963,9 @@ public:
+@@ -1900,6 +1967,9 @@ public:
  	void _end_frame();
  	void _execute_frame(bool p_present);
  	void _stall_for_frame(uint32_t p_frame);
@@ -98130,16 +98561,17 @@ index 0e40f754971..68dd484350a 100644
  	static uint32_t get_image_format_required_size(DataFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_mipmaps, uint32_t *r_blockw = nullptr, uint32_t *r_blockh = nullptr, uint32_t *r_depth = nullptr);
  	static uint32_t get_image_required_mipmaps(uint32_t p_width, uint32_t p_height, uint32_t p_depth);
 diff --git a/servers/rendering/rendering_device_driver.cpp b/servers/rendering/rendering_device_driver.cpp
-index 1fc530fa2e8..adab26cadb7 100644
+index 1fc530fa2e8..0200da058c8 100644
 --- a/servers/rendering/rendering_device_driver.cpp
 +++ b/servers/rendering/rendering_device_driver.cpp
-@@ -59,6 +59,16 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
+@@ -59,6 +59,17 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
  			return true;
  		case API_TRAIT_TEXTURE_OUTPUTS_REQUIRE_CLEARS:
  			return false;
 +		// Optional WebGPU-only traits: 0/false is correct for every other backend.
 +		case API_TRAIT_TEXTURE_GET_DATA_VIA_DRIVER:
 +		case API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER:
++		case API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED:
 +		case API_TRAIT_TEXTURE_INITIALIZE_DIRECT_WRITE:
 +		case API_TRAIT_BUFFER_CREATE_MAPPED_AT_CREATION:
 +		case API_TRAIT_STAGING_BUFFER_MAX_SIZE_MB:
@@ -98150,7 +98582,7 @@ index 1fc530fa2e8..adab26cadb7 100644
  		default:
  			ERR_FAIL_V(0);
  	}
-@@ -72,4 +82,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
+@@ -72,4 +83,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
  void RenderingDeviceDriver::command_end_compute_pass(CommandBufferID p_cmd_buffer) {
  }
  
@@ -98164,7 +98596,7 @@ index 1fc530fa2e8..adab26cadb7 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..ac813a24a6b 100644
+index e6bb1dfd629..62c3b367f4f 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -98303,7 +98735,7 @@ index e6bb1dfd629..ac813a24a6b 100644
  	};
  
  	struct AttachmentReference {
-@@ -921,6 +1017,61 @@ public:
+@@ -921,6 +1017,68 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -98319,6 +98751,13 @@ index e6bb1dfd629..ac813a24a6b 100644
 +		// instead of falling back to the blocking map/copy path, which cannot work
 +		// on async backends.
 +		API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER,
++		// Non-zero if the backend cannot express a shader descriptor array
++		// (texture3D arr[N] / texture2D arr[N]) and instead requires one binding per
++		// array element. WebGPU sets this: its WGSL backend lowers descriptor arrays
++		// to a single binding, which silently makes every indexed access use element
++		// 0. The renderer then compiles per-element bindings (e.g. VoxelGI instances)
++		// and binds them individually.
++		API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED,
 +		// If non-zero, RenderingDevice::_texture_initialize_layered uses a
 +		// CPU-only staging path that bypasses transfer workers entirely (no
 +		// GPU staging buffer, no command encoder, no barriers). The driver
@@ -98365,7 +98804,7 @@ index e6bb1dfd629..ac813a24a6b 100644
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1094,9 @@ public:
+@@ -943,6 +1101,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;

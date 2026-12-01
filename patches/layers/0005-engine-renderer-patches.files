@@ -130,6 +130,7 @@ servers/rendering/renderer_rd/shaders/environment/sdfgi_integrate.glsl
 servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
 servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
 servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl
 servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
 servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
 servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl

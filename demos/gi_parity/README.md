@@ -88,6 +88,8 @@ generic `key=value` pairs:
 | `sdfgi_y_scale` | `2` | 0 = 50 %, 1 = 75 %, 2 = 100 % |
 | `lights` | `all` | `all` \| `sun` \| `omni` \| `emissive`: which lights are added (isolates direct-light contributions) |
 | `voxelgi_data` | `res://voxelgi_baked.res` | `VoxelGIData` resource loaded instead of baking |
+| `voxelgi_data2` | `res://voxelgi_baked2.res` | second probe's baked resource (used by `voxelgi_probes=2`) |
+| `voxelgi_probes` | `1` | `1` or `2`: adds a second, independently baked VoxelGI instance (7×5×7 m, subdiv 64) to exercise multi-instance rendering |
 | `force_bake` | `0` | ignore the resource and bake natively |
 | `save_bake` | `0` | write the bake result to `voxelgi_data` (`err=0` on success) |
 
@@ -117,7 +119,9 @@ npx --yes serve-coop exports/web ...   # or tools/webgpu_harness
 ```
 
 The baked resource also makes the native vs web comparison exact: both drivers
-load the same bytes instead of baking independently.
+load the same bytes instead of baking independently.  `voxelgi_baked2.res` is the
+second probe's bake used by `voxelgi_probes=2` (multi-instance test); regenerate both
+with `frames=2 force_bake=1 save_bake=1 voxelgi_probes=2`.
 
 ## Output contract (`[PARITY]` lines)
 
