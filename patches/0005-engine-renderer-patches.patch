@@ -92220,10 +92220,756 @@ index d55f5c4085a..b3ea306ea0f 100644
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
 diff --git a/servers/rendering/renderer_rd/environment/gi.cpp b/servers/rendering/renderer_rd/environment/gi.cpp
-index 3130c766486..a1c6c6431cf 100644
+index 3130c766486..c8ba7df02d6 100644
 --- a/servers/rendering/renderer_rd/environment/gi.cpp
 +++ b/servers/rendering/renderer_rd/environment/gi.cpp
-@@ -454,7 +454,11 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -40,10 +40,703 @@
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #include "servers/rendering/rendering_server_globals.h"
+ 
++#include "core/os/os.h"
++#include "servers/rendering/rendering_server.h"
++
+ using namespace RendererRD;
+ 
+-const Vector3i GI::SDFGI::Cascade::DIRTY_ALL = Vector3i(0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF);
++// ---------------------------------------------------------------------------
++// Fast Godot: SDFGI/VoxelGI parity debug instrumentation (opt-in).
++//
++// On WebGPU the SDFGI SDF volume is produced by a chain of 3D storage-image
++// compute passes (jump flood) plus a fragment-shader voxelization pass. A
++// screenshot cannot tell *which* pass diverges, so this dumps the actual GPU
++// buffers (content hash + per-slice means) through the same RenderingDevice
++// calls on every platform, giving comparable deep-level data:
++//
++//   rendering/gi/parity_debug = true          (or env FAST_GI_PARITY_DEBUG=1)
++//   rendering/gi/parity_light_frame = 180     (frame for the converged light dump)
++//
++// The cascade-0 buffers are dumped once, after cascade 0's first full
++// (DIRTY_ALL) update has finished: voxelization outputs, both jump-flood
++// ping-pong buffers at full and half resolution, the final SDF volume and the
++// occlusion volume. A second dump covers the converged light/lightprobe
++// volumes. On WebGPU RD::texture_get_data() is frame-deferred (first call
++// queues an async copy and returns an empty buffer), so the dump is polled
++// from SDFGI::update() until every buffer has arrived.
++namespace {
++
++enum GIParittKind {
++	GIPAR_U8, // 8-bit unorm
++	GIPAR_U16, // 16-bit uint (SDFGI albedo volume, solid bit 0)
++	GIPAR_U32, // 32-bit uint (geom facing / emission bitfields)
++	GIPAR_RGBA8U, // 4x uint8 (jump flood positions: xyz voxel coord + used flag)
++	GIPAR_RGBE, // packed RGBE8985 (static light / emission volume) or RGBE9995 (dynamic light volume)
++	GIPAR_RGBA16F, // half float RGBA (WebGPU light volume)
++	GIPAR_VOXELS, // SDFGI ProcessVoxel storage buffer (16-byte records)
++	GIPAR_DISPATCH, // 4x uint32 indirect dispatch buffer (x,y,z,total_count)
++	GIPAR_RAW, // generic buffer: hash + head floats + mean/min/max
++	GIPAR_RGBA8, // 4x unorm8 per texel (per-channel means)
++	GIPAR_RG8, // 2x unorm8 per texel (per-channel means)
++	GIPAR_OCC_PACKED, // SDFGI packed occlusion volume (8 x 4-bit per voxel)
++};
++
++struct GIParittDumpEntry {
++	RID rid;
++	RD::DataFormat format = RD::DATA_FORMAT_MAX;
++	GIParittKind kind = GIPAR_U32;
++	String name;
++	uint32_t width = 0;
++	uint32_t height = 0;
++	uint32_t depth = 0;
++	uint32_t layer = 0; // texture array layer (2D array readback)
++	bool rgbe9995 = false; // GIPAR_RGBE storage layout: false = RGBE8985 (8/9/8/5), true = RGBE9995 (9/9/9/5)
++	bool is_buffer = false; // dump a storage buffer instead of a texture
++	uint64_t buffer_size = 0;
++	bool done = false;
++};
++
++struct GIParittDumpState {
++	bool active = false;
++	String tag;
++	uint32_t start_frame = 0;
++	Vector<GIParittDumpEntry> entries;
++};
++
++GIParittDumpState gipar_state;
++bool gipar_enabled_valid = false;
++bool gipar_enabled_value = false;
++bool gipar_first_update_pending = false;
++bool gipar_first_update_done = false;
++bool gipar_light_done = false;
++uint32_t gipar_voxel_total_count = 0;
++int gipar_light_stage = 0;
++bool gipar_voxelgi_done = false;
++
++bool _gipar_enabled() {
++	if (!gipar_enabled_valid) {
++		gipar_enabled_value = bool(ProjectSettings::get_singleton()->get_setting("rendering/gi/parity_debug", false));
++		if (!gipar_enabled_value) {
++			String env = OS::get_singleton()->get_environment("FAST_GI_PARITY_DEBUG");
++			gipar_enabled_value = !env.is_empty() && env != "0";
++		}
++		gipar_enabled_valid = true;
++	}
++	return gipar_enabled_value;
++}
++
++// Debug-only: force the RGBA16F (\`SDFGI_LIGHT_FLOAT\`) light path on any driver so
++// native and WebGPU can be compared in the same storage format.
++bool _gipar_force_light_float() {
++	String env = OS::get_singleton()->get_environment("FAST_GI_FORCE_LIGHT_FLOAT");
++	if (!env.is_empty() && env != "0") {
++		return true;
++	}
++	return bool(ProjectSettings::get_singleton()->get_setting("rendering/gi/parity_force_light_float", false));
++}
++
++bool _gipar_light_float() {
++	return _gipar_force_light_float() || !RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT);
++}
++
++void _gipar_reset() {
++	gipar_state.active = false;
++	gipar_state.entries.clear();
++	gipar_first_update_pending = false;
++	gipar_first_update_done = false;
++	gipar_light_done = false;
++	gipar_light_stage = 0;
++	gipar_voxelgi_done = false;
++}
++
++uint64_t _gipar_hash(const uint8_t *p_data, uint32_t p_size) {
++	uint64_t h = 1469598103934665603ULL;
++	for (uint32_t i = 0; i < p_size; i++) {
++		h ^= p_data[i];
++		h *= 1099511628211ULL;
++	}
++	return h;
++}
++
++String _gipar_slices(const Vector<double> &p_slices) {
++	String s;
++	for (int i = 0; i < p_slices.size(); i++) {
++		if (i > 0) {
++			s += ",";
++		}
++		s += String::num(p_slices[i], 3);
++	}
++	return s;
++}
+ 
++// Decode the packed RGBE8985 light format used on native (see
++// sdfgi_direct_light.glsl) into luminance so native's packed path and the
++// WebGPU RGBA16F fallback can be compared as numbers.
++// Two packings exist in the SDFGI code:
++//  - RGBE8985 (8/9/8 mantissas + 5-bit exponent) is used for the voxel emission
++//    volume and the *static* direct-light store (2 spare bits for neighbours);
++//  - RGBE9995 (9/9/9 + 5-bit exponent, bit-compatible with E5B9G9R9) is used by
++//    rgbe_encode() for the lightprobe atlas and by the *dynamic* direct-light store.
++double _gipar_rgbe_luminance(uint32_t p_v, bool p_9995 = false) {
++	double r, g, b, e;
++	if (p_9995) {
++		r = double(p_v & 0x1FF);
++		g = double((p_v >> 9) & 0x1FF);
++		b = double((p_v >> 18) & 0x1FF);
++		e = double((p_v >> 27) & 0x1F);
++	} else {
++		r = double((p_v & 0xff) << 1);
++		g = double((p_v >> 8) & 0x1ff);
++		b = double(((p_v >> 17) & 0xff) << 1);
++		e = double((p_v >> 25) & 0x1F);
++	}
++	double scale = Math::pow(2.0, e - 15.0 - 9.0); // B=15, N=9 as in the encoder
++	return (0.2126 * r + 0.7152 * g + 0.0722 * b) * scale;
++}
++
++double _gipar_half(uint16_t p_h) {
++	return double(Math::half_to_float(p_h));
++}
++
++void _gipar_print_entry(const GIParittDumpEntry &p_entry, const Vector<uint8_t> &p_data) {
++	const uint32_t voxels = p_entry.width * p_entry.height * p_entry.depth;
++	if (voxels == 0 && !p_entry.is_buffer) {
++		return;
++	}
++	// Per-z-slice means, sampled to at most 16 entries. Buffers have no
++	// dimensions (depth == 0), so clamp to avoid an integer division by zero.
++	const uint32_t z_samples = MAX(1u, MIN(p_entry.depth, 16u));
++	const uint32_t z_step = MAX(1u, p_entry.depth / z_samples);
++	const uint32_t slice_voxels = p_entry.width * p_entry.height;
++
++	String info;
++	uint32_t stride = 0;
++	uint32_t hash_bytes = (uint32_t)p_data.size();
++	switch (p_entry.kind) {
++		case GIPAR_U8:
++		case GIPAR_U16: {
++			stride = (p_entry.kind == GIPAR_U8) ? 1 : 2;
++			Vector<double> slices;
++			double sum = 0.0;
++			uint32_t nonzero = 0;
++			uint32_t solid = 0;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				double zsum = 0.0;
++				for (uint32_t i = 0; i < slice_voxels; i++) {
++					uint32_t index = z * slice_voxels + i;
++					uint32_t v = (stride == 1) ? p_data[index] : (uint32_t(p_data[index * 2]) | (uint32_t(p_data[index * 2 + 1]) << 8));
++					zsum += double(v);
++					sum += double(v);
++					if (v != 0) {
++						nonzero++;
++					}
++					if (p_entry.kind == GIPAR_U16) {
++						if (v & 1) {
++							solid++;
++						}
++					} else if (v == 0) {
++						solid++;
++					}
++				}
++				if (z % z_step == 0 && (int)slices.size() < 16) {
++					slices.push_back(zsum / double(slice_voxels));
++				}
++			}
++			info = "mean=" + String::num(sum / double(voxels), 3) + " nz=" + String::num(double(nonzero) / double(voxels), 4) + " solid=" + String::num(double(solid) / double(voxels), 4) + " slices=" + _gipar_slices(slices);
++		} break;
++		case GIPAR_U32: {
++			stride = 4;
++			Vector<double> slices;
++			double sum = 0.0;
++			uint32_t nonzero = 0;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				double zsum = 0.0;
++				for (uint32_t i = 0; i < slice_voxels; i++) {
++					uint32_t index = z * slice_voxels + i;
++					uint32_t v;
++					memcpy(&v, p_data.ptr() + index * 4, 4);
++					zsum += double(v);
++					sum += double(v);
++					if (v != 0) {
++						nonzero++;
++					}
++				}
++				if (z % z_step == 0 && (int)slices.size() < 16) {
++					slices.push_back(zsum / double(slice_voxels));
++				}
++			}
++			info = "mean=" + String::num(sum / double(voxels), 3) + " nz=" + String::num(double(nonzero) / double(voxels), 4) + " slices=" + _gipar_slices(slices);
++		} break;
++		case GIPAR_RGBA8U: {
++			stride = 4;
++			Vector<double> used_slices;
++			Vector<double> pos_slices;
++			uint32_t used = 0;
++			double sx = 0.0, sy = 0.0, sz = 0.0;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				uint32_t z_used = 0;
++				double zx = 0.0, zy = 0.0, zz = 0.0;
++				for (uint32_t i = 0; i < slice_voxels; i++) {
++					const uint8_t *q = p_data.ptr() + (z * slice_voxels + i) * 4;
++					if (q[3] != 0) {
++						z_used++;
++						used++;
++						zx += q[0];
++						zy += q[1];
++						zz += q[2];
++					}
++				}
++				if (z % z_step == 0 && (int)used_slices.size() < 16) {
++					used_slices.push_back(double(z_used) / double(slice_voxels));
++					if (z_used > 0) {
++						pos_slices.push_back(zx / double(z_used));
++					} else {
++						pos_slices.push_back(0.0);
++					}
++				}
++				if (z_used > 0) {
++					sx += zx;
++					sy += zy;
++					sz += zz;
++				}
++			}
++			double inv = used > 0 ? 1.0 / double(used) : 0.0;
++			info = "used=" + String::num(double(used) / double(voxels), 4) + " meanpos=(" + String::num(sx * inv, 2) + "," + String::num(sy * inv, 2) + "," + String::num(sz * inv, 2) + ") usedslices=" + _gipar_slices(used_slices) + " meanslices=" + _gipar_slices(pos_slices);
++		} break;
++		case GIPAR_RGBE:
++		case GIPAR_RGBA16F: {
++			const bool rgbe = p_entry.kind == GIPAR_RGBE;
++			stride = rgbe ? 4 : 8;
++			Vector<double> slices;
++			Vector<double> lum_samples;
++			double sum = 0.0;
++			double maxlum = 0.0;
++			uint32_t nonzero = 0;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				double zsum = 0.0;
++				for (uint32_t i = 0; i < slice_voxels; i++) {
++					const uint8_t *q = p_data.ptr() + (z * slice_voxels + i) * stride;
++					double lum = 0.0;
++					if (rgbe) {
++						uint32_t v;
++						memcpy(&v, q, 4);
++						lum = _gipar_rgbe_luminance(v, p_entry.rgbe9995);
++					} else {
++						float rgb[4];
++						for (int c = 0; c < 4; c++) {
++							uint16_t hv;
++							memcpy(&hv, q + c * 2, 2);
++							rgb[c] = float(_gipar_half(hv));
++						}
++						lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
++					}
++					zsum += lum;
++					sum += lum;
++					maxlum = MAX(maxlum, lum);
++					if (lum > 0.0) {
++						nonzero++;
++						if (lum_samples.size() < 4) {
++							lum_samples.push_back(lum);
++						}
++					}
++				}
++				if (z % z_step == 0 && (int)slices.size() < 16) {
++					slices.push_back(zsum / double(slice_voxels));
++				}
++			}
++			info = "meanlum=" + String::num(sum / double(voxels), 5) + " maxlum=" + String::num(maxlum, 5) + " nz=" + String::num(double(nonzero) / double(voxels), 4) + " samples=" + _gipar_slices(lum_samples) + " lumslices=" + _gipar_slices(slices);
++		} break;
++		case GIPAR_DISPATCH: {
++			if (p_data.size() >= 16) {
++				uint32_t d[4];
++				memcpy(d, p_data.ptr(), 16);
++				gipar_voxel_total_count = d[3];
++				info = "dispatch=(" + itos(d[0]) + "," + itos(d[1]) + "," + itos(d[2]) + ") total_count=" + itos(d[3]);
++			}
++		} break;
++		case GIPAR_VOXELS: {
++			const uint32_t record_size = 16;
++			const uint32_t records = (uint32_t)MIN<uint64_t>(gipar_voxel_total_count, p_data.size() / record_size);
++			double sum_x = 0.0, sum_y = 0.0, sum_z = 0.0, sum_albedo = 0.0, sum_light = 0.0, sum_aniso = 0.0;
++			uint32_t lit = 0;
++			uint32_t valid_aniso_total = 0;
++			for (uint32_t i = 0; i < records; i++) {
++				uint32_t position, albedo, light;
++				memcpy(&position, p_data.ptr() + i * record_size, 4);
++				memcpy(&albedo, p_data.ptr() + i * record_size + 4, 4);
++				memcpy(&light, p_data.ptr() + i * record_size + 8, 4);
++				sum_x += double(position & 0x7F);
++				sum_y += double((position >> 7) & 0x7F);
++				sum_z += double((position >> 14) & 0x7F);
++				sum_albedo += double(albedo & 0x7FFF);
++				valid_aniso_total += uint32_t(__builtin_popcount((albedo >> 15) & 0x3F));
++				uint32_t aniso_packed;
++				memcpy(&aniso_packed, p_data.ptr() + i * record_size + 12, 4);
++				sum_aniso += double(aniso_packed & 0x3FFFFFFF);
++				const double lum = _gipar_rgbe_luminance(light & 0x3FFFFFFF);
++				sum_light += lum;
++				if (lum > 0.0) {
++					lit++;
++				}
++			}
++			if (records > 0) {
++				const double inv = 1.0 / double(records);
++				info = "records=" + itos(records) + " meanpos=(" + String::num(sum_x * inv, 2) + "," + String::num(sum_y * inv, 2) + "," + String::num(sum_z * inv, 2) + ") mean_albedo555=" + String::num(sum_albedo * inv, 2) + " mean_lightlum=" + String::num(sum_light * inv, 5) + " mean_aniso=" + String::num(sum_aniso * inv, 3) + " valid_aniso_bits=" + String::num(double(valid_aniso_total) * inv, 3) + " lit=" + itos(lit);
++			} else {
++				info = "records=0 (total_count=" + itos(gipar_voxel_total_count) + ")";
++			}
++		} break;
++		case GIPAR_OCC_PACKED: {
++			// Two texels per voxel: A = octants 0-3, B = octants 4-7.
++			// Native: r16 uint with packed nibbles (native's R4G4B4A4 view decodes
++			// them for the sampling shader). WebGPU: rgba8 with byte = nibble * 17
++			// (byte/255 == nibble/15, so both decode to identical floats).
++			const bool rgba8 = p_entry.format == RD::DATA_FORMAT_R8G8B8A8_UNORM;
++			const uint32_t texel_bytes = rgba8 ? 4u : 2u;
++			const uint32_t row_texels = p_entry.width;
++			const uint32_t plane_texels = row_texels * p_entry.height;
++			const uint32_t half_x = p_entry.width / 2;
++			const uint32_t shifts[8] = { 12, 8, 4, 0, 28, 24, 20, 16 };
++			double sums[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
++			Vector<double> slices;
++			uint32_t count = 0;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				double zsum = 0.0;
++				for (uint32_t y = 0; y < p_entry.height; y++) {
++					for (uint32_t x = 0; x < half_x; x++) {
++						uint32_t ofs[2];
++						for (uint32_t half = 0; half < 2; half++) {
++							ofs[half] = (z * plane_texels + y * row_texels + x + half * half_x) * texel_bytes;
++						}
++						const uint8_t *pa = p_data.ptr() + ofs[0];
++						const uint8_t *pb = p_data.ptr() + ofs[1];
++						if (rgba8) {
++							for (uint32_t i = 0; i < 4; i++) {
++								const double va = double(pa[i]) / 17.0 / 15.0;
++								const double vb = double(pb[i]) / 17.0 / 15.0;
++								sums[i] += va;
++								sums[i + 4] += vb;
++								zsum += va + vb;
++							}
++						} else {
++							uint32_t a32 = uint32_t(pa[0]) | (uint32_t(pa[1]) << 8);
++							uint32_t b32 = uint32_t(pb[0]) | (uint32_t(pb[1]) << 8);
++							const uint32_t combined = a32 | (b32 << 16);
++							for (uint32_t i = 0; i < 8; i++) {
++								const double v = double((combined >> shifts[i]) & 0xF) / 15.0;
++								sums[i] += v;
++								zsum += v;
++							}
++						}
++						count++;
++					}
++				}
++				if (z % z_step == 0 && (int)slices.size() < 16) {
++					slices.push_back(zsum / double(MAX(1u, half_x * p_entry.height * 8u)));
++				}
++			}
++			const double inv = count > 0 ? 1.0 / double(count) : 0.0;
++			double pooled = 0.0;
++			for (uint32_t i = 0; i < 8; i++) {
++				pooled += sums[i];
++			}
++			info = "packed=" + String(rgba8 ? "rgba8" : "r16") + " pooled=" + String::num(pooled * inv / 8.0, 5) + " means=";
++			Vector<double> means;
++			for (uint32_t i = 0; i < 8; i++) {
++				means.push_back(sums[i] * inv);
++			}
++			info += _gipar_slices(means) + " slices=" + _gipar_slices(slices);
++		} break;
++		case GIPAR_RGBA8:
++		case GIPAR_RG8: {
++			const uint32_t ch = (p_entry.kind == GIPAR_RGBA8) ? 4u : 2u;
++			stride = ch;
++			double sums[4] = { 0.0, 0.0, 0.0, 0.0 };
++			Vector<double> slices;
++			for (uint32_t z = 0; z < p_entry.depth; z++) {
++				double zsum = 0.0;
++				for (uint32_t i = 0; i < slice_voxels; i++) {
++					const uint8_t *q = p_data.ptr() + (z * slice_voxels + i) * ch;
++					for (uint32_t c = 0; c < ch; c++) {
++						sums[c] += double(q[c]);
++					}
++					zsum += double(q[0]);
++				}
++				if (z % z_step == 0 && (int)slices.size() < 16) {
++					slices.push_back(zsum / double(slice_voxels));
++				}
++			}
++			info = "mean0=" + String::num(sums[0] / double(voxels), 3);
++			if (ch > 1) {
++				info += " mean1=" + String::num(sums[1] / double(voxels), 3);
++			}
++			if (ch > 2) {
++				info += " mean2=" + String::num(sums[2] / double(voxels), 3) + " mean3=" + String::num(sums[3] / double(voxels), 3);
++			}
++			info += " slices=" + _gipar_slices(slices);
++		} break;
++		case GIPAR_RAW: {
++			uint32_t float_count = p_data.size() / 4;
++			const uint32_t prefix_floats = MIN(float_count, 256u);
++			const uint64_t prefix_hash = _gipar_hash(p_data.ptr(), prefix_floats * 4);
++			double sum = 0.0, mn = 0.0, mx = 0.0;
++			Vector<double> head;
++			for (uint32_t i = 0; i < float_count; i++) {
++				float f;
++				memcpy(&f, p_data.ptr() + i * 4, 4);
++				double v = double(f);
++				sum += v;
++				if (i == 0 || v < mn) {
++					mn = v;
++				}
++				if (i == 0 || v > mx) {
++					mx = v;
++				}
++				if (i < 24) {
++					head.push_back(v);
++				}
++			}
++			const double mean = float_count > 0 ? sum / double(float_count) : 0.0;
++			info = "floats=" + itos(float_count) + " prefix_hash=" + String::hex_encode_buffer((const uint8_t *)&prefix_hash, 8) + " head=" + _gipar_slices(head) + " mean=" + String::num(mean, 5) + " min=" + String::num(mn, 5) + " max=" + String::num(mx, 5);
++		} break;
++	}
++
++	if (!p_entry.is_buffer && stride > 0) {
++		// The native path returns every mip level for mipmapped textures; hash only
++		// the mip-0 voxel payload so the hash is comparable with WebGPU (mip 0 only).
++		hash_bytes = MIN(hash_bytes, voxels * stride);
++	}
++	const uint64_t hash = _gipar_hash(p_data.ptr(), hash_bytes);
++
++	if (p_entry.is_buffer) {
++		print_line("[GIPAR] tag=" + gipar_state.tag + " frame=" + itos(gipar_state.start_frame) + " buf=" + p_entry.name + " bytes=" + itos(p_data.size()) + " hash=" + String::hex_encode_buffer((const uint8_t *)&hash, 8) + " " + info);
++	} else {
++		String layer_info = (p_entry.layer > 0) ? (" layer=" + itos(p_entry.layer)) : String();
++		print_line("[GIPAR] tag=" + gipar_state.tag + " frame=" + itos(gipar_state.start_frame) + " tex=" + p_entry.name + layer_info + " size=" + itos(p_entry.width) + "x" + itos(p_entry.height) + "x" + itos(p_entry.depth) + " bytes=" + itos(p_data.size()) + " hash=" + String::hex_encode_buffer((const uint8_t *)&hash, 8) + " " + info);
++	}
++}
++
++void _gipar_add(GIParittDumpState &p_state, RID p_rid, const char *p_name, RD::DataFormat p_format, GIParittKind p_kind, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_layer = 0, bool p_rgbe9995 = false) {
++	if (!p_rid.is_valid()) {
++		return;
++	}
++	GIParittDumpEntry entry;
++	entry.rid = p_rid;
++	entry.name = p_name;
++	entry.format = p_format;
++	entry.kind = p_kind;
++	entry.width = p_width;
++	entry.height = p_height;
++	entry.depth = p_depth;
++	entry.layer = p_layer;
++	entry.rgbe9995 = p_rgbe9995;
++	p_state.entries.push_back(entry);
++}
++
++void _gipar_add_buffer(GIParittDumpState &p_state, RID p_rid, const char *p_name, GIParittKind p_kind, uint64_t p_size) {
++	if (!p_rid.is_valid()) {
++		return;
++	}
++	GIParittDumpEntry entry;
++	entry.rid = p_rid;
++	entry.name = p_name;
++	entry.kind = p_kind;
++	entry.is_buffer = true;
++	entry.buffer_size = p_size;
++	p_state.entries.push_back(entry);
++}
++
++bool _gipar_begin(const String &p_tag) {
++	if (gipar_state.active) {
++		return false; // previous dump still polling (WebGPU async readback); drop this one
++	}
++	if (!_gipar_enabled()) {
++		return false;
++	}
++	gipar_state.active = true;
++	gipar_state.tag = p_tag;
++	gipar_state.start_frame = RSG::rasterizer->get_frame_number();
++	gipar_state.entries.clear();
++	return true;
++}
++
++void _gipar_poll() {
++	if (!gipar_state.active) {
++		return;
++	}
++	if (RSG::rasterizer->get_frame_number() > gipar_state.start_frame + 240) {
++		print_line("[GIPAR] abort tag=" + gipar_state.tag + " (readback never completed)");
++		gipar_state.active = false;
++		gipar_state.entries.clear();
++		return;
++	}
++	bool all_done = true;
++	for (GIParittDumpEntry &entry : gipar_state.entries) {
++		if (entry.done) {
++			continue;
++		}
++		Vector<uint8_t> data;
++		if (entry.is_buffer) {
++			data = RD::get_singleton()->buffer_get_data(entry.rid, 0, (uint32_t)entry.buffer_size);
++		} else {
++			data = RD::get_singleton()->texture_get_data(entry.rid, entry.layer);
++		}
++		if (data.is_empty()) {
++			all_done = false;
++			continue;
++		}
++		_gipar_print_entry(entry, data);
++		entry.done = true;
++	}
++	if (all_done) {
++		print_line("[GIPAR] done tag=" + gipar_state.tag + " frame=" + itos(RSG::rasterizer->get_frame_number()) + " entries=" + itos(gipar_state.entries.size()));
++		gipar_state.active = false;
++		gipar_state.entries.clear();
++	}
++}
++
++void _gipar_begin_first_update(GI::SDFGI *p_sdfgi) {
++	if (!_gipar_begin("first_update")) {
++		return;
++	}
++	const uint32_t cs = p_sdfgi->cascade_size;
++	const uint32_t half = cs / 2;
++	const bool light_float = _gipar_light_float();
++	print_line("[GIPAR] params tag=first_update driver=" + String(RenderingServer::get_singleton()->get_current_rendering_driver_name()) + " cascade_size=" + itos(cs) + " cascades=" + itos(p_sdfgi->cascades.size()) + " uses_occlusion=" + String(p_sdfgi->uses_occlusion ? "true" : "false") + " light_float=" + String(light_float ? "true" : "false") + " atomic32=" + String(RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) ? "true" : "false") + " y_mult=" + String::num(p_sdfgi->y_mult, 3));
++	// Voxelization outputs (inputs to the jump flood) — from the GPU snapshots when
++	// available (the live shared buffers have been overwritten by later cascades).
++	const bool have_snap = p_sdfgi->gipar_albedo.is_valid();
++	if (have_snap) {
++		_gipar_add(gipar_state, p_sdfgi->gipar_albedo, "render_albedo", RD::DATA_FORMAT_R16_UINT, GIPAR_U16, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->gipar_geom_facing, "render_geom_facing", RD::DATA_FORMAT_R32_UINT, GIPAR_U32, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->gipar_emission, "render_emission", RD::DATA_FORMAT_R32_UINT, GIPAR_U32, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->gipar_half0, "jfa_half0", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, half, half, half);
++		_gipar_add(gipar_state, p_sdfgi->gipar_half1, "jfa_half1", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, half, half, half);
++		_gipar_add(gipar_state, p_sdfgi->gipar_sdf0, "jfa_full0", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->gipar_sdf1, "jfa_full1", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, cs, cs, cs);
++	} else {
++		_gipar_add(gipar_state, p_sdfgi->render_albedo, "render_albedo", RD::DATA_FORMAT_R16_UINT, GIPAR_U16, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->render_geom_facing, "render_geom_facing", RD::DATA_FORMAT_R32_UINT, GIPAR_U32, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->render_emission, "render_emission", RD::DATA_FORMAT_R32_UINT, GIPAR_U32, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->render_sdf_half[0], "jfa_half0", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, half, half, half);
++		_gipar_add(gipar_state, p_sdfgi->render_sdf_half[1], "jfa_half1", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, half, half, half);
++		_gipar_add(gipar_state, p_sdfgi->render_sdf[0], "jfa_full0", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, cs, cs, cs);
++		_gipar_add(gipar_state, p_sdfgi->render_sdf[1], "jfa_full1", RD::DATA_FORMAT_R8G8B8A8_UINT, GIPAR_RGBA8U, cs, cs, cs);
++	}
++	// Final distance volumes the light integrator ray-marches. Cascade 1's volume
++	// is per-cascade storage, so it stays valid across frames and exercises the
++	// "shared buffers were not cleared between cascades" class of bugs.
++	_gipar_add(gipar_state, p_sdfgi->cascades[0].sdf_tex, "sdf_c0", RD::DATA_FORMAT_R8_UNORM, GIPAR_U8, cs, cs, cs);
++	if (p_sdfgi->cascades.size() > 1) {
++		_gipar_add(gipar_state, p_sdfgi->cascades[1].sdf_tex, "sdf_c1", RD::DATA_FORMAT_R8_UNORM, GIPAR_U8, cs, cs, cs);
++	}
++	_gipar_add(gipar_state, p_sdfgi->occlusion_data, "occlusion_data_c0", p_sdfgi->occlusion_data_format, GIPAR_OCC_PACKED, cs * 2, cs, cs);
++	_gipar_poll();
++}
++
++void _gipar_begin_light(GI::SDFGI *p_sdfgi) {
++	const uint32_t cs = p_sdfgi->cascade_size;
++	const bool light_float = _gipar_light_float();
++	if (!_gipar_begin("light_f" + itos(RSG::rasterizer->get_frame_number()))) {
++		return;
++	}
++	print_line("[GIPAR] params tag=" + gipar_state.tag + " driver=" + String(RenderingServer::get_singleton()->get_current_rendering_driver_name()) + " cascade_size=" + itos(cs) + " light_float=" + String(light_float ? "true" : "false") + " cascades=" + itos(p_sdfgi->cascades.size()) + " forced_light_float=" + String(_gipar_force_light_float() ? "true" : "false"));
++	// Inputs of the direct-light pass: the indirect dispatch buffer and the packed
++	// ProcessVoxel list (position / packed albedo / packed RGBE light per solid
++	// cell). Both must be identical before any light-volume difference can be
++	// blamed on the shader math.
++	gipar_voxel_total_count = 0;
++	// CPU-filled uniforms the light shaders consume, so a difference can be
++	// attributed to the uniform data vs. the shader translation.
++	_gipar_add_buffer(gipar_state, p_sdfgi->cascades_ubo, "cascades_ubo", GIPAR_RAW, sizeof(GI::SDFGI::Cascade::UBO) * GI::SDFGI::MAX_CASCADES);
++	_gipar_add_buffer(gipar_state, p_sdfgi->cascades[0].lights_buffer, "lights_buffer_c0", GIPAR_RAW, 0); // 0 = whole buffer (size is private to GI)
++	_gipar_add_buffer(gipar_state, p_sdfgi->cascades[0].solid_cell_dispatch_buffer_storage, "dispatch_c0", GIPAR_DISPATCH, 16);
++	_gipar_add_buffer(gipar_state, p_sdfgi->cascades[0].solid_cell_buffer, "process_voxels_c0", GIPAR_VOXELS, uint64_t(p_sdfgi->solid_cell_count) * 16);
++	const RD::DataFormat light_format = light_float ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : RD::DATA_FORMAT_R32_UINT;
++	const GIParittKind light_kind = light_float ? GIPAR_RGBA16F : GIPAR_RGBE;
++	_gipar_add(gipar_state, p_sdfgi->cascades[0].light_data, "light_c0", light_format, light_kind, cs, cs, cs, 0, !light_float);
++	if (p_sdfgi->cascades.size() > 1) {
++		_gipar_add(gipar_state, p_sdfgi->cascades[1].light_data, "light_c1", light_format, light_kind, cs, cs, cs, 0, !light_float);
++	}
++	_gipar_add(gipar_state, p_sdfgi->cascades[0].light_aniso_0_tex, "light_aniso0_c0", RD::DATA_FORMAT_R8G8B8A8_UNORM, GIPAR_RGBA8, cs, cs, cs);
++	_gipar_add(gipar_state, p_sdfgi->cascades[0].light_aniso_1_tex, "light_aniso1_c0", RD::DATA_FORMAT_R8G8_UNORM, GIPAR_RG8, cs, cs, cs);
++	// The octahedral lightprobe atlas is what the scene shader samples for opaque
++	// surfaces: layer `cascade` holds irradiance, layer `max_cascades + cascade`
++	// holds radiance (see sdfgi_integrate.glsl).
++	const uint32_t probe_w = p_sdfgi->probe_axis_count * p_sdfgi->probe_axis_count * (GI::SDFGI::LIGHTPROBE_OCT_SIZE + 2);
++	const uint32_t probe_h = p_sdfgi->probe_axis_count * (GI::SDFGI::LIGHTPROBE_OCT_SIZE + 2);
++	_gipar_add(gipar_state, p_sdfgi->lightprobe_data, "lightprobe_irr_c0", light_format, light_kind, probe_w, probe_h, 1, 0, !light_float);
++	_gipar_add(gipar_state, p_sdfgi->lightprobe_data, "lightprobe_rad_c0", light_format, light_kind, probe_w, probe_h, 1, p_sdfgi->cascades.size(), !light_float);
++	if (p_sdfgi->cascades.size() > 1) {
++		_gipar_add(gipar_state, p_sdfgi->lightprobe_data, "lightprobe_irr_c1", light_format, light_kind, probe_w, probe_h, 1, 1, !light_float);
++	}
++	_gipar_poll();
++}
++
++// VoxelGI parity dump: the baked 3D light texture (RGBA8) plus the octree/data
++// buffers the cone trace reads. Dumped once, on the first frame >= 60 that has a
++// VoxelGI instance (the runtime bake has completed by then).
++void _gipar_begin_voxelgi(GI::VoxelGIInstance *p_instance, const Vector3i &p_octree_size, RID p_octree_buffer, RID p_data_buffer, RID p_write_buffer) {
++	if (!_gipar_begin("voxelgi")) {
++		return;
++	}
++	print_line("[GIPAR] params tag=voxelgi driver=" + String(RenderingServer::get_singleton()->get_current_rendering_driver_name()) + " octree=(" + itos(p_octree_size.x) + "," + itos(p_octree_size.y) + "," + itos(p_octree_size.z) + ")");
++	_gipar_add(gipar_state, p_instance->texture, "voxelgi_texture", RD::DATA_FORMAT_R8G8B8A8_UNORM, GIPAR_RGBA8, p_octree_size.x, p_octree_size.y, p_octree_size.z);
++	_gipar_add_buffer(gipar_state, p_octree_buffer, "voxelgi_octree_buffer", GIPAR_RAW, 0);
++	_gipar_add_buffer(gipar_state, p_data_buffer, "voxelgi_data_buffer", GIPAR_RAW, 0);
++	_gipar_add_buffer(gipar_state, p_write_buffer, "voxelgi_write_buffer", GIPAR_RAW, 0);
++	_gipar_poll();
++}
++
++} // namespace
++
++// ---------------------------------------------------------------------------
++// Fast Godot: per-cascade SDFGI texture bindings.
++//
++// WebGPU cannot express descriptor arrays of textures: Chrome exposes no
++// binding_array WGSL language feature, and the driver's SPIR-V/WGSL preprocessors
++// flatten a handle array's access chain to the base variable, silently binding
++// only element 0 (so every cascade sampled cascade 0's SDF/light/aniso volumes).
++// The SDFGI shaders therefore declare one binding per cascade (fixed indices,
++// see the sdf_cascade_*/light_cascade_*/aniso*_cascade_* declarations) and select
++// with explicit sampling helpers; this helper fills the matching uniforms on
++// every backend (native simply gets more, single-texture bindings).
++enum SDFGICascadeTextureKind {
++	SDFGI_CASCADE_TEXTURE_SDF,
++	SDFGI_CASCADE_TEXTURE_LIGHT,
++	SDFGI_CASCADE_TEXTURE_ANISO0,
++	SDFGI_CASCADE_TEXTURE_ANISO1,
++};
++
++static void _sdfgi_append_cascade_textures(Vector<RD::Uniform> &r_uniforms, uint32_t p_base_binding, SDFGICascadeTextureKind p_kind, const LocalVector<GI::SDFGI::Cascade> &p_cascades, RID p_default) {
++	for (uint32_t j = 0; j < GI::SDFGI::MAX_CASCADES; j++) {
++		RID texture = p_default;
++		if (j < p_cascades.size()) {
++			const GI::SDFGI::Cascade &cascade = p_cascades[j];
++			switch (p_kind) {
++				case SDFGI_CASCADE_TEXTURE_SDF:
++					texture = cascade.sdf_tex;
++					break;
++				case SDFGI_CASCADE_TEXTURE_LIGHT:
++					texture = cascade.light_tex;
++					break;
++				case SDFGI_CASCADE_TEXTURE_ANISO0:
++					texture = cascade.light_aniso_0_tex;
++					break;
++				case SDFGI_CASCADE_TEXTURE_ANISO1:
++					texture = cascade.light_aniso_1_tex;
++					break;
++			}
++		}
++		RD::Uniform u;
++		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++		u.binding = p_base_binding + j;
++		u.append_id(texture);
++		r_uniforms.push_back(u);
++	}
++}
++
++const Vector3i GI::SDFGI::Cascade::DIRTY_ALL = Vector3i(0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF);
+ GI *GI::singleton = nullptr;
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -415,10 +1108,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+ 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+ 
++	_gipar_reset();
++
+ 	gi = p_gi;
+ 	num_cascades = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_cascades(p_env);
+ 	min_cell_size = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_min_cell_size(p_env);
+ 	uses_occlusion = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_use_occlusion(p_env);
++	uses_occlusion_config = uses_occlusion;
+ 	y_scale_mode = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_y_scale(p_env);
+ 	static const float y_scale[3] = { 2.0, 1.5, 1.0 };
+ 	y_mult = y_scale[y_scale_mode];
+@@ -438,6 +1134,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 	tf_sdf.texture_type = RD::TEXTURE_TYPE_3D;
+ 	tf_sdf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+ 
++	// WebGPU has no storage-image arrays; the eight per-octant occlusion volumes
++	// then live in a storage buffer instead (sdfgi_preprocess.glsl
++	// SDFGI_OCCLUSION_SSBO). Keyed off image atomics because that is the same
++	// WebGPU-only capability split used for the geometry-facing volume.
++	const bool occlusion_ssbo = !RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT);
++
+ 	{
+ 		RD::TextureFormat tf_render = tf_sdf;
+ 		tf_render.format = RD::DATA_FORMAT_R16_UINT;
+@@ -449,14 +1151,31 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 
+ 		tf_render.format = RD::DATA_FORMAT_R8_UNORM; //at least its easy to visualize
+ 
+-		for (int i = 0; i < 8; i++) {
+-			render_occlusion[i] = create_clear_texture(tf_render, String("SDFGI Render Occlusion ") + itos(i));
++		if (occlusion_ssbo) {
++			const uint64_t occlusion_volume_bytes = uint64_t(SDFGI::CASCADE_SIZE) * SDFGI::CASCADE_SIZE * SDFGI::CASCADE_SIZE * 8;
++			render_occlusion_buffer = RD::get_singleton()->storage_buffer_create(occlusion_volume_bytes);
++			RD::get_singleton()->set_resource_name(render_occlusion_buffer, "SDFGI Render Occlusion Volumes");
++			RD::get_singleton()->buffer_clear(render_occlusion_buffer, 0, occlusion_volume_bytes);
++		} else {
++			for (int i = 0; i < 8; i++) {
++				render_occlusion[i] = create_clear_texture(tf_render, String("SDFGI Render Occlusion ") + itos(i));
++			}
  		}
  
  		tf_render.format = RD::DATA_FORMAT_R32_UINT;
@@ -92235,16 +92981,66 @@ index 3130c766486..a1c6c6431cf 100644
 +		}
  		render_geom_facing = create_clear_texture(tf_render, "SDFGI Render Geometry Facing");
  		tf_render.usage_bits &= ~RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
++		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
++			// No image atomics on this driver: the voxelization raster pass ORs the
++			// per-voxel facing bitmask into a storage buffer atomically instead.
++			render_geom_facing_buffer = RD::get_singleton()->storage_buffer_create(uint64_t(cascade_size) * cascade_size * cascade_size * sizeof(uint32_t));
++			RD::get_singleton()->set_resource_name(render_geom_facing_buffer, "SDFGI Render Geometry Facing Atomic Buffer");
++		}
  
-@@ -477,10 +481,17 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
- 	tf_occlusion.depth *= cascades.size(); //use depth for occlusion slices
- 	tf_occlusion.width *= 2; //use width for the other half
+ 		tf_render.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
+ 		render_sdf[0] = create_clear_texture(tf_render, "SDFGI Render SDF 0");
+@@ -470,17 +1189,56 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 		render_sdf_half[1] = create_clear_texture(tf_render, "SDFGI Render SDF Half 1");
+ 	}
  
-+	const bool light_float = !RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT);
-+	if (light_float) {
-+		uses_occlusion = false;
++	// Fast Godot parity debug: the shared voxelization / jump-flood buffers are
++	// reused by every cascade, so cascade 0's contents are gone by the time a
++	// WebGPU readback (which is frame-deferred) can observe them. Snapshot them
++	// with GPU copies when cascade 0 finishes its full update; only allocated
++	// when rendering/gi/parity_debug is enabled.
++	if (_gipar_enabled()) {
++		RD::TextureFormat tf_snap = tf_sdf;
++		// STORAGE keeps the WebGPU physical format identical to the sources: the
++		// driver promotes storage textures (R16Uint -> R32Uint), and WebGPU only
++		// allows copies between identical formats.
++		tf_snap.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
++		tf_snap.shareable_formats.clear();
++		tf_snap.format = RD::DATA_FORMAT_R16_UINT;
++		gipar_albedo = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		tf_snap.format = RD::DATA_FORMAT_R32_UINT;
++		gipar_geom_facing = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		gipar_emission = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		tf_snap.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
++		gipar_sdf0 = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		gipar_sdf1 = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		tf_snap.width /= 2;
++		tf_snap.height /= 2;
++		tf_snap.depth /= 2;
++		gipar_half0 = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
++		gipar_half1 = RD::get_singleton()->texture_create(tf_snap, RD::TextureView());
 +	}
 +
+ 	RD::TextureFormat tf_occlusion = tf_sdf;
+-	tf_occlusion.format = RD::DATA_FORMAT_R16_UINT;
+-	tf_occlusion.shareable_formats.push_back(RD::DATA_FORMAT_R16_UINT);
+-	tf_occlusion.shareable_formats.push_back(RD::DATA_FORMAT_R4G4B4A4_UNORM_PACK16);
+ 	tf_occlusion.depth *= cascades.size(); //use depth for occlusion slices
+ 	tf_occlusion.width *= 2; //use width for the other half
++	if (occlusion_ssbo) {
++		// WebGPU has no R4G4B4A4_UNORM format; store the eight 4-bit occlusion
++		// weights as rgba8 with byte = nibble * 17, which decodes to exactly the
++		// same float (byte/255 == nibble/15) and linear-filters identically.
++		tf_occlusion.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
++		tf_occlusion.shareable_formats.push_back(RD::DATA_FORMAT_R8G8B8A8_UNORM);
++	} else {
++		tf_occlusion.format = RD::DATA_FORMAT_R16_UINT;
++		tf_occlusion.shareable_formats.push_back(RD::DATA_FORMAT_R16_UINT);
++		tf_occlusion.shareable_formats.push_back(RD::DATA_FORMAT_R4G4B4A4_UNORM_PACK16);
++	}
++
++	const bool light_float = _gipar_light_float();
+ 
  	RD::TextureFormat tf_light = tf_sdf;
 -	tf_light.format = RD::DATA_FORMAT_R32_UINT;
 -	tf_light.shareable_formats.push_back(RD::DATA_FORMAT_R32_UINT);
@@ -92257,16 +93053,18 @@ index 3130c766486..a1c6c6431cf 100644
  
  	RD::TextureFormat tf_aniso0 = tf_sdf;
  	tf_aniso0.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
-@@ -514,17 +525,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -514,17 +1272,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		//octahedral lightprobes
  		RD::TextureFormat tf_octprobes = tf_probes;
  		tf_octprobes.array_layers = cascades.size() * 2;
 -		tf_octprobes.format = RD::DATA_FORMAT_R32_UINT; //pack well with RGBE
-+		tf_octprobes.format = light_float ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : RD::DATA_FORMAT_R32_UINT;
- 		tf_octprobes.width = probe_axis_count * probe_axis_count * (SDFGI::LIGHTPROBE_OCT_SIZE + 2);
- 		tf_octprobes.height = probe_axis_count * (SDFGI::LIGHTPROBE_OCT_SIZE + 2);
+-		tf_octprobes.width = probe_axis_count * probe_axis_count * (SDFGI::LIGHTPROBE_OCT_SIZE + 2);
+-		tf_octprobes.height = probe_axis_count * (SDFGI::LIGHTPROBE_OCT_SIZE + 2);
 -		tf_octprobes.shareable_formats.push_back(RD::DATA_FORMAT_R32_UINT);
 -		tf_octprobes.shareable_formats.push_back(RD::DATA_FORMAT_E5B9G9R9_UFLOAT_PACK32);
++		tf_octprobes.format = light_float ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : RD::DATA_FORMAT_R32_UINT;
++		tf_octprobes.width = probe_axis_count * probe_axis_count * (GI::SDFGI::LIGHTPROBE_OCT_SIZE + 2);
++		tf_octprobes.height = probe_axis_count * (GI::SDFGI::LIGHTPROBE_OCT_SIZE + 2);
  		//lightprobe texture is an octahedral texture
  
 +		if (!light_float) {
@@ -92287,26 +93085,19 @@ index 3130c766486..a1c6c6431cf 100644
  
  		//texture handling ambient data, to integrate with volumetric foc
  		RD::TextureFormat tf_ambient = tf_probes;
-@@ -540,7 +557,17 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -540,7 +1304,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	cascades_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SDFGI::Cascade::UBO) * SDFGI::MAX_CASCADES);
  
  	occlusion_data = create_clear_texture(tf_occlusion, "SDFGI Occlusion Data");
 -	{
-+	if (light_float) {
-+		RD::TextureFormat tf_dummy;
-+		tf_dummy.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-+		tf_dummy.width = 1;
-+		tf_dummy.height = 1;
-+		tf_dummy.depth = 1;
-+		tf_dummy.texture_type = RD::TEXTURE_TYPE_3D;
-+		tf_dummy.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-+		occlusion_dummy = RD::get_singleton()->texture_create(tf_dummy, RD::TextureView());
-+		occlusion_texture = occlusion_dummy;
++	occlusion_data_format = tf_occlusion.format;
++	if (occlusion_ssbo) {
++		occlusion_texture = occlusion_data; // already R8G8B8A8_UNORM and sampleable
 +	} else {
  		RD::TextureView tv;
  		tv.format_override = RD::DATA_FORMAT_R4G4B4A4_UNORM_PACK16;
  		occlusion_texture = RD::get_singleton()->texture_create_shared(tv, occlusion_data);
-@@ -556,7 +583,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -556,7 +1323,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		cascade.light_aniso_0_tex = create_clear_texture(tf_aniso0, "SDFGI Cascade Light Aniso 0 Texture");
  		cascade.light_aniso_1_tex = create_clear_texture(tf_aniso1, "SDFGI Cascade Light Aniso 1 Texture");
  
@@ -92317,37 +93108,450 @@ index 3130c766486..a1c6c6431cf 100644
  			RD::TextureView tv;
  			tv.format_override = RD::DATA_FORMAT_E5B9G9R9_UFLOAT_PACK32;
  			cascade.light_tex = RD::get_singleton()->texture_create_shared(tv, cascade.light_data);
-@@ -1169,6 +1198,9 @@ GI::SDFGI::~SDFGI() {
- 	RD::get_singleton()->free_rid(lightprobe_history_scroll);
- 	RD::get_singleton()->free_rid(lightprobe_average_scroll);
- 	RD::get_singleton()->free_rid(occlusion_data);
-+	if (occlusion_dummy.is_valid()) {
-+		RD::get_singleton()->free_rid(occlusion_dummy);
-+	}
- 	RD::get_singleton()->free_rid(ambient_texture);
+@@ -589,7 +1358,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 		cascade.solid_cell_buffer = RD::get_singleton()->storage_buffer_create(sizeof(SDFGI::Cascade::SolidCell) * solid_cell_count);
+ 		cascade.solid_cell_dispatch_buffer_storage = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>());
+ 		cascade.solid_cell_dispatch_buffer_call = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+-		cascade.lights_buffer = RD::get_singleton()->storage_buffer_create(sizeof(SDFGIShader::Light) * MAX(SDFGI::MAX_STATIC_LIGHTS, SDFGI::MAX_DYNAMIC_LIGHTS));
++		cascade.lights_buffer = RD::get_singleton()->storage_buffer_create(sizeof(GI::SDFGIShader::Light) * MAX(SDFGI::MAX_STATIC_LIGHTS, SDFGI::MAX_DYNAMIC_LIGHTS));
+ 		{
+ 			Vector<RD::Uniform> uniforms;
+ 			{
+@@ -606,7 +1375,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 				u.append_id(render_albedo);
+ 				uniforms.push_back(u);
+ 			}
+-			{
++			if (!occlusion_ssbo) {
+ 				RD::Uniform u;
+ 				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+ 				u.binding = 3;
+@@ -666,6 +1435,21 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 				uniforms.push_back(u);
+ 			}
  
- 	RD::get_singleton()->free_rid(cascades_ubo);
-@@ -3653,6 +3685,9 @@ void GI::init(SkyRD *p_sky) {
++			if (render_geom_facing_buffer.is_valid()) {
++				RD::Uniform u;
++				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++				u.binding = 12;
++				u.append_id(render_geom_facing_buffer);
++				uniforms.push_back(u);
++			}
++			if (occlusion_ssbo) {
++				RD::Uniform u;
++				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++				u.binding = 13;
++				u.append_id(render_occlusion_buffer);
++				uniforms.push_back(u);
++			}
++
+ 			cascade.sdf_store_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_STORE), 0);
+ 		}
+ 
+@@ -718,7 +1502,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 		}
+ 		{
+ 			Vector<RD::Uniform> uniforms;
+-			{
++			if (!occlusion_ssbo) {
+ 				RD::Uniform u;
+ 				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+ 				u.binding = 1;
+@@ -734,6 +1518,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 				u.append_id(occlusion_data);
+ 				uniforms.push_back(u);
+ 			}
++			if (occlusion_ssbo) {
++				RD::Uniform u;
++				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++				u.binding = 13;
++				u.append_id(render_occlusion_buffer);
++				uniforms.push_back(u);
++			}
+ 
+ 			cascade.scroll_occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
+ 		}
+@@ -743,17 +1534,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 	for (SDFGI::Cascade &cascade : cascades) {
+ 		Vector<RD::Uniform> uniforms;
+ 		{
+-			RD::Uniform u;
+-			u.binding = 1;
+-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-			for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-				if (j < cascades.size()) {
+-					u.append_id(cascades[j].sdf_tex);
+-				} else {
+-					u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-				}
+-			}
+-			uniforms.push_back(u);
++			_sdfgi_append_cascade_textures(uniforms, 20, SDFGI_CASCADE_TEXTURE_SDF, cascades, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+ 		}
+ 		{
+ 			RD::Uniform u;
+@@ -968,7 +1749,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 			u.append_id(render_albedo);
+ 			uniforms.push_back(u);
+ 		}
+-		{
++		if (!occlusion_ssbo) {
+ 			RD::Uniform u;
+ 			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+ 			u.binding = 2;
+@@ -984,6 +1765,22 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 			u.append_id(render_geom_facing);
+ 			uniforms.push_back(u);
+ 		}
++		if (occlusion_ssbo) {
++			RD::Uniform u;
++			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++			u.binding = 13;
++			u.append_id(render_occlusion_buffer);
++			uniforms.push_back(u);
++		}
++		if (render_geom_facing_buffer.is_valid()) {
++			// The occlusion pass needs the raster-generated facing bits too (the
++			// texture only holds scrolled bits on WebGPU).
++			RD::Uniform u;
++			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++			u.binding = 12;
++			u.append_id(render_geom_facing_buffer);
++			uniforms.push_back(u);
++		}
+ 
+ 		occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
+ 	}
+@@ -994,56 +1791,16 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+ 		Vector<RD::Uniform> uniforms;
+ 
+ 		{
+-			RD::Uniform u;
+-			u.binding = 1;
+-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-			for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-				if (j < cascades.size()) {
+-					u.append_id(cascades[j].sdf_tex);
+-				} else {
+-					u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-				}
+-			}
+-			uniforms.push_back(u);
++			_sdfgi_append_cascade_textures(uniforms, 20, SDFGI_CASCADE_TEXTURE_SDF, cascades, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+ 		}
+ 		{
+-			RD::Uniform u;
+-			u.binding = 2;
+-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-			for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-				if (j < cascades.size()) {
+-					u.append_id(cascades[j].light_tex);
+-				} else {
+-					u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-				}
+-			}
+-			uniforms.push_back(u);
++			_sdfgi_append_cascade_textures(uniforms, 28, SDFGI_CASCADE_TEXTURE_LIGHT, cascades, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+ 		}
+ 		{
+-			RD::Uniform u;
+-			u.binding = 3;
+-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-			for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-				if (j < cascades.size()) {
+-					u.append_id(cascades[j].light_aniso_0_tex);
+-				} else {
+-					u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-				}
+-			}
+-			uniforms.push_back(u);
++			_sdfgi_append_cascade_textures(uniforms, 36, SDFGI_CASCADE_TEXTURE_ANISO0, cascades, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+ 		}
+ 		{
+-			RD::Uniform u;
+-			u.binding = 4;
+-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-			for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-				if (j < cascades.size()) {
+-					u.append_id(cascades[j].light_aniso_1_tex);
+-				} else {
+-					u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-				}
+-			}
+-			uniforms.push_back(u);
++			_sdfgi_append_cascade_textures(uniforms, 44, SDFGI_CASCADE_TEXTURE_ANISO1, cascades, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+ 		}
+ 		{
+ 			RD::Uniform u;
+@@ -1159,11 +1916,26 @@ GI::SDFGI::~SDFGI() {
+ 	RD::get_singleton()->free_rid(render_sdf_half[0]);
+ 	RD::get_singleton()->free_rid(render_sdf_half[1]);
+ 
++	if (render_occlusion_buffer.is_valid()) {
++		RD::get_singleton()->free_rid(render_occlusion_buffer);
++	}
+ 	for (int i = 0; i < 8; i++) {
+-		RD::get_singleton()->free_rid(render_occlusion[i]);
++		if (render_occlusion[i].is_valid()) {
++			RD::get_singleton()->free_rid(render_occlusion[i]);
++		}
+ 	}
+ 
+ 	RD::get_singleton()->free_rid(render_geom_facing);
++	if (render_geom_facing_buffer.is_valid()) {
++		RD::get_singleton()->free_rid(render_geom_facing_buffer);
++	}
++
++	for (RID *snap : { &gipar_albedo, &gipar_geom_facing, &gipar_emission, &gipar_sdf0, &gipar_sdf1, &gipar_half0, &gipar_half1 }) {
++		if (snap->is_valid()) {
++			RD::get_singleton()->free_rid(*snap);
++			*snap = RID();
++		}
++	}
+ 
+ 	RD::get_singleton()->free_rid(lightprobe_data);
+ 	RD::get_singleton()->free_rid(lightprobe_history_scroll);
+@@ -1246,6 +2018,27 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
+ 			}
+ 		}
+ 	}
++
++	// Fast Godot parity debug: frame-boundary polling for the deferred WebGPU
++	// readbacks and the converged-light snapshot.
++	if (_gipar_enabled()) {
++		if (gipar_snapshot_pending && RSG::rasterizer->get_frame_number() > gipar_snapshot_frame) {
++			gipar_snapshot_pending = false;
++			_gipar_begin_first_update(this);
++		}
++		// Two light snapshots: an early frame (5) shows whether the first computed
++		// values already differ, the converged frame (180) shows the steady state.
++		const int light_frame = int(ProjectSettings::get_singleton()->get_setting("rendering/gi/parity_light_frame", 180));
++		const uint32_t current_frame = RSG::rasterizer->get_frame_number();
++		if (gipar_light_stage == 0 && current_frame >= 5) {
++			gipar_light_stage = 1;
++			_gipar_begin_light(this);
++		} else if (gipar_light_stage == 1 && !gipar_state.active && current_frame >= (uint32_t)MAX(6, light_frame)) {
++			gipar_light_stage = 2;
++			_gipar_begin_light(this);
++		}
++		_gipar_poll();
++	}
+ }
+ 
+ void GI::SDFGI::update_light() {
+@@ -2053,7 +2846,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
+ 		}
+ 
+ 		if (idx > 0) {
+-			RD::get_singleton()->buffer_update(cascade.lights_buffer, 0, idx * sizeof(SDFGIShader::Light), lights);
++			RD::get_singleton()->buffer_update(cascade.lights_buffer, 0, idx * sizeof(GI::SDFGIShader::Light), lights);
+ 		}
+ 
+ 		cascade_dynamic_light_count[i] = idx;
+@@ -2078,10 +2871,13 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+ 		RD::get_singleton()->texture_clear(render_emission, Color(0, 0, 0, 0), 0, 1, 0, 1);
+ 		RD::get_singleton()->texture_clear(render_emission_aniso, Color(0, 0, 0, 0), 0, 1, 0, 1);
+ 		RD::get_singleton()->texture_clear(render_geom_facing, Color(0, 0, 0, 0), 0, 1, 0, 1);
++		if (render_geom_facing_buffer.is_valid()) {
++			RD::get_singleton()->buffer_clear(render_geom_facing_buffer, 0, uint32_t(cascade_size) * cascade_size * cascade_size * sizeof(uint32_t));
++		}
+ 	}
+ 
+ 	//print_line("rendering cascade " + itos(p_region) + " objects: " + itos(p_cull_count) + " bounds: " + bounds + " from: " + from + " size: " + size + " cell size: " + rtos(cascades[cascade].cell_size));
+-	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing, p_exposure_normalization);
++	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing, render_geom_facing_buffer, p_exposure_normalization);
+ 
+ 	if (cascade_next != cascade) {
+ 		RD::get_singleton()->draw_command_begin_label("SDFGI Pre-Process Cascade");
+@@ -2389,6 +3185,34 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+ 		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_0_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
+ 		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_1_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
+ 
++		// Fast Godot parity debug: cascade 0 has just been fully voxelized and its
++		// SDF rebuilt, and the shared voxelization/jump-flood ping-pong textures
++		// still hold cascade-0 data. Later cascades clear/overwrite those shared
++		// textures, so snapshot them with GPU copies now; the copies are ordered
++		// with the frame's command stream, unlike a mid-frame WebGPU readback,
++		// which only observes commands already submitted to the queue.
++		if (cascade == 0 && !gipar_first_update_done && _gipar_enabled() && cascades[cascade].dirty_regions == SDFGI::Cascade::DIRTY_ALL) {
++			gipar_first_update_done = true;
++			if (gipar_albedo.is_valid()) {
++				const Vector3 zero(0, 0, 0);
++				const Vector3 full(cascade_size, cascade_size, cascade_size);
++				const Vector3 half(cascade_size / 2, cascade_size / 2, cascade_size / 2);
++				RD::get_singleton()->texture_copy(render_albedo, gipar_albedo, zero, zero, full, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_geom_facing, gipar_geom_facing, zero, zero, full, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_emission, gipar_emission, zero, zero, full, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_sdf[0], gipar_sdf0, zero, zero, full, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_sdf[1], gipar_sdf1, zero, zero, full, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_sdf_half[0], gipar_half0, zero, zero, half, 0, 0, 0, 0);
++				RD::get_singleton()->texture_copy(render_sdf_half[1], gipar_half1, zero, zero, half, 0, 0, 0, 0);
++				gipar_snapshot_frame = RSG::rasterizer->get_frame_number();
++				gipar_snapshot_pending = true;
++			} else {
++				// No snapshots (parity_debug late): fall back to the per-cascade
++				// artifacts, which stay valid across frames.
++				_gipar_begin_first_update(this);
++			}
++		}
++
+ #if 0
+ 		Vector<uint8_t> data = RD::get_singleton()->texture_get_data(cascades[cascade].sdf, 0);
+ 		Ref<Image> img;
+@@ -2544,7 +3368,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
+ 			}
+ 
+ 			if (idx > 0) {
+-				RD::get_singleton()->buffer_update(cc.lights_buffer, 0, idx * sizeof(SDFGIShader::Light), lights);
++				RD::get_singleton()->buffer_update(cc.lights_buffer, 0, idx * sizeof(GI::SDFGIShader::Light), lights);
+ 			}
+ 
+ 			light_count[i] = idx;
+@@ -2640,7 +3464,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
+ 			tf.texture_type = RD::TEXTURE_TYPE_3D;
+ 			tf.mipmaps = levels.size();
+ 
+-			tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
++			tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+ 
+ 			texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
+ 			RD::get_singleton()->set_resource_name(texture, "VoxelGI Instance Texture");
+@@ -3643,6 +4467,15 @@ void GI::init(SkyRD *p_sky) {
+ 		preprocess_modes.push_back("\n#define MODE_OCCLUSION\n");
+ 		preprocess_modes.push_back("\n#define MODE_STORE\n");
+ 		String defines = "\n#define OCCLUSION_SIZE " + itos(SDFGI::CASCADE_SIZE / SDFGI::PROBE_DIVISOR) + "\n";
++		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
++			// The raster voxelization writes facing bits to an atomic storage buffer
++			// (no image atomics); MODE_STORE ORs them into the scrolled texture bits.
++			defines += "\n#define SDFGI_FACING_BUFFER\n";
++			// Storage-image arrays do not exist on WebGPU; the eight occlusion
++			// volumes then live in a storage buffer and the packed occlusion volume
++			// is rgba8 instead of r16 nibbles.
++			defines += "\n#define SDFGI_OCCLUSION_SSBO\n";
++		}
+ 		sdfgi_shader.preprocess.initialize(preprocess_modes, defines);
+ 		sdfgi_shader.preprocess_shader = sdfgi_shader.preprocess.version_create();
+ 		for (int i = 0; i < SDFGIShader::PRE_PROCESS_MAX; i++) {
+@@ -3653,6 +4486,9 @@ void GI::init(SkyRD *p_sky) {
  	{
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
-+		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
++		if (_gipar_light_float()) {
 +			defines += "\n#define SDFGI_LIGHT_FLOAT\n";
 +		}
  
  		Vector<String> direct_light_modes;
  		direct_light_modes.push_back("\n#define MODE_PROCESS_STATIC\n");
-@@ -3668,6 +3703,9 @@ void GI::init(SkyRD *p_sky) {
+@@ -3668,6 +4504,9 @@ void GI::init(SkyRD *p_sky) {
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
  		defines += "\n#define SH_SIZE " + itos(SDFGI::SH_SIZE) + "\n";
-+		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
++		if (_gipar_light_float()) {
 +			defines += "\n#define SDFGI_LIGHT_FLOAT\n";
 +		}
  		if (p_sky->sky_use_octmap_array) {
  			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
  		}
-@@ -4221,7 +4259,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -3977,6 +4816,24 @@ void GI::RenderBuffersGI::free_data() {
+ 
+ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances) {
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
++
++	// Fast Godot parity debug: VoxelGI dump is driven from here (SDFGI's own poll only
++	// runs when SDFGI is active). Called at a safe point: the previous frame's commands
++	// have been submitted, so the WebGPU frame-deferred readback sees them.
++	if (_gipar_enabled()) {
++		if (!gipar_voxelgi_done && RSG::rasterizer->get_frame_number() >= 60 && p_voxel_gi_instances.size() > 0) {
++			RID instance_rid = p_voxel_gi_instances[0];
++			VoxelGIInstance *instance = voxel_gi_instance_owner.get_or_null(instance_rid);
++			if (instance != nullptr && instance->texture.is_valid()) {
++				Vector3i octree_size = voxel_gi_get_octree_size(instance->probe);
++				if (octree_size != Vector3i()) {
++					gipar_voxelgi_done = true;
++					_gipar_begin_voxelgi(instance, octree_size, voxel_gi_get_octree_buffer(instance->probe), voxel_gi_get_data_buffer(instance->probe), instance->write_buffer);
++				}
++			}
++		}
++		_gipar_poll();
++	}
+ 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+ 
+ 	ERR_FAIL_COND_MSG(p_view_count > 2, "Maximum of 2 views supported for Processing GI.");
+@@ -4099,57 +4956,25 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+ 		// setup our uniform set
+ 		if (rbgi->uniform_set[v].is_null() || !RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+ 			Vector<RD::Uniform> uniforms;
++			// Declared by every gi.glsl variant (the shader descriptor layout must be
++			// identical across all variants of a shader), so these are always part of
++			// the set even when SDFGI is not in use.
+ 			{
+-				RD::Uniform u;
+-				u.binding = 1;
+-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-				for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-					if (use_sdfgi && j < sdfgi->cascades.size()) {
+-						u.append_id(sdfgi->cascades[j].sdf_tex);
+-					} else {
+-						u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-					}
+-				}
+-				uniforms.push_back(u);
+-			}
+-			{
+-				RD::Uniform u;
+-				u.binding = 2;
+-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-				for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-					if (use_sdfgi && j < sdfgi->cascades.size()) {
+-						u.append_id(sdfgi->cascades[j].light_tex);
+-					} else {
+-						u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-					}
+-				}
+-				uniforms.push_back(u);
+-			}
+-			{
+-				RD::Uniform u;
+-				u.binding = 3;
+-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-				for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-					if (use_sdfgi && j < sdfgi->cascades.size()) {
+-						u.append_id(sdfgi->cascades[j].light_aniso_0_tex);
+-					} else {
+-						u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+-					}
+-				}
+-				uniforms.push_back(u);
+-			}
+-			{
+-				RD::Uniform u;
+-				u.binding = 4;
+-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-				for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
+-					if (use_sdfgi && j < sdfgi->cascades.size()) {
+-						u.append_id(sdfgi->cascades[j].light_aniso_1_tex);
+-					} else {
+-						u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
++				const RID default_cascade_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
++				if (use_sdfgi) {
++					_sdfgi_append_cascade_textures(uniforms, 20, SDFGI_CASCADE_TEXTURE_SDF, sdfgi->cascades, default_cascade_texture);
++					_sdfgi_append_cascade_textures(uniforms, 28, SDFGI_CASCADE_TEXTURE_LIGHT, sdfgi->cascades, default_cascade_texture);
++				} else {
++					for (uint32_t j = 0; j < SDFGI::MAX_CASCADES; j++) {
++						for (uint32_t base : { 20u, 28u }) {
++							RD::Uniform u;
++							u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++							u.binding = base + j;
++							u.append_id(default_cascade_texture);
++							uniforms.push_back(u);
++						}
+ 					}
+ 				}
+-				uniforms.push_back(u);
+ 			}
+ 			{
+ 				RD::Uniform u;
+@@ -4221,7 +5046,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
  				u.binding = 14;
@@ -92357,30 +93561,92 @@ index 3130c766486..a1c6c6431cf 100644
  				uniforms.push_back(u);
  			}
 diff --git a/servers/rendering/renderer_rd/environment/gi.h b/servers/rendering/renderer_rd/environment/gi.h
-index 496e7ac3594..03cbc2d2a72 100644
+index 496e7ac3594..7245220164e 100644
 --- a/servers/rendering/renderer_rd/environment/gi.h
 +++ b/servers/rendering/renderer_rd/environment/gi.h
-@@ -651,6 +651,7 @@ public:
+@@ -467,6 +467,12 @@ public:
+ 		bool using_half_size_gi = false;
+ 
+ 		RID uniform_set[RendererSceneRender::MAX_RENDER_VIEWS];
++		// The gi.glsl variant (and therefore its descriptor set layout) depends on
++		// whether SDFGI and/or VoxelGI instances are in use. The uniform set is
++		// cached across frames, so remember the mode it was built for and rebuild it
++		// when the mode changes (WebGPU is strict: a bind group built for one layout
++		// cannot be used with a pipeline that expects more entries).
++		int uniform_set_mode[RendererSceneRender::MAX_RENDER_VIEWS] = {};
+ 		RID scene_data_ubo;
+ 
+ 		RID get_voxel_gi_buffer();
+@@ -629,11 +635,34 @@ public:
+ 		RID render_emission;
+ 		RID render_emission_aniso;
+ 		RID render_occlusion[8];
++		// WebGPU fallback for render_occlusion[]: storage-image arrays are not
++		// representable, so the eight per-octant occlusion volumes are packed into
++		// one storage buffer (one u8 per voxel, four voxels per uint).
++		RID render_occlusion_buffer;
+ 		RID render_geom_facing;
++		// WebGPU fallback: raster voxelization accumulates the geometry-facing bitmask
++		// with storage-buffer atomics (no image atomics available), merged into the
++		// facing texture by MODE_STORE. Invalid on drivers with image atomics.
++		RID render_geom_facing_buffer;
+ 
+ 		RID render_sdf[2];
+ 		RID render_sdf_half[2];
+ 
++		// Fast Godot parity debug: snapshots of the shared voxelization/jump-flood
++		// buffers for cascade 0, so they can be read back at a later frame boundary
++		// (WebGPU readback is frame-deferred and cannot observe commands still
++		// pending in the current frame's command encoder). Only allocated when the
++		// rendering/gi/parity_debug project setting is on.
++		RID gipar_albedo;
++		RID gipar_geom_facing;
++		RID gipar_emission;
++		RID gipar_sdf0;
++		RID gipar_sdf1;
++		RID gipar_half0;
++		RID gipar_half1;
++		bool gipar_snapshot_pending = false;
++		uint32_t gipar_snapshot_frame = 0;
++
+ 		// used for ping pong processing in cascades
+ 		RID sdf_initialize_uniform_set;
+ 		RID sdf_initialize_half_uniform_set;
+@@ -651,6 +680,7 @@ public:
  		RID lightprobe_data;
  		RID occlusion_texture;
  		RID occlusion_data;
-+		RID occlusion_dummy;
++		RD::DataFormat occlusion_data_format = RD::DATA_FORMAT_R16_UINT;
  		RID ambient_texture; //integrates with volumetric fog
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
+@@ -669,6 +699,10 @@ public:
+ 		RID debug_probes_uniform_set;
+ 		RID cascades_ubo;
+ 
++		// Value requested by the Environment; kept even when the WebGPU fallback
++		// has to disable occlusion for rendering, so the re-creation check in
++		// RenderForwardClustered::sdfgi_update() compares like with like.
++		bool uses_occlusion_config = false;
+ 		bool uses_occlusion = false;
+ 		float bounce_feedback = 0.5;
+ 		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..7fd2a9b41a3 100644
+index 028f18de6bc..b5e3f1bfd09 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-@@ -31,6 +31,7 @@
+@@ -30,7 +30,10 @@
+ 
  #include "render_forward_clustered.h"
  
++#include "core/os/os.h"
++
  #include "core/config/project_settings.h"
 +#include "core/io/file_access.h"
  #include "servers/rendering/renderer_rd/environment/fog.h"
  #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
  #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
-@@ -96,6 +97,21 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
+@@ -96,6 +99,21 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
  	}
  }
  
@@ -92402,7 +93668,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
  	if (mfx_temporal_context == nullptr) {
-@@ -136,6 +152,16 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
+@@ -136,6 +154,16 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
  		fsr2_context = nullptr;
  	}
  
@@ -92419,7 +93685,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_context) {
  		memdelete(mfx_temporal_context);
-@@ -928,8 +954,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+@@ -928,8 +956,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
  		}
  	}
  
@@ -92434,7 +93700,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	}
  }
  
-@@ -961,6 +992,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+@@ -961,6 +994,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
  
  	if (!p_append) {
  		rl->clear();
@@ -92442,7 +93708,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  		if (p_render_list == RENDER_LIST_OPAQUE) {
  			// Opaque fills motion and alpha lists.
  			render_list[RENDER_LIST_MOTION].clear();
-@@ -1863,11 +1895,39 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1863,11 +1897,39 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		SCALE_NONE,
  		SCALE_FSR2,
  		SCALE_MFX,
@@ -92483,7 +93749,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -2195,7 +2255,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2195,7 +2257,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
  	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
@@ -92501,7 +93767,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
  
  	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
-@@ -2325,7 +2394,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2325,7 +2396,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
  			} else {
  				Vector<Color> motion_vector_clear_colors;
@@ -92514,7 +93780,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, motion_vector_clear_colors);
  				RD::get_singleton()->draw_list_end();
  			}
-@@ -2609,6 +2682,110 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2609,6 +2684,110 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  			}
  
  			RD::get_singleton()->draw_command_end_label();
@@ -92625,7 +93891,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  		} else if (scale_type == SCALE_MFX) {
  #ifdef METAL_MFXTEMPORAL_ENABLED
  			bool reset = rb_data->ensure_mfx_temporal(mfx_temporal_effect);
-@@ -2901,6 +3078,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+@@ -2901,6 +3080,7 @@ void RenderForwardClustered::_render_shadow_begin() {
  	_update_render_base_uniform_set();
  
  	render_list[RENDER_LIST_SECONDARY].clear();
@@ -92633,7 +93899,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
  	// because _fill_instance_data will do that if it detects p_offset == 0u.
  }
-@@ -2984,7 +3162,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+@@ -2984,7 +3164,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
  void RenderForwardClustered::_render_shadow_process() {
  	RenderingDevice *rd = RenderingDevice::get_singleton();
  	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
@@ -92645,7 +93911,21 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	}
  
  	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
-@@ -3269,7 +3450,26 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3198,7 +3381,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
+ 	RD::get_singleton()->draw_command_end_label();
+ }
+ 
+-void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) {
++void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, const RID &p_geom_facing_buffer, float p_exposure_normalization) {
+ 	RENDER_TIMESTAMP("Render SDFGI");
+ 
+ 	RD::get_singleton()->draw_command_begin_label("Render SDFGI Voxel");
+@@ -3265,11 +3448,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+ 		scene_data.emissive_exposure_normalization = p_exposure_normalization;
+ 		uint32_t uniform_buffer_index = _setup_environment(&render_data, true, fb_size, fb_size, Color());
+ 
+-		RID rp_uniform_set = _setup_sdfgi_render_pass_uniform_set(p_albedo_texture, p_emission_texture, p_emission_aniso_texture, p_geom_facing_texture, RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), uniform_buffer_index);
++		RID rp_uniform_set = _setup_sdfgi_render_pass_uniform_set(p_albedo_texture, p_emission_texture, p_emission_aniso_texture, p_geom_facing_texture, p_geom_facing_buffer, RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), uniform_buffer_index);
  
  		HashMap<Size2i, RID>::Iterator E = sdfgi_framebuffer_size_cache.find(fb_size);
  		if (!E) {
@@ -92673,7 +93953,48 @@ index 028f18de6bc..7fd2a9b41a3 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -4650,6 +4850,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -3894,7 +4096,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+ 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
+ }
+ 
+-RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index) {
++RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, RID p_geom_facing_buffer, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index) {
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+ 	thread_local LocalVector<RD::Uniform> uniforms;
+ 	uniforms.clear();
+@@ -4090,10 +4292,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+ 		uniforms.push_back(u);
+ 	}
+ 	{
++		// With no image atomics (WebGPU) the SDF fragment shader writes the facing
++		// bitmask into a storage buffer at binding 27 instead of the image; see
++		// scene_forward_clustered_inc.glsl / scene_forward_clustered.glsl.
+ 		RD::Uniform u;
+-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+-		u.binding = 27;
+-		u.append_id(p_geom_facing_texture);
++		if (p_geom_facing_buffer.is_valid()) {
++			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++			u.binding = 27;
++			u.append_id(p_geom_facing_buffer);
++		} else {
++			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
++			u.binding = 27;
++			u.append_id(p_geom_facing_texture);
++		}
+ 		uniforms.push_back(u);
+ 	}
+ 	{
+@@ -4190,7 +4401,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
+ 	static const uint32_t history_frames_to_converge[RSE::ENV_SDFGI_CONVERGE_MAX] = { 5, 10, 15, 20, 25, 30 };
+ 	uint32_t requested_history_size = history_frames_to_converge[gi.sdfgi_frames_to_converge];
+ 
+-	if (sdfgi.is_valid() && (sdfgi->num_cascades != environment_get_sdfgi_cascades(p_environment) || sdfgi->min_cell_size != environment_get_sdfgi_min_cell_size(p_environment) || requested_history_size != sdfgi->history_size || sdfgi->uses_occlusion != environment_get_sdfgi_use_occlusion(p_environment) || sdfgi->y_scale_mode != environment_get_sdfgi_y_scale(p_environment))) {
++	if (sdfgi.is_valid() && (sdfgi->num_cascades != environment_get_sdfgi_cascades(p_environment) || sdfgi->min_cell_size != environment_get_sdfgi_min_cell_size(p_environment) || requested_history_size != sdfgi->history_size || sdfgi->uses_occlusion_config != environment_get_sdfgi_use_occlusion(p_environment) || sdfgi->y_scale_mode != environment_get_sdfgi_y_scale(p_environment))) {
+ 		//configuration changed, erase
+ 		sdfgi.unref();
+ 		rb->set_custom_data(RB_SCOPE_SDFGI, sdfgi);
+@@ -4650,6 +4861,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -92694,7 +94015,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +5118,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5129,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -92718,7 +94039,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,7 +5449,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,7 +5460,91 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -92810,7 +94131,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	singleton = this;
  
  	/* SCENE SHADER */
-@@ -5297,6 +5597,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5608,28 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -92820,15 +94141,26 @@ index 028f18de6bc..7fd2a9b41a3 100644
 +			// shader already carries a non-atomic fallback behind NO_IMAGE_ATOMICS
 +			// (imageLoad + imageStore), and Tint aborts outright on
 +			// OpImageTexelPointer, so select it whenever the device lacks the feature.
-+			if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
++			// Debug-only override (FAST_GI_FORCE_NO_IMAGE_ATOMICS=1) to reproduce the
++			// WebGPU racy read-modify-write path on a driver that does support image
++			// atomics, for deep A/B comparison of the SDFGI geometry-facing volume.
++			String force_no_atomics = OS::get_singleton()->get_environment("FAST_GI_FORCE_NO_IMAGE_ATOMICS");
++			const bool no_image_atomics = !RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) ||
++					(!force_no_atomics.is_empty() && force_no_atomics != "0");
++			if (no_image_atomics) {
 +				defines += "\n#define NO_IMAGE_ATOMICS\n";
++				// The SDF voxelization must OR geometry-facing bits per voxel. WebGPU
++				// has no image atomics, so it accumulates them in a storage buffer with
++				// atomicOr (fragment-stage SSBO atomics are supported); MODE_STORE in
++				// sdfgi_preprocess.glsl merges the buffer with the scrolled texture bits.
++				defines += "\n#define GEOM_FACING_ATOMIC_BUFFER\n";
 +			}
 +		}
 +
  		scene_shader.init(defines);
  	}
  
-@@ -5388,6 +5699,17 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5388,6 +5721,17 @@ RenderForwardClustered::RenderForwardClustered() {
  
  	taa = memnew(RendererRD::TAA);
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
@@ -92846,7 +94178,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-@@ -5411,6 +5733,11 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,6 +5755,11 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -92858,7 +94190,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_effect) {
  		memdelete(mfx_temporal_effect);
-@@ -5460,4 +5787,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5809,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -92868,7 +94200,7 @@ index 028f18de6bc..7fd2a9b41a3 100644
 +	}
  }
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-index aff29be18d2..467a5af25e1 100644
+index aff29be18d2..d4e8dce0551 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 @@ -35,6 +35,7 @@
@@ -92912,6 +94244,15 @@ index aff29be18d2..467a5af25e1 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
  		RendererRD::MFXTemporalContext *get_mfx_temporal_context() const { return mfx_temporal_context; }
+@@ -176,7 +189,7 @@ private:
+ 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
+ 
+ 	void _update_render_base_uniform_set();
+-	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
++	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, RID p_geom_facing_buffer, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
+ 	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false);
+ 
+ 	struct BestFitNormal {
 @@ -422,6 +435,12 @@ private:
  
  		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
@@ -92943,6 +94284,15 @@ index aff29be18d2..467a5af25e1 100644
  	RendererRD::SSEffects *ss_effects = nullptr;
  
  #ifdef METAL_MFXTEMPORAL_ENABLED
+@@ -824,7 +847,7 @@ protected:
+ 
+ 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
+ 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
+-	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) override;
++	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, const RID &p_geom_facing_buffer, float p_exposure_normalization) override;
+ 	virtual void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override;
+ 
+ public:
 diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
 index ab3a4a9f4b9..68ea8b1a295 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
@@ -92979,6 +94329,32 @@ index ab3a4a9f4b9..68ea8b1a295 100644
  		}
  
  		Vector<String> color_pass_flags = {
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+index 870bdbd5d29..052e1de931d 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -1872,7 +1872,7 @@ void RenderForwardMobile::_render_uv2(const PagedArray<RenderGeometryInstance *>
+ 	RD::get_singleton()->draw_command_end_label();
+ }
+ 
+-void RenderForwardMobile::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) {
++void RenderForwardMobile::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, const RID &p_geom_facing_buffer, float p_exposure_normalization) {
+ 	// we don't do SDFGI in low end..
+ }
+ 
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+index 50ca1b634bb..0c691e12311 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -601,7 +601,7 @@ protected:
+ 
+ 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
+ 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
+-	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) override;
++	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, const RID &p_geom_facing_buffer, float p_exposure_normalization) override;
+ 	virtual void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override;
+ 
+ 	/* Forward ID */
 diff --git a/servers/rendering/renderer_rd/pipeline_deferred_rd.h b/servers/rendering/renderer_rd/pipeline_deferred_rd.h
 index 54e512986eb..322f8e6d038 100644
 --- a/servers/rendering/renderer_rd/pipeline_deferred_rd.h
@@ -93307,7 +94683,7 @@ index 38540f43961..b0be5f81f42 100644
  	memdelete(mfx_spatial);
  #endif
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.h b/servers/rendering/renderer_rd/renderer_scene_render_rd.h
-index 5c13984313f..1e2a3de0f4e 100644
+index 5c13984313f..d69f4680c7c 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.h
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.h
 @@ -36,6 +36,7 @@
@@ -93350,6 +94726,15 @@ index 5c13984313f..1e2a3de0f4e 100644
  	RendererRD::VRS *vrs = nullptr;
  	RendererRD::Resolve *resolve_effects = nullptr;
  #ifdef METAL_ENABLED
+@@ -94,7 +113,7 @@ protected:
+ 
+ 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) = 0;
+ 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) = 0;
+-	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) = 0;
++	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, const RID &p_geom_facing_buffer, float p_exposure_normalization) = 0;
+ 	virtual void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) = 0;
+ 
+ 	void _debug_sdfgi_probes(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_framebuffer, uint32_t p_view_count, const Projection *p_camera_with_transforms);
 diff --git a/servers/rendering/renderer_rd/shader_rd.cpp b/servers/rendering/renderer_rd/shader_rd.cpp
 index b4e30f68485..08ed9c39f0c 100644
 --- a/servers/rendering/renderer_rd/shader_rd.cpp
@@ -93864,10 +95249,101 @@ index 94bc126d91b..0887503f513 100644
  layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D output_buffer;
  
 diff --git a/servers/rendering/renderer_rd/shaders/environment/gi.glsl b/servers/rendering/renderer_rd/shaders/environment/gi.glsl
-index 7ec95668e7c..898f9a87314 100644
+index 7ec95668e7c..9ec44ae6b7c 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/gi.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/gi.glsl
-@@ -675,6 +675,9 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
+@@ -22,15 +22,58 @@ layout(constant_id = 2) const bool sc_use_vrs = false;
+ 
+ //set 0 for SDFGI and render buffers
+ 
+-layout(set = 0, binding = 1) uniform texture3D sdf_cascades[SDFGI_MAX_CASCADES];
+-layout(set = 0, binding = 2) uniform texture3D light_cascades[SDFGI_MAX_CASCADES];
+-layout(set = 0, binding = 3) uniform texture3D aniso0_cascades[SDFGI_MAX_CASCADES];
+-layout(set = 0, binding = 4) uniform texture3D aniso1_cascades[SDFGI_MAX_CASCADES];
++layout(set = 0, binding = 20) uniform texture3D sdf_cascade_0;
++layout(set = 0, binding = 21) uniform texture3D sdf_cascade_1;
++layout(set = 0, binding = 22) uniform texture3D sdf_cascade_2;
++layout(set = 0, binding = 23) uniform texture3D sdf_cascade_3;
++layout(set = 0, binding = 24) uniform texture3D sdf_cascade_4;
++layout(set = 0, binding = 25) uniform texture3D sdf_cascade_5;
++layout(set = 0, binding = 26) uniform texture3D sdf_cascade_6;
++layout(set = 0, binding = 27) uniform texture3D sdf_cascade_7;
++layout(set = 0, binding = 28) uniform texture3D light_cascade_0;
++layout(set = 0, binding = 29) uniform texture3D light_cascade_1;
++layout(set = 0, binding = 30) uniform texture3D light_cascade_2;
++layout(set = 0, binding = 31) uniform texture3D light_cascade_3;
++layout(set = 0, binding = 32) uniform texture3D light_cascade_4;
++layout(set = 0, binding = 33) uniform texture3D light_cascade_5;
++layout(set = 0, binding = 34) uniform texture3D light_cascade_6;
++layout(set = 0, binding = 35) uniform texture3D light_cascade_7;
++
+ layout(set = 0, binding = 5) uniform texture3D occlusion_texture;
+ 
+ layout(set = 0, binding = 6) uniform sampler linear_sampler;
+ layout(set = 0, binding = 7) uniform sampler linear_sampler_with_mipmaps;
+ 
++// WebGPU has no texture descriptor arrays; see gi.cpp's _sdfgi_append_cascade_textures().
++vec4 sdfgi_sdf_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return textureLod(sampler3D(sdf_cascade_0, linear_sampler), p_uvw, 0.0);
++		case 1: return textureLod(sampler3D(sdf_cascade_1, linear_sampler), p_uvw, 0.0);
++		case 2: return textureLod(sampler3D(sdf_cascade_2, linear_sampler), p_uvw, 0.0);
++		case 3: return textureLod(sampler3D(sdf_cascade_3, linear_sampler), p_uvw, 0.0);
++		case 4: return textureLod(sampler3D(sdf_cascade_4, linear_sampler), p_uvw, 0.0);
++		case 5: return textureLod(sampler3D(sdf_cascade_5, linear_sampler), p_uvw, 0.0);
++		case 6: return textureLod(sampler3D(sdf_cascade_6, linear_sampler), p_uvw, 0.0);
++		case 7: return textureLod(sampler3D(sdf_cascade_7, linear_sampler), p_uvw, 0.0);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 sdfgi_light_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return textureLod(sampler3D(light_cascade_0, linear_sampler), p_uvw, 0.0);
++		case 1: return textureLod(sampler3D(light_cascade_1, linear_sampler), p_uvw, 0.0);
++		case 2: return textureLod(sampler3D(light_cascade_2, linear_sampler), p_uvw, 0.0);
++		case 3: return textureLod(sampler3D(light_cascade_3, linear_sampler), p_uvw, 0.0);
++		case 4: return textureLod(sampler3D(light_cascade_4, linear_sampler), p_uvw, 0.0);
++		case 5: return textureLod(sampler3D(light_cascade_5, linear_sampler), p_uvw, 0.0);
++		case 6: return textureLod(sampler3D(light_cascade_6, linear_sampler), p_uvw, 0.0);
++		case 7: return textureLod(sampler3D(light_cascade_7, linear_sampler), p_uvw, 0.0);
++		default: return vec4(0.0);
++	}
++}
++
++
+ struct ProbeCascadeData {
+ 	vec3 position;
+ 	float to_probe;
+@@ -412,11 +455,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
+ 					vec3 pos = ray_pos - sdfgi.cascades[i].position;
+ 					pos *= sdfgi.cascades[i].to_cell * pos_to_uvw;
+ 
+-					float fdistance = textureLod(sampler3D(sdf_cascades[i], linear_sampler), pos, 0.0).r * 255.0 - 1.1;
++					float fdistance = sdfgi_sdf_sample(i, pos).r * 255.0 - 1.1;
+ 
+ 					vec4 hit_light = vec4(0.0);
+ 					if (fdistance < softness) {
+-						hit_light.rgb = textureLod(sampler3D(light_cascades[i], linear_sampler), pos, 0.0).rgb;
++						hit_light.rgb = sdfgi_light_sample(i, pos).rgb;
+ 						hit_light.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
+ 						hit_light.a = clamp(1.0 - (fdistance / softness), 0.0, 1.0);
+ 						hit_light.rgb *= hit_light.a;
+@@ -428,11 +471,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
+ 						pos = ray_pos - sdfgi.cascades[next_i].position;
+ 						pos *= sdfgi.cascades[next_i].to_cell * pos_to_uvw;
+ 
+-						float fdistance2 = textureLod(sampler3D(sdf_cascades[next_i], linear_sampler), pos, 0.0).r * 255.0 - 1.1;
++						float fdistance2 = sdfgi_sdf_sample(next_i, pos).r * 255.0 - 1.1;
+ 
+ 						vec4 hit_light2 = vec4(0.0);
+ 						if (fdistance2 < softness) {
+-							hit_light2.rgb = textureLod(sampler3D(light_cascades[next_i], linear_sampler), pos, 0.0).rgb;
++							hit_light2.rgb = sdfgi_light_sample(next_i, pos).rgb;
+ 							hit_light2.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
+ 							hit_light2.a = clamp(1.0 - (fdistance2 / softness), 0.0, 1.0);
+ 							hit_light2.rgb *= hit_light2.a;
+@@ -675,6 +718,9 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
  }
  
  void main() {
@@ -93878,10 +95354,45 @@ index 7ec95668e7c..898f9a87314 100644
  
  	uint vrs_x, vrs_y;
 diff --git a/servers/rendering/renderer_rd/shaders/environment/sdfgi_direct_light.glsl b/servers/rendering/renderer_rd/shaders/environment/sdfgi_direct_light.glsl
-index ea32726132b..2e4db300356 100644
+index ea32726132b..b0e87e43829 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/sdfgi_direct_light.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/sdfgi_direct_light.glsl
-@@ -37,9 +37,13 @@ layout(set = 0, binding = 5, std430) restrict buffer readonly ProcessVoxels {
+@@ -8,10 +8,33 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+ 
+ #define MAX_CASCADES 8
+ 
+-layout(set = 0, binding = 1) uniform texture3D sdf_cascades[MAX_CASCADES];
++layout(set = 0, binding = 20) uniform texture3D sdf_cascade_0;
++layout(set = 0, binding = 21) uniform texture3D sdf_cascade_1;
++layout(set = 0, binding = 22) uniform texture3D sdf_cascade_2;
++layout(set = 0, binding = 23) uniform texture3D sdf_cascade_3;
++layout(set = 0, binding = 24) uniform texture3D sdf_cascade_4;
++layout(set = 0, binding = 25) uniform texture3D sdf_cascade_5;
++layout(set = 0, binding = 26) uniform texture3D sdf_cascade_6;
++layout(set = 0, binding = 27) uniform texture3D sdf_cascade_7;
+ layout(set = 0, binding = 2) uniform sampler linear_sampler;
+ layout(set = 0, binding = 3) uniform sampler linear_sampler_with_mipmaps;
+ 
++// WebGPU has no texture descriptor arrays; see gi.cpp's _sdfgi_append_cascade_textures().
++vec4 sdfgi_sdf_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return texture(sampler3D(sdf_cascade_0, linear_sampler), p_uvw);
++		case 1: return texture(sampler3D(sdf_cascade_1, linear_sampler), p_uvw);
++		case 2: return texture(sampler3D(sdf_cascade_2, linear_sampler), p_uvw);
++		case 3: return texture(sampler3D(sdf_cascade_3, linear_sampler), p_uvw);
++		case 4: return texture(sampler3D(sdf_cascade_4, linear_sampler), p_uvw);
++		case 5: return texture(sampler3D(sdf_cascade_5, linear_sampler), p_uvw);
++		case 6: return texture(sampler3D(sdf_cascade_6, linear_sampler), p_uvw);
++		case 7: return texture(sampler3D(sdf_cascade_7, linear_sampler), p_uvw);
++		default: return vec4(0.0);
++	}
++}
++
++
+ layout(set = 0, binding = 4, std430) restrict readonly buffer DispatchData {
+ 	uint x;
+ 	uint y;
+@@ -37,9 +60,13 @@ layout(set = 0, binding = 5, std430) restrict buffer readonly ProcessVoxels {
  }
  process_voxels;
  
@@ -93898,7 +95409,7 @@ index ea32726132b..2e4db300356 100644
  
  struct CascadeData {
  	vec3 offset; //offset of (0,0,0) in world coordinates
-@@ -318,7 +322,7 @@ void main() {
+@@ -318,7 +345,7 @@ void main() {
  	for (uint i = 0; i < params.light_count; i++) {
  		float attenuation = 1.0;
  		vec3 direction;
@@ -93907,7 +95418,16 @@ index ea32726132b..2e4db300356 100644
  		vec3 texture_color = vec3(1.0);
  
  		switch (lights.data[i].type) {
-@@ -509,7 +513,11 @@ void main() {
+@@ -405,7 +432,7 @@ void main() {
+ 				//read how much to advance from SDF
+ 				vec3 uvw = (pos + ray_dir * advance) * pos_to_uvw;
+ 
+-				float distance = texture(sampler3D(sdf_cascades[j], linear_sampler), uvw).r * 255.0 - 1.0;
++				float distance = sdfgi_sdf_sample(j, uvw).r * 255.0 - 1.0;
+ 				if (distance < 0.001) {
+ 					//consider hit
+ 					hit = true;
+@@ -509,7 +536,11 @@ void main() {
  	//save to 3D textures
  	imageStore(dst_aniso0, positioni, aniso0);
  	imageStore(dst_aniso1, positioni, vec4(aniso1, 0.0, 0.0));
@@ -93919,7 +95439,7 @@ index ea32726132b..2e4db300356 100644
  
  	//also fill neighbors, so light interpolation during the indirect pass works
  
-@@ -548,7 +556,11 @@ void main() {
+@@ -548,7 +579,11 @@ void main() {
  	for (uint i = 0; i < max_neighbours; i++) {
  		if (bool(neighbors & (1 << i))) {
  			ivec3 neighbour_pos = positioni + neighbour_positions[i];
@@ -93931,7 +95451,7 @@ index ea32726132b..2e4db300356 100644
  			imageStore(dst_aniso0, neighbour_pos, aniso0);
  			imageStore(dst_aniso1, neighbour_pos, vec4(aniso1, 0.0, 0.0));
  		}
-@@ -572,4 +584,12 @@ void main() {
+@@ -572,4 +607,12 @@ void main() {
  	process_voxels.data[voxel_index].light_aniso = light_aniso;
  
  #endif
@@ -93945,10 +95465,114 @@ index ea32726132b..2e4db300356 100644
 +#endif
  }
 diff --git a/servers/rendering/renderer_rd/shaders/environment/sdfgi_integrate.glsl b/servers/rendering/renderer_rd/shaders/environment/sdfgi_integrate.glsl
-index afd2db0e12b..0dd82d9c2f8 100644
+index afd2db0e12b..7ee73f66bc0 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/sdfgi_integrate.glsl
 +++ b/servers/rendering/renderer_rd/shaders/environment/sdfgi_integrate.glsl
-@@ -30,7 +30,11 @@ layout(set = 0, binding = 7, std140) uniform Cascades {
+@@ -10,13 +10,99 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+ 
+ #define MAX_CASCADES 8
+ 
+-layout(set = 0, binding = 1) uniform texture3D sdf_cascades[MAX_CASCADES];
+-layout(set = 0, binding = 2) uniform texture3D light_cascades[MAX_CASCADES];
+-layout(set = 0, binding = 3) uniform texture3D aniso0_cascades[MAX_CASCADES];
+-layout(set = 0, binding = 4) uniform texture3D aniso1_cascades[MAX_CASCADES];
++layout(set = 0, binding = 20) uniform texture3D sdf_cascade_0;
++layout(set = 0, binding = 21) uniform texture3D sdf_cascade_1;
++layout(set = 0, binding = 22) uniform texture3D sdf_cascade_2;
++layout(set = 0, binding = 23) uniform texture3D sdf_cascade_3;
++layout(set = 0, binding = 24) uniform texture3D sdf_cascade_4;
++layout(set = 0, binding = 25) uniform texture3D sdf_cascade_5;
++layout(set = 0, binding = 26) uniform texture3D sdf_cascade_6;
++layout(set = 0, binding = 27) uniform texture3D sdf_cascade_7;
++layout(set = 0, binding = 28) uniform texture3D light_cascade_0;
++layout(set = 0, binding = 29) uniform texture3D light_cascade_1;
++layout(set = 0, binding = 30) uniform texture3D light_cascade_2;
++layout(set = 0, binding = 31) uniform texture3D light_cascade_3;
++layout(set = 0, binding = 32) uniform texture3D light_cascade_4;
++layout(set = 0, binding = 33) uniform texture3D light_cascade_5;
++layout(set = 0, binding = 34) uniform texture3D light_cascade_6;
++layout(set = 0, binding = 35) uniform texture3D light_cascade_7;
++layout(set = 0, binding = 36) uniform texture3D aniso0_cascade_0;
++layout(set = 0, binding = 37) uniform texture3D aniso0_cascade_1;
++layout(set = 0, binding = 38) uniform texture3D aniso0_cascade_2;
++layout(set = 0, binding = 39) uniform texture3D aniso0_cascade_3;
++layout(set = 0, binding = 40) uniform texture3D aniso0_cascade_4;
++layout(set = 0, binding = 41) uniform texture3D aniso0_cascade_5;
++layout(set = 0, binding = 42) uniform texture3D aniso0_cascade_6;
++layout(set = 0, binding = 43) uniform texture3D aniso0_cascade_7;
++layout(set = 0, binding = 44) uniform texture3D aniso1_cascade_0;
++layout(set = 0, binding = 45) uniform texture3D aniso1_cascade_1;
++layout(set = 0, binding = 46) uniform texture3D aniso1_cascade_2;
++layout(set = 0, binding = 47) uniform texture3D aniso1_cascade_3;
++layout(set = 0, binding = 48) uniform texture3D aniso1_cascade_4;
++layout(set = 0, binding = 49) uniform texture3D aniso1_cascade_5;
++layout(set = 0, binding = 50) uniform texture3D aniso1_cascade_6;
++layout(set = 0, binding = 51) uniform texture3D aniso1_cascade_7;
+ 
+ layout(set = 0, binding = 6) uniform sampler linear_sampler;
+ 
++// WebGPU has no texture descriptor arrays; see gi.cpp's _sdfgi_append_cascade_textures().
++vec4 sdfgi_sdf_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return texture(sampler3D(sdf_cascade_0, linear_sampler), p_uvw);
++		case 1: return texture(sampler3D(sdf_cascade_1, linear_sampler), p_uvw);
++		case 2: return texture(sampler3D(sdf_cascade_2, linear_sampler), p_uvw);
++		case 3: return texture(sampler3D(sdf_cascade_3, linear_sampler), p_uvw);
++		case 4: return texture(sampler3D(sdf_cascade_4, linear_sampler), p_uvw);
++		case 5: return texture(sampler3D(sdf_cascade_5, linear_sampler), p_uvw);
++		case 6: return texture(sampler3D(sdf_cascade_6, linear_sampler), p_uvw);
++		case 7: return texture(sampler3D(sdf_cascade_7, linear_sampler), p_uvw);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 sdfgi_light_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return texture(sampler3D(light_cascade_0, linear_sampler), p_uvw);
++		case 1: return texture(sampler3D(light_cascade_1, linear_sampler), p_uvw);
++		case 2: return texture(sampler3D(light_cascade_2, linear_sampler), p_uvw);
++		case 3: return texture(sampler3D(light_cascade_3, linear_sampler), p_uvw);
++		case 4: return texture(sampler3D(light_cascade_4, linear_sampler), p_uvw);
++		case 5: return texture(sampler3D(light_cascade_5, linear_sampler), p_uvw);
++		case 6: return texture(sampler3D(light_cascade_6, linear_sampler), p_uvw);
++		case 7: return texture(sampler3D(light_cascade_7, linear_sampler), p_uvw);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 sdfgi_aniso0_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return texture(sampler3D(aniso0_cascade_0, linear_sampler), p_uvw);
++		case 1: return texture(sampler3D(aniso0_cascade_1, linear_sampler), p_uvw);
++		case 2: return texture(sampler3D(aniso0_cascade_2, linear_sampler), p_uvw);
++		case 3: return texture(sampler3D(aniso0_cascade_3, linear_sampler), p_uvw);
++		case 4: return texture(sampler3D(aniso0_cascade_4, linear_sampler), p_uvw);
++		case 5: return texture(sampler3D(aniso0_cascade_5, linear_sampler), p_uvw);
++		case 6: return texture(sampler3D(aniso0_cascade_6, linear_sampler), p_uvw);
++		case 7: return texture(sampler3D(aniso0_cascade_7, linear_sampler), p_uvw);
++		default: return vec4(0.0);
++	}
++}
++
++vec4 sdfgi_aniso1_sample(uint p_cascade, vec3 p_uvw) {
++	switch (p_cascade) {
++		case 0: return texture(sampler3D(aniso1_cascade_0, linear_sampler), p_uvw);
++		case 1: return texture(sampler3D(aniso1_cascade_1, linear_sampler), p_uvw);
++		case 2: return texture(sampler3D(aniso1_cascade_2, linear_sampler), p_uvw);
++		case 3: return texture(sampler3D(aniso1_cascade_3, linear_sampler), p_uvw);
++		case 4: return texture(sampler3D(aniso1_cascade_4, linear_sampler), p_uvw);
++		case 5: return texture(sampler3D(aniso1_cascade_5, linear_sampler), p_uvw);
++		case 6: return texture(sampler3D(aniso1_cascade_6, linear_sampler), p_uvw);
++		case 7: return texture(sampler3D(aniso1_cascade_7, linear_sampler), p_uvw);
++		default: return vec4(0.0);
++	}
++}
++
++
+ struct CascadeData {
+ 	vec3 offset; //offset of (0,0,0) in world coordinates
+ 	float to_cell; // 1/bounds * grid_size
+@@ -30,7 +116,11 @@ layout(set = 0, binding = 7, std140) uniform Cascades {
  }
  cascades;
  
@@ -93961,7 +95585,37 @@ index afd2db0e12b..0dd82d9c2f8 100644
  layout(rgba16i, set = 0, binding = 9) uniform restrict iimage2DArray lightprobe_history_texture;
  layout(rgba32i, set = 0, binding = 10) uniform restrict iimage2D lightprobe_average_texture;
  
-@@ -466,8 +470,13 @@ void main() {
+@@ -224,7 +314,7 @@ void main() {
+ 				//read how much to advance from SDF
+ 				uvw = (pos + ray_dir * advance) * pos_to_uvw;
+ 
+-				float distance = texture(sampler3D(sdf_cascades[j], linear_sampler), uvw).r * 255.0 - 1.0;
++				float distance = sdfgi_sdf_sample(j, uvw).r * 255.0 - 1.0;
+ 				if (distance < 0.05) {
+ 					//consider hit
+ 					hit = true;
+@@ -253,14 +343,14 @@ void main() {
+ 				if (j == hit_cascade) {
+ 					const float EPSILON = 0.001;
+ 					vec3 hit_normal = normalize(vec3(
+-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(EPSILON, 0.0, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(EPSILON, 0.0, 0.0)).r,
+-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, EPSILON, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, EPSILON, 0.0)).r,
+-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, 0.0, EPSILON)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, 0.0, EPSILON)).r));
++							sdfgi_sdf_sample(hit_cascade, uvw + vec3(EPSILON, 0.0, 0.0)).r - sdfgi_sdf_sample(hit_cascade, uvw - vec3(EPSILON, 0.0, 0.0)).r,
++							sdfgi_sdf_sample(hit_cascade, uvw + vec3(0.0, EPSILON, 0.0)).r - sdfgi_sdf_sample(hit_cascade, uvw - vec3(0.0, EPSILON, 0.0)).r,
++							sdfgi_sdf_sample(hit_cascade, uvw + vec3(0.0, 0.0, EPSILON)).r - sdfgi_sdf_sample(hit_cascade, uvw - vec3(0.0, 0.0, EPSILON)).r));
+ 
+-					vec3 hit_light = texture(sampler3D(light_cascades[hit_cascade], linear_sampler), uvw).rgb;
+-					vec4 aniso0 = texture(sampler3D(aniso0_cascades[hit_cascade], linear_sampler), uvw);
++					vec3 hit_light = sdfgi_light_sample(hit_cascade, uvw).rgb;
++					vec4 aniso0 = sdfgi_aniso0_sample(hit_cascade, uvw);
+ 					vec3 hit_aniso0 = aniso0.rgb;
+-					vec3 hit_aniso1 = vec3(aniso0.a, texture(sampler3D(aniso1_cascades[hit_cascade], linear_sampler), uvw).rg);
++					vec3 hit_aniso1 = vec3(aniso0.a, sdfgi_aniso1_sample(hit_cascade, uvw).rg);
+ 
+ 					//one liner magic
+ 					light.rgb = hit_light * (dot(max(vec3(0.0), (hit_normal * hit_aniso0)), vec3(1.0)) + dot(max(vec3(0.0), (-hit_normal * hit_aniso1)), vec3(1.0)));
+@@ -466,8 +556,13 @@ void main() {
  		if (copy_to[i] == ivec3(-2, -2, -2)) {
  			continue;
  		}
@@ -93975,7 +95629,7 @@ index afd2db0e12b..0dd82d9c2f8 100644
  	}
  
  #endif
-@@ -618,4 +627,16 @@ void main() {
+@@ -618,4 +713,16 @@ void main() {
  	}
  
  #endif
@@ -93992,6 +95646,357 @@ index afd2db0e12b..0dd82d9c2f8 100644
 +	}
 +#endif
  }
+diff --git a/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl b/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
+index cb4c6637a18..575f03e5c0b 100644
+--- a/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
++++ b/servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl
+@@ -54,8 +54,31 @@ uvec4 group_load(ivec3 p_pos) {
+ #ifdef MODE_OCCLUSION
+ 
+ layout(r16ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_color;
++#ifndef SDFGI_OCCLUSION_SSBO
+ layout(r8, set = 0, binding = 2) uniform restrict image3D dst_occlusion[8];
++#else
++#ifdef SDFGI_OCCLUSION_SSBO
++// WebGPU cannot bind storage-image arrays and its storage-texture read modes are
++// limited, so the eight per-octant occlusion volumes live in one storage buffer
++// here (one u8 value per voxel, four voxels packed per uint). Native keeps the
++// eight read-write r8 image3D volumes.
++layout(set = 0, binding = 13, std430) restrict buffer OcclusionVolumes {
++	uint data[];
++}
++occlusion_volumes;
++#endif
++#define OCC_LOAD(p_pos) (float(sdfgi_occ_volume_load(p_pos, int(params.occlusion_index))) / 255.0)
++#define OCC_STORE(p_pos, p_value) sdfgi_occ_volume_store(p_pos, int(params.occlusion_index), p_value)
++#endif
+ layout(r32ui, set = 0, binding = 3) uniform restrict readonly uimage3D src_facing;
++#ifdef SDFGI_FACING_BUFFER
++// WebGPU: the raster pass writes facing bits to the atomic storage buffer (the
++// texture only holds scrolled bits), so OR it here as MODE_STORE does.
++layout(set = 0, binding = 12, std430) restrict readonly buffer GeomFacingBuffer {
++	uint data[];
++}
++geom_facing_buffer;
++#endif
+ 
+ const uvec2 group_size_offset[11] = uvec2[](uvec2(1, 0), uvec2(3, 1), uvec2(6, 4), uvec2(10, 10), uvec2(15, 20), uvec2(21, 35), uvec2(28, 56), uvec2(36, 84), uvec2(42, 120), uvec2(46, 162), uvec2(48, 208));
+ const uint group_pos[256] = uint[](0,
+@@ -84,13 +107,41 @@ uint get_facing(ivec3 p_pos) {
+ 
+ layout(rgba8ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_positions;
+ layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_albedo;
++#ifndef SDFGI_OCCLUSION_SSBO
+ layout(r8, set = 0, binding = 3) uniform restrict readonly image3D src_occlusion[8];
++#else
++#ifdef SDFGI_OCCLUSION_SSBO
++// WebGPU cannot bind storage-image arrays and its storage-texture read modes are
++// limited, so the eight per-octant occlusion volumes live in one storage buffer
++// here (one u8 value per voxel, four voxels packed per uint). Native keeps the
++// eight read-write r8 image3D volumes.
++layout(set = 0, binding = 13, std430) restrict buffer OcclusionVolumes {
++	uint data[];
++}
++occlusion_volumes;
++#endif
++#endif
+ layout(r32ui, set = 0, binding = 4) uniform restrict readonly uimage3D src_light;
+ layout(r32ui, set = 0, binding = 5) uniform restrict readonly uimage3D src_light_aniso;
+ layout(r32ui, set = 0, binding = 6) uniform restrict readonly uimage3D src_facing;
++#ifdef SDFGI_FACING_BUFFER
++// WebGPU fallback: the raster voxelization accumulates facing bits with storage-buffer
++// atomics (scene_forward_clustered.glsl); the scrolled bits are still in src_facing, so
++// OR both when packing the ProcessVoxel list.
++layout(set = 0, binding = 12, std430) restrict readonly buffer GeomFacingBuffer {
++	uint data[];
++}
++geom_facing_buffer;
++#endif
+ 
+ layout(r8, set = 0, binding = 7) uniform restrict writeonly image3D dst_sdf;
++#ifdef SDFGI_OCCLUSION_SSBO
++// rgba8unorm is a core WebGPU *write-only* storage format and stays sampleable
++// (linear-filtered) for the GI consumer; uint storage would not be sampleable.
++layout(rgba8, set = 0, binding = 8) uniform restrict writeonly image3D dst_occlusion;
++#else
+ layout(r16ui, set = 0, binding = 8) uniform restrict writeonly uimage3D dst_occlusion;
++#endif
+ 
+ layout(set = 0, binding = 10, std430) restrict buffer DispatchData {
+ 	uint x;
+@@ -150,8 +201,22 @@ src_process_voxels;
+ 
+ #ifdef MODE_SCROLL_OCCLUSION
+ 
++#ifndef SDFGI_OCCLUSION_SSBO
+ layout(r8, set = 0, binding = 1) uniform restrict image3D dst_occlusion[8];
+ layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_occlusion;
++#else
++#ifdef SDFGI_OCCLUSION_SSBO
++// WebGPU cannot bind storage-image arrays and its storage-texture read modes are
++// limited, so the eight per-octant occlusion volumes live in one storage buffer
++// here (one u8 value per voxel, four voxels packed per uint). Native keeps the
++// eight read-write r8 image3D volumes.
++layout(set = 0, binding = 13, std430) restrict buffer OcclusionVolumes {
++	uint data[];
++}
++occlusion_volumes;
++#endif
++layout(rgba8, set = 0, binding = 2) uniform restrict readonly image3D src_occlusion;
++#endif
+ 
+ #endif
+ 
+@@ -170,6 +235,41 @@ layout(push_constant, std430) uniform Params {
+ }
+ params;
+ 
++#ifdef SDFGI_OCCLUSION_SSBO
++#if defined(MODE_OCCLUSION) || defined(MODE_SCROLL_OCCLUSION) || defined(MODE_STORE)
++// Out-of-bounds accesses are silently discarded by imageStore/imageLoad on the
++// native path; a storage-buffer index must be validated explicitly (WebGPU clamps
++// out-of-range indices instead of dropping the access).
++bool sdfgi_occ_in_bounds(ivec3 p_pos) {
++	const ivec3 grid = ivec3(params.grid_size);
++	return all(greaterThanEqual(p_pos, ivec3(0))) && all(lessThan(p_pos, grid));
++}
++
++uint sdfgi_occ_volume_load(ivec3 p_pos, int p_index) {
++	if (!sdfgi_occ_in_bounds(p_pos)) {
++		return 0;
++	}
++	const uint grid = uint(params.grid_size);
++	const uint voxel = uint(p_pos.x) + uint(p_pos.y) * grid + uint(p_pos.z) * grid * grid;
++	const uint byte_idx = uint(p_index) * grid * grid * grid + voxel;
++	return (occlusion_volumes.data[byte_idx >> 2] >> ((byte_idx & 3) * 8)) & 0xFF;
++}
++
++void sdfgi_occ_volume_store(ivec3 p_pos, int p_index, float p_value) {
++	if (!sdfgi_occ_in_bounds(p_pos)) {
++		return;
++	}
++	const uint grid = uint(params.grid_size);
++	const uint voxel = uint(p_pos.x) + uint(p_pos.y) * grid + uint(p_pos.z) * grid * grid;
++	const uint byte_idx = uint(p_index) * grid * grid * grid + voxel;
++	const uint shift = (byte_idx & 3) * 8;
++	const uint word = byte_idx >> 2;
++	const uint value = uint(clamp(p_value * 255.0, 0.0, 255.0));
++	occlusion_volumes.data[word] = (occlusion_volumes.data[word] & ~(0xFFu << shift)) | (value << shift);
++}
++#endif
++#endif
++
+ void main() {
+ #ifdef MODE_SCROLL
+ 
+@@ -211,6 +311,22 @@ void main() {
+ 	ivec3 write_pos = pos + max(ivec3(0), params.scroll);
+ 
+ 	read_pos.z += params.cascade * params.grid_size;
++
++#ifdef SDFGI_OCCLUSION_SSBO
++	// Packed occlusion: 8 values of 0..15 stored as two rgba8 texels, each byte
++	// being value * 17 so that byte/255 == nibble/15 exactly (linear filtering of
++	// the sampled volume then interpolates the same numbers as native's nibbles).
++	vec4 occ_a = imageLoad(src_occlusion, read_pos);
++	vec4 occ_b = imageLoad(src_occlusion, read_pos + ivec3(params.grid_size, 0, 0));
++	uvec4 bytes_a = uvec4(round(occ_a * 255.0));
++	uvec4 bytes_b = uvec4(round(occ_b * 255.0));
++	uint occ_bytes[8] = uint[](bytes_a.r, bytes_a.g, bytes_a.b, bytes_a.a, bytes_b.r, bytes_b.g, bytes_b.b, bytes_b.a);
++
++	for (uint i = 0; i < 8; i++) {
++		float o = float(occ_bytes[i] / 17u) / 15.0;
++		sdfgi_occ_volume_store(write_pos, int(i), o);
++	}
++#else
+ 	uint occlusion = imageLoad(src_occlusion, read_pos).r;
+ 	read_pos.x += params.grid_size;
+ 	occlusion |= imageLoad(src_occlusion, read_pos).r << 16;
+@@ -221,6 +337,7 @@ void main() {
+ 		float o = float((occlusion >> occlusion_shift[i]) & 0xF) / 15.0;
+ 		imageStore(dst_occlusion[i], write_pos, vec4(o));
+ 	}
++#endif
+ 
+ #endif
+ 
+@@ -518,6 +635,11 @@ void main() {
+ 				ivec3 foffset = region_offset + offset + ivec3(j, 0, 0);
+ 				if (all(greaterThanEqual(foffset, ivec3(0))) && all(lessThan(foffset, ivec3(params.grid_size)))) {
+ 					uint f = imageLoad(src_facing, foffset).r;
++#ifdef SDFGI_FACING_BUFFER
++					const uint buf_grid = uint(params.grid_size);
++					const uint voxel_index = uint(foffset.x) + uint(foffset.y) * buf_grid + uint(foffset.z) * buf_grid * buf_grid;
++					f |= geom_facing_buffer.data[voxel_index];
++#endif
+ 					facing_pack |= f << (j * 8);
+ 				}
+ 			}
+@@ -609,7 +731,7 @@ void main() {
+ 							uint facing_x = get_facing(read_x - region_offset);
+ 							if (facing_x == 0) {
+ 								if (all(greaterThanEqual(read_x, ivec3(0))) && all(lessThan(read_x, ivec3(params.grid_size)))) {
+-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_x).r;
++									occ += OCC_LOAD(read_x);
+ 									avg += 1.0;
+ 								}
+ 							} else {
+@@ -621,7 +743,7 @@ void main() {
+ 							uint facing_y = get_facing(read_y - region_offset);
+ 							if (facing_y == 0) {
+ 								if (all(greaterThanEqual(read_y, ivec3(0))) && all(lessThan(read_y, ivec3(params.grid_size)))) {
+-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_y).r;
++									occ += OCC_LOAD(read_y);
+ 									avg += 1.0;
+ 								}
+ 							} else {
+@@ -633,7 +755,7 @@ void main() {
+ 							uint facing_z = get_facing(read_z - region_offset);
+ 							if (facing_z == 0) {
+ 								if (all(greaterThanEqual(read_z, ivec3(0))) && all(lessThan(read_z, ivec3(params.grid_size)))) {
+-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_z).r;
++									occ += OCC_LOAD(read_z);
+ 									avg += 1.0;
+ 								}
+ 							} else {
+@@ -647,7 +769,7 @@ void main() {
+ 							}
+ 						}
+ 
+-						imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
++						OCC_STORE(offset, occ);
+ 					}
+ 				}
+ 			}
+@@ -700,7 +822,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -712,7 +834,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -724,7 +846,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -738,7 +860,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -750,7 +872,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -762,7 +884,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -776,7 +898,7 @@ void main() {
+ 						if (f == 0) {
+ 							read_offset += region_offset;
+ 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
+-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
++								occ += OCC_LOAD(read_offset);
+ 								avg += 1.0;
+ 							}
+ 						}
+@@ -786,7 +908,7 @@ void main() {
+ 						occ /= avg;
+ 					}
+ 
+-					imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
++					OCC_STORE(offset, occ);
+ 				}
+ 			}
+ 		}
+@@ -920,9 +1042,9 @@ void main() {
+ 				}
+ 
+ 				if (occlude_total > 0.0) {
+-					float occ = imageLoad(dst_occlusion[params.occlusion_index], offset).r;
++					float occ = OCC_LOAD(offset);
+ 					occ *= visible / occlude_total;
+-					imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
++					OCC_STORE(offset, occ);
+ 				}
+ 			}
+ 		}
+@@ -968,7 +1090,21 @@ void main() {
+ 	imageStore(dst_sdf, pos, vec4(d));
+ 
+ 	// STORE OCCLUSION
+-
++#ifdef SDFGI_OCCLUSION_SSBO
++	// WebGPU: rgba8 packing, byte = nibble_value * 17.
++	uint occ_values[8];
++	for (int i = 0; i < 8; i++) {
++		float occ = float(sdfgi_occ_volume_load(pos, i)) / 255.0;
++		occ_values[i] = uint(clamp(occ * 15.0, 0.0, 15.0)) * 17u;
++	}
++	{
++		ivec3 occ_pos = pos;
++		occ_pos.z += params.cascade * params.grid_size;
++		imageStore(dst_occlusion, occ_pos, vec4(uvec4(occ_values[0], occ_values[1], occ_values[2], occ_values[3])) / 255.0);
++		occ_pos.x += params.grid_size;
++		imageStore(dst_occlusion, occ_pos, vec4(uvec4(occ_values[4], occ_values[5], occ_values[6], occ_values[7])) / 255.0);
++	}
++#else
+ 	uint occlusion = 0;
+ 	const uint occlusion_shift[8] = uint[](12, 8, 4, 0, 28, 24, 20, 16);
+ 	for (int i = 0; i < 8; i++) {
+@@ -982,6 +1118,7 @@ void main() {
+ 		occ_pos.x += params.grid_size;
+ 		imageStore(dst_occlusion, occ_pos, uvec4(occlusion >> 16));
+ 	}
++#endif
+ 
+ 	// STORE POSITIONS
+ 
+@@ -1020,6 +1157,13 @@ void main() {
+ 
+ 		uint rgb = imageLoad(src_albedo, pos).r;
+ 		uint facing = imageLoad(src_facing, pos).r;
++#ifdef SDFGI_FACING_BUFFER
++		{
++			const uint grid = uint(params.grid_size);
++			const uint voxel_index = uint(pos.x) + uint(pos.y) * grid + uint(pos.z) * grid * grid;
++			facing |= geom_facing_buffer.data[voxel_index];
++		}
++#endif
+ 
+ 		store_positions[index].albedo = rgb >> 1; //store as it comes (555) to avoid precision loss (and move away the alpha bit)
+ 		store_positions[index].albedo |= (facing & 0x3F) << 15; // store facing in bits 15-21
 diff --git a/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl b/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
 index f102bce9a8b..94f6dc6d46e 100644
 --- a/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
@@ -94006,7 +96011,7 @@ index f102bce9a8b..94f6dc6d46e 100644
  
  struct VoxelGIData {
 diff --git a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
-index de1cb92e51e..9be762731a4 100644
+index de1cb92e51e..05387f6a574 100644
 --- a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
 +++ b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
 @@ -1002,6 +1002,16 @@ layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms
@@ -94065,7 +96070,23 @@ index de1cb92e51e..9be762731a4 100644
  
  		for (uint i = 0; i < 6; i++) {
  			float d = dot(cam_normal, aniso_dir[i]);
-@@ -3087,6 +3100,11 @@ void fragment_shader(in SceneData scene_data) {
+@@ -3030,7 +3043,14 @@ void fragment_shader(in SceneData scene_data) {
+ 			}
+ 		}
+ 
+-#ifdef NO_IMAGE_ATOMICS
++#ifdef GEOM_FACING_ATOMIC_BUFFER
++		{
++			// WebGPU fallback: storage-buffer atomic OR (see scene_forward_clustered_inc.glsl).
++			const uint grid = uint(implementation_data.sdf_size[0]);
++			const uint voxel_index = uint(grid_pos.x) + uint(grid_pos.y) * grid + uint(grid_pos.z) * grid * grid;
++			atomicOr(geom_facing_buffer.data[voxel_index], facing_bits);
++		}
++#elif defined(NO_IMAGE_ATOMICS)
+ 		imageStore(geom_facing_grid, grid_pos, uvec4(imageLoad(geom_facing_grid, grid_pos).r | facing_bits)); //store facing bits
+ #else
+ 		imageAtomicOr(geom_facing_grid, grid_pos, facing_bits); //store facing bits
+@@ -3087,6 +3107,11 @@ void fragment_shader(in SceneData scene_data) {
  			imageStore(emission_grid, grid_pos, uvec4(light_rgbe));
  			imageStore(emission_aniso_grid, grid_pos, uvec4(light_aniso));
  		}
@@ -94078,7 +96099,7 @@ index de1cb92e51e..9be762731a4 100644
  
  #endif
 diff --git a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
-index 807b2fb9710..540db2c95f3 100644
+index 807b2fb9710..93e89889874 100644
 --- a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
 +++ b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
 @@ -5,8 +5,22 @@
@@ -94106,6 +96127,27 @@ index 807b2fb9710..540db2c95f3 100644
  
  #include "../cluster_data_inc.glsl"
  #include "../decal_data_inc.glsl"
+@@ -428,7 +442,20 @@ layout(set = 1, binding = 12 + 11) uniform sampler SAMPLER_LINEAR_WITH_MIPMAPS_A
+ layout(r16ui, set = 1, binding = 24) uniform restrict writeonly uimage3D albedo_volume_grid;
+ layout(r32ui, set = 1, binding = 25) uniform restrict writeonly uimage3D emission_grid;
+ layout(r32ui, set = 1, binding = 26) uniform restrict writeonly uimage3D emission_aniso_grid;
++#ifdef GEOM_FACING_ATOMIC_BUFFER
++// WebGPU has no image atomics (tint rejects OpImageTexelPointer), but it does support
++// storage-buffer atomics. The SDF voxelization therefore accumulates the per-voxel
++// geometry-facing bitmask in a storage buffer with atomicOr; sdfgi_preprocess.glsl
++// MODE_STORE then ORs the textured (scrolled) bits with this buffer. Without the
++// atomics, colliding fragments lose bits (valid_aniso drops ~25%), which makes the
++// SDFGI direct-light/aniso values diverge from native.
++layout(set = 1, binding = 27, std430) buffer restrict GeomFacingBuffer {
++	uint data[];
++}
++geom_facing_buffer;
++#else
+ layout(r32ui, set = 1, binding = 27) uniform restrict uimage3D geom_facing_grid;
++#endif
+ 
+ //still need to be present for shaders that use it, so remap them to something
+ #define depth_buffer shadow_atlas
 diff --git a/servers/rendering/renderer_rd/shaders/skeleton.glsl b/servers/rendering/renderer_rd/shaders/skeleton.glsl
 index 8348f33f336..2eacdebbe2a 100644
 --- a/servers/rendering/renderer_rd/shaders/skeleton.glsl
@@ -94823,7 +96865,7 @@ index 60374910e21..faa93df4f6c 100644
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..54fb6dc429e 100644
+index eceb8b7ab67..1c4de2c2c2f 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -94884,21 +96926,23 @@ index eceb8b7ab67..54fb6dc429e 100644
  Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void *p_userdata, VectorView<CallbackResource> p_resources) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -1369,6 +1390,13 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
+@@ -1369,6 +1390,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
  				"Size is larger than the buffer.");
  	}
  
 +	// Allow the driver to handle readback directly (e.g., WebGPU async readback
-+	// with persistent staging buffers).
-+	Vector<uint8_t> direct_data;
-+	if (driver->buffer_get_data_direct(buffer->driver_id, p_offset, p_size, direct_data)) {
++	// with persistent staging buffers). On async backends the first call after a
++	// buffer update returns an empty vector; callers poll until it is filled.
++	if (driver->api_trait_get(RDD::API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER)) {
++		Vector<uint8_t> direct_data;
++		driver->buffer_get_data_direct(buffer->driver_id, p_offset, p_size, direct_data);
 +		return direct_data;
 +	}
 +
  	_check_transfer_worker_buffer(buffer);
  
  	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-@@ -1502,12 +1530,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
+@@ -1502,12 +1532,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
  	return driver->buffer_persistent_map_advance(buffer->driver_id, frames_drawn);
  }
  
@@ -94913,7 +96957,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  }
  
  RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
-@@ -1545,15 +1573,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -1545,15 +1575,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  	}
  
  	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -94935,7 +96979,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -1576,7 +1607,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1576,7 +1609,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  	Buffer texture_buffer;
  	texture_buffer.size = size_bytes;
  	BitField<RDD::BufferUsageBits> usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_TEXEL_BIT);
@@ -94948,7 +96992,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	ERR_FAIL_COND_V(!texture_buffer.driver_id, RID());
  
  	// Texture buffers are assumed to be immutable unless they don't have initial data.
-@@ -1591,7 +1626,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1591,7 +1628,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  		ERR_FAIL_V(RID());
  	}
  
@@ -94957,7 +97001,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  		_buffer_initialize(&texture_buffer, p_data);
  	}
  
-@@ -1762,7 +1797,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1762,7 +1799,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	tv.swizzle_a = p_view.swizzle_a;
  
  	// Create.
@@ -94965,7 +97009,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	Texture texture;
  	format.usage_bits |= forced_usage_bits;
  	format.samples = driver->texture_get_nearest_supported_samples(format);
-@@ -1819,15 +1853,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1819,15 +1855,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	if (data.size()) {
  		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
  		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
@@ -94995,7 +97039,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	return id;
  }
  
-@@ -2196,6 +2241,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2196,6 +2243,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -95008,7 +97052,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	// The algorithm operates on two passes, one to figure out the total size the staging buffer will require to allocate and another one where the copy is actually performed.
  	uint32_t staging_worker_offset = 0;
  	uint32_t staging_local_offset = 0;
-@@ -2260,7 +2311,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2260,7 +2313,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
  					uint64_t staging_buffer_offset = staging_worker_offset + staging_local_offset;
  					uint8_t *write_ptr_mipmap_layer = write_ptr + staging_buffer_offset;
@@ -95027,7 +97071,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = staging_buffer_offset;
-@@ -2311,6 +2372,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2311,6 +2374,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	return OK;
  }
  
@@ -95223,7 +97267,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -2354,6 +2604,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2354,6 +2606,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -95239,7 +97283,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	uint32_t region_size = texture_upload_region_size_px;
  
  	const uint8_t *read_ptr = p_data.ptr();
-@@ -2413,7 +2672,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2413,7 +2674,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  					ERR_FAIL_COND_V(region_w % block_w, ERR_BUG);
  					ERR_FAIL_COND_V(region_h % block_h, ERR_BUG);
  
@@ -95259,7 +97303,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = alloc_offset;
-@@ -2753,6 +3023,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
+@@ -2753,6 +3025,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
  
  	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
  		return driver->texture_get_data(tex->driver_id, p_layer);
@@ -95274,7 +97318,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	} else {
  		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
  		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
-@@ -2880,12 +3158,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
+@@ -2880,12 +3160,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
  	get_data_request.depth = tex->depth;
  	get_data_request.format = tex->format;
  	get_data_request.mipmaps = tex->mipmaps;
@@ -95296,7 +97340,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	uint32_t required_align = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
  	uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
  	uint32_t region_size = texture_download_region_size_px;
-@@ -3258,6 +3544,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
+@@ -3258,6 +3546,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
  		RDD::Attachment description;
  		description.format = p_attachments[i].format;
  		description.samples = p_attachments[i].samples;
@@ -95304,7 +97348,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  
  		// We can setup a framebuffer where we write to our VRS texture to set it up.
  		// We make the assumption here that if our texture is actually used as our VRS attachment.
-@@ -3941,10 +4228,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3941,10 +4230,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -95320,7 +97364,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
-@@ -3953,7 +4242,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3953,7 +4244,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -95329,7 +97373,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4159,10 +4448,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4159,10 +4450,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -95345,7 +97389,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
  
  	// Index buffers are assumed to be immutable unless they don't have initial data.
-@@ -4171,7 +4462,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4171,7 +4464,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
  	}
  
@@ -95354,7 +97398,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  		_buffer_initialize(&index_buffer, p_data);
  	}
  
-@@ -4265,6 +4556,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
+@@ -4265,6 +4558,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
  	Ref<RenderingShaderContainer> shader_container = container_format.create_container();
  	ERR_FAIL_COND_V(shader_container.is_null(), Vector<uint8_t>());
  
@@ -95383,7 +97427,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	// Compile shader binary from SPIR-V.
  	bool code_compiled = shader_container->set_code_from_spirv(p_shader_name, p_spirv);
  	ERR_FAIL_COND_V_MSG(!code_compiled, Vector<uint8_t>(), vformat("Failed to compile code to native for SPIR-V."));
-@@ -4304,6 +4617,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4304,6 +4619,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
  	ERR_FAIL_COND_V(!shader_id, RID());
  
@@ -95396,7 +97440,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	_THREAD_SAFE_METHOD_
  
  	// All good, let's create modules.
-@@ -4318,11 +4637,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4318,11 +4639,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	Shader *shader = shader_owner.get_or_null(id);
  	ERR_FAIL_NULL_V(shader, RID());
  
@@ -95412,7 +97456,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  
  	for (int i = 0; i < shader->uniform_sets.size(); i++) {
  		uint32_t format = 0; // No format, default.
-@@ -4382,6 +4700,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4382,6 +4702,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	return id;
  }
  
@@ -95486,7 +97530,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  void RenderingDevice::shader_destroy_modules(RID p_shader) {
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL(shader);
-@@ -4425,10 +4810,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4425,10 +4812,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		// stick to the known/intended use cases and scream if we deviate from it.
  		buffer.usage.clear_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT);
  	}
@@ -95502,7 +97546,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Uniform buffers are assumed to be immutable unless they don't have initial data.
-@@ -4437,7 +4824,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4437,7 +4826,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -95511,7 +97555,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -6127,7 +6514,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -6127,7 +6516,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -95520,7 +97564,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6649,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6651,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -95529,7 +97573,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6671,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6673,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -95538,7 +97582,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8369,6 +8756,33 @@ void RenderingDevice::_end_frame() {
+@@ -8369,6 +8758,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -95572,7 +97616,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +8880,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8882,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -95590,7 +97634,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +8902,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8904,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -95804,7 +97848,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  	}
  }
  
-@@ -8643,11 +9126,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9128,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	if (is_main_instance) {
  		// Only the singleton instance with a display should print this information.
  		String rendering_method;
@@ -95821,7 +97865,7 @@ index eceb8b7ab67..54fb6dc429e 100644
  
  		// Output our device version.
  		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
-@@ -8812,6 +9300,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8812,6 +9302,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -96086,15 +98130,16 @@ index 0e40f754971..68dd484350a 100644
  	static uint32_t get_image_format_required_size(DataFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_mipmaps, uint32_t *r_blockw = nullptr, uint32_t *r_blockh = nullptr, uint32_t *r_depth = nullptr);
  	static uint32_t get_image_required_mipmaps(uint32_t p_width, uint32_t p_height, uint32_t p_depth);
 diff --git a/servers/rendering/rendering_device_driver.cpp b/servers/rendering/rendering_device_driver.cpp
-index 1fc530fa2e8..509cd401cf1 100644
+index 1fc530fa2e8..adab26cadb7 100644
 --- a/servers/rendering/rendering_device_driver.cpp
 +++ b/servers/rendering/rendering_device_driver.cpp
-@@ -59,6 +59,15 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
+@@ -59,6 +59,16 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
  			return true;
  		case API_TRAIT_TEXTURE_OUTPUTS_REQUIRE_CLEARS:
  			return false;
 +		// Optional WebGPU-only traits: 0/false is correct for every other backend.
 +		case API_TRAIT_TEXTURE_GET_DATA_VIA_DRIVER:
++		case API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER:
 +		case API_TRAIT_TEXTURE_INITIALIZE_DIRECT_WRITE:
 +		case API_TRAIT_BUFFER_CREATE_MAPPED_AT_CREATION:
 +		case API_TRAIT_STAGING_BUFFER_MAX_SIZE_MB:
@@ -96105,7 +98150,7 @@ index 1fc530fa2e8..509cd401cf1 100644
  		default:
  			ERR_FAIL_V(0);
  	}
-@@ -72,4 +81,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
+@@ -72,4 +82,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
  void RenderingDeviceDriver::command_end_compute_pass(CommandBufferID p_cmd_buffer) {
  }
  
@@ -96119,7 +98164,7 @@ index 1fc530fa2e8..509cd401cf1 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..0c2ca7c598b 100644
+index e6bb1dfd629..ac813a24a6b 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -96258,7 +98303,7 @@ index e6bb1dfd629..0c2ca7c598b 100644
  	};
  
  	struct AttachmentReference {
-@@ -921,6 +1017,56 @@ public:
+@@ -921,6 +1017,61 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -96269,6 +98314,11 @@ index e6bb1dfd629..0c2ca7c598b 100644
 +		// persistent staging buffer per (texture, layer) and returns cached
 +		// data once the async map fires.
 +		API_TRAIT_TEXTURE_GET_DATA_VIA_DRIVER,
++		// The driver implements asynchronous buffer_get_data_direct() (e.g. WebGPU):
++		// RenderingDevice must return an empty vector until the readback completes
++		// instead of falling back to the blocking map/copy path, which cannot work
++		// on async backends.
++		API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER,
 +		// If non-zero, RenderingDevice::_texture_initialize_layered uses a
 +		// CPU-only staging path that bypasses transfer workers entirely (no
 +		// GPU staging buffer, no command encoder, no barriers). The driver
@@ -96315,7 +98365,7 @@ index e6bb1dfd629..0c2ca7c598b 100644
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1089,9 @@ public:
+@@ -943,6 +1094,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;

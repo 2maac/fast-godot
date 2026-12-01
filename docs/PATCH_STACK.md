@@ -5,7 +5,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta is integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 942,722 B, `0005` 6,462,634 B, `0007` 3,558,999 B, 1,812 changed paths covered by the 1,817-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta and the 2026-12-02 SDFGI/VoxelGI parity work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 951,523 B, `0005` 6,565,679 B, `0007` 3,558,999 B, 1,815 changed paths covered by the 1,818-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -653,3 +653,36 @@ hosting; baking grows the TPS pck to 987,140,736 B. See `WEBGPU_HANDOFF.md`.
   buffers/stage). See `WEBGPU_HANDOFF.md`.
 - The stock editor-side CFB writer is reused for encrypted packs; the runtime
   only needs the keystream decoder (see the handoff).
+
+## 2026-12-02: SDFGI/VoxelGI WebGPU parity — stack regenerated and round-trip verified
+
+The multi-round GI parity work (`docs/GI_PARITY.md`, `demos/gi_parity/`) changed the
+WebGPU driver and the RD renderer, so the bundle was regenerated from the
+`/tmp/godot48-rc1` working tree:
+
+- **`0004` (webgpu driver): 942,722 → 951,523 B.** 3D whole-volume readback fixes
+  (depth-aware convert, R16Uint/R16Sint paths), 3D clears encoded as ordered
+  zero-clear copies, `API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER` for async buffer
+  readback, uniform buffers get `CopySrc` (except CPU `MapRead` staging), and the
+  fragment-stage `read_write` storage-buffer demotion is removed (buffer atomics
+  are legal in fragment shaders; the SDFGI geometry-facing pass needs them).
+- **`0005` (engine/renderer): 6,462,634 → 6,565,679 B.** SDFGI per-cascade
+  sampled-texture bindings (WebGPU flattens descriptor arrays), storage-buffer
+  atomic geometry-facing fallback, occlusion volumes in a storage buffer + rgba8
+  packed occlusion volume on WebGPU, mode-aware GI uniform-set cache (descriptor
+  layout must be identical across shader variants), VoxelGI instance texture gets
+  `CAN_COPY_FROM`, plus the opt-in `[GIPAR]` parity instrumentation
+  (`rendering/gi/parity_debug`). This also added the three previously-unlisted
+  paths `servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.{cpp,h}`
+  and `servers/rendering/renderer_rd/shaders/environment/sdfgi_preprocess.glsl` to
+  the `0005` layer list (the `_render_sdfgi` signature gained the facing buffer and
+  the occlusion shader gained the WebGPU paths).
+- `0001` 506,374, `0002` 203,698, `0003` 52,689, `0006` 15,133,768, `0007`
+  3,558,999, `0099` 78,585 B (unchanged).
+
+Round-trip verification (2026-12-02): the bundle applies cleanly to a pristine
+`7c97c29779` worktree (`/tmp/verify-r6`) with `tools/apply.sh`; re-diffing every
+layer with its `patches/layers/*.files` list reproduces all 8 patches
+**byte-identically**; and the applied tree is byte-identical to the
+`/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
+differences).

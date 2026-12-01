@@ -8,9 +8,17 @@
 > a storage-buffer `atomicOr` (the racy imageLoad/imageStore fallback was losing facing bits
 > and dropping direct-light energy/anisotropy). Supporting driver fixes: 3D readback depth,
 > 3D clear depth/order, async buffer readback API trait, uniform-buffer `CopySrc`, and no
-> fragment-stage read_write-storage demotion. Still open: SDFGI **occlusion** on WebGPU
-> (storage-image arrays), VoxelGI parity/verification, TPS re-verification and removing the
-> demo LightmapGI fallback. See [`docs/GI_PARITY.md`](GI_PARITY.md),
+> fragment-stage read_write-storage demotion. **Round 5 (same day): SDFGI occlusion is
+> ported and verified too** — occlusion volumes live in a storage buffer and the packed
+> volume is rgba8 with `byte = nibble * 17` (exact same floats as native's nibble decode);
+> decoded occlusion and the rendered image match native, so **no SDFGI feature is disabled
+> on WebGPU any more**. **Round 4:** VoxelGI verified single-instance end-to-end (baked
+> texture/octree/data hashes and image identical); its runtime bake cannot run on WebGPU
+> because mesh surface readback is async (pre-baked `VoxelGIData` resources are the
+> supported workflow, see `demos/gi_parity/README.md`). The patch bundle was regenerated
+> from the parity worktree and round-trip verified (`docs/PATCH_STACK.md`, 2026-12-02).
+> Still open: TPS re-verification with WebGPU SDFGI, removing the demo-level LightmapGI
+> fallback, and VoxelGI multi-instance. See [`docs/GI_PARITY.md`](GI_PARITY.md),
 > [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md).
 
 ## 2026-12-01 (pragmatic fallback): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead

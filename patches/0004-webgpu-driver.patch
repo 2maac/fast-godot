@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..dbe14a95848
+index 00000000000..675f4617867
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11228 @@
+@@ -0,0 +1,11391 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2658,6 +2658,11 @@ index 00000000000..dbe14a95848
 +	if (push_constant_ring_buffer) {
 +		wgpuBufferRelease(push_constant_ring_buffer);
 +		push_constant_ring_buffer = nullptr;
++	}
++	if (zero_clear_buffer) {
++		wgpuBufferRelease(zero_clear_buffer);
++		zero_clear_buffer = nullptr;
++		zero_clear_buffer_size = 0;
 +	}
 +	if (empty_bind_group) {
 +		wgpuBindGroupRelease(empty_bind_group);
@@ -3295,6 +3300,13 @@ index 00000000000..dbe14a95848
 +		buf->usage |= WGPUBufferUsage_MapRead;
 +		// CopySrc must NOT be set for MapRead to be legal; _buffer_usage_to_wgpu
 +		// derives CopySrc from TRANSFER_FROM_BIT, which we've just confirmed is off.
++	} else {
++		// Native backends can read back any buffer (uniform buffers included) through
++		// the copy-to-staging path; WebGPU validates usage flags strictly, so a
++		// uniform buffer created with only (Uniform|CopyDst) rejects
++		// wgpuCommandEncoderCopyBufferToBuffer. CopySrc is compatible with every
++		// non-MapRead usage, so enable it everywhere else.
++		buf->usage |= WGPUBufferUsage_CopySrc;
 +	}
 +
 +	WGPUBufferDescriptor desc = {};
@@ -3756,6 +3768,30 @@ index 00000000000..dbe14a95848
 +		return;
 +	}
 +
++	// 16-bit single-channel integer formats are always promoted to their 32-bit
++	// equivalents (R16Uint -> R32Uint, R16Sint -> R32Sint): keep the low 16 bits.
++	// The generic 8-bit path below would byte-clamp the 32-bit value instead.
++	if (tex->format == WGPUTextureFormat_R32Uint && tex->rd_format == DATA_FORMAT_R16_UINT) {
++		for (uint32_t y = 0; y < p_height; y++) {
++			const uint32_t *src_row = (const uint32_t *)(p_src + y * p_src_pitch);
++			uint16_t *dst_row = (uint16_t *)(p_dst + y * p_dst_pitch);
++			for (uint32_t x = 0; x < p_width; x++) {
++				dst_row[x] = (uint16_t)MIN(src_row[x], 65535u);
++			}
++		}
++		return;
++	}
++	if (tex->format == WGPUTextureFormat_R32Sint && tex->rd_format == DATA_FORMAT_R16_SINT) {
++		for (uint32_t y = 0; y < p_height; y++) {
++			const int32_t *src_row = (const int32_t *)(p_src + y * p_src_pitch);
++			int16_t *dst_row = (int16_t *)(p_dst + y * p_dst_pitch);
++			for (uint32_t x = 0; x < p_width; x++) {
++				dst_row[x] = (int16_t)CLAMP(src_row[x], -32768, 32767);
++			}
++		}
++		return;
++	}
++
 +	// R8/RG8 promoted to R32Float/RG32Float: convert float [0,1] → uint8 [0,255]
 +	// R8/RG8 promoted to R32Uint/RG32Uint: convert uint32 → uint8
 +	uint32_t channels = rd_size; // For R8 = 1 channel, RG8 = 2 channels, etc.
@@ -4014,6 +4050,9 @@ index 00000000000..dbe14a95848
 +
 +WGPUBufferUsage RenderingDeviceDriverWebGPU::_buffer_usage_to_wgpu(BitField<BufferUsageBits> p_usage) const {
 +	WGPUBufferUsage flags = 0;
++	// NOTE: every buffer needs CopySrc so Godot can read it back (uniform buffers
++	// included); it is added in buffer_create() because WebGPU forbids combining
++	// CopySrc with MapRead on CPU readback buffers.
 +	if (p_usage.has_flag(BUFFER_USAGE_TRANSFER_FROM_BIT)) {
 +		flags |= WGPUBufferUsage_CopySrc;
 +	}
@@ -4859,8 +4898,13 @@ index 00000000000..dbe14a95848
 +	}
 +	uint32_t mip_w = tex->width;
 +	uint32_t mip_h = tex->height;
++	// 3D textures are read back as their whole volume (matching the native
++	// non-web path in RenderingDevice::texture_get_data, which copies every
++	// depth slice); 2D / 2D-array callers read one layer at a time.
++	const bool is_3d = (tex->dimension == WGPUTextureDimension_3D);
++	uint32_t mip_d = is_3d ? MAX(1u, tex->depth) : 1;
 +	uint32_t row_pitch = ((mip_w * gpu_bpp + 255) / 256) * 256; // 256-byte aligned
-+	uint64_t buffer_size = (uint64_t)row_pitch * mip_h;
++	uint64_t buffer_size = (uint64_t)row_pitch * mip_h * mip_d;
 +
 +	// If a readback is in flight, deliver pending callbacks and then probe the
 +	// buffer's map state directly. emdawnwebgpu may have completed the map at
@@ -4887,20 +4931,29 @@ index 00000000000..dbe14a95848
 +	// Return cached data if previous readback completed.
 +	if (entry && entry->has_data && entry->map_complete) {
 +		Vector<uint8_t> result;
-+		result.resize(mip_w * mip_h * rd_bpp);
++		result.resize(mip_w * mip_h * mip_d * rd_bpp);
 +		uint8_t *dst = result.ptrw();
 +
++		uint32_t src_slice_pitch = row_pitch * mip_h;
++		uint32_t dst_slice_pitch = mip_w * mip_h * rd_bpp;
 +		if (gpu_bpp != rd_bpp) {
 +			// Format was promoted or downgraded — convert GPU data back to
 +			// the original Godot format (e.g. R32Float→R8, Float16→Float32).
++			// Convert one depth slice at a time.
 +			uint32_t dst_pitch = mip_w * rd_bpp;
-+			texture_readback_convert(p_texture, entry->shadow, row_pitch,
-+					dst, dst_pitch, mip_w, mip_h);
++			for (uint32_t z = 0; z < mip_d; z++) {
++				texture_readback_convert(p_texture, entry->shadow + z * src_slice_pitch, row_pitch,
++						dst + z * dst_slice_pitch, dst_pitch, mip_w, mip_h);
++			}
 +		} else {
-+			// No format divergence — un-pad from staging to tightly packed output.
++			// No format divergence — un-pad from staging to tightly packed
++			// output, slice by slice (mip_d == 1 for 2D / 2D-array reads).
 +			uint32_t tight_row = mip_w * rd_bpp;
-+			for (uint32_t y = 0; y < mip_h; y++) {
-+				memcpy(dst + y * tight_row, entry->shadow + y * row_pitch, tight_row);
++			for (uint32_t z = 0; z < mip_d; z++) {
++				for (uint32_t y = 0; y < mip_h; y++) {
++					memcpy(dst + z * dst_slice_pitch + y * tight_row,
++							entry->shadow + z * src_slice_pitch + y * row_pitch, tight_row);
++				}
 +			}
 +		}
 +
@@ -4962,13 +5015,15 @@ index 00000000000..dbe14a95848
 +	WGPUTexelCopyTextureInfo src_info = {};
 +	src_info.texture = tex->gpu_handle();
 +	src_info.mipLevel = 0;
-+	src_info.origin = { 0, 0, p_layer };
++	// 3D reads copy the whole volume starting at slice 0; 2D-array reads copy
++	// the single requested layer.
++	src_info.origin = { 0, 0, is_3d ? 0u : p_layer };
 +	WGPUTexelCopyBufferInfo dst_info = {};
 +	dst_info.buffer = entry->staging;
 +	dst_info.layout.offset = 0;
 +	dst_info.layout.bytesPerRow = row_pitch;
 +	dst_info.layout.rowsPerImage = mip_h;
-+	WGPUExtent3D extent = { mip_w, mip_h, 1 };
++	WGPUExtent3D extent = { mip_w, mip_h, mip_d };
 +	wgpuCommandEncoderCopyTextureToBuffer(encoder, &src_info, &dst_info, &extent);
 +	WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(encoder, nullptr);
 +	_flush_deferred_before_external_submit();
@@ -9534,6 +9589,71 @@ index 00000000000..dbe14a95848
 +	}
 +}
 +
++void RenderingDeviceDriverWebGPU::_ensure_zero_clear_buffer(uint64_t p_size) {
++	if (zero_clear_buffer && zero_clear_buffer_size >= p_size) {
++		return;
++	}
++	if (zero_clear_buffer) {
++		wgpuBufferRelease(zero_clear_buffer);
++		zero_clear_buffer = nullptr;
++		zero_clear_buffer_size = 0;
++	}
++	uint64_t size = (p_size + 3) & ~3ULL;
++	WGPUBufferDescriptor desc = {};
++	desc.size = size;
++	desc.usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
++	zero_clear_buffer = wgpuDeviceCreateBuffer(device, &desc);
++	ERR_FAIL_NULL(zero_clear_buffer);
++	zero_clear_buffer_size = size;
++	// Fill once; every later zero clear reads from this buffer. The queue write is
++	// out-of-band but only touches this private buffer, so ordering is irrelevant.
++	Vector<uint8_t> zeros;
++	zeros.resize(size);
++	memset(zeros.ptrw(), 0, size);
++	wgpuQueueWriteBuffer(queue, zero_clear_buffer, 0, zeros.ptr(), size);
++}
++
++void RenderingDeviceDriverWebGPU::_encode_zero_texture_clear(WGCommandBuffer *p_cmd_buf, WGTexture *p_texture, const TextureSubresourceRange &p_subresources) {
++	const uint32_t bpp = _wgpu_format_byte_size(p_texture->format);
++	if (bpp == 0) {
++		return;
++	}
++	const bool is_3d = p_texture->dimension == WGPUTextureDimension_3D;
++	// Row pitch must be 256-byte aligned for copyBufferToTexture. The buffer only
++	// needs to hold the largest (mip 0) layer: every mip/layer copy reads from
++	// offset 0 with its own (smaller) pitch.
++	const uint32_t base_pitch = ((MAX(1u, p_texture->width) * bpp + 255) / 256) * 256;
++	const uint64_t max_size = uint64_t(base_pitch) * MAX(1u, p_texture->height) * (is_3d ? MAX(1u, p_texture->depth) : 1u);
++	_ensure_zero_clear_buffer(max_size);
++	if (!zero_clear_buffer) {
++		return;
++	}
++	for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
++		const uint32_t w = MAX(1u, p_texture->width >> mip);
++		const uint32_t h = MAX(1u, p_texture->height >> mip);
++		const uint32_t depth = is_3d ? MAX(1u, p_texture->depth >> mip) : 1;
++		const uint32_t layer_count = is_3d ? 1u : p_subresources.layer_count;
++		const uint32_t row_pitch = ((w * bpp + 255) / 256) * 256;
++		for (uint32_t layer_i = 0; layer_i < layer_count; layer_i++) {
++			const uint32_t layer = p_subresources.base_layer + layer_i;
++			WGPUTexelCopyTextureInfo dst = {};
++			dst.texture = p_texture->gpu_handle();
++			dst.mipLevel = mip;
++			dst.origin = { 0, 0, is_3d ? 0 : layer };
++			dst.aspect = WGPUTextureAspect_All;
++
++			WGPUTexelCopyBufferInfo src = {};
++			src.buffer = zero_clear_buffer;
++			src.layout.offset = 0;
++			src.layout.bytesPerRow = row_pitch;
++			src.layout.rowsPerImage = h;
++
++			WGPUExtent3D extent = { w, h, is_3d ? depth : 1 };
++			wgpuCommandEncoderCopyBufferToTexture(p_cmd_buf->encoder, &src, &dst, &extent);
++		}
++	}
++}
++
 +void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, const Color &p_color, const TextureSubresourceRange &p_subresources) {
 +	WGCommandBuffer *cmd = (WGCommandBuffer *)(p_cmd_buffer.id);
 +	WGTexture *tex = (WGTexture *)(p_texture.id);
@@ -9542,53 +9662,84 @@ index 00000000000..dbe14a95848
 +
 +	_end_encoder(cmd);
 +
++	// 3D textures must be cleared on every depth slice: Vulkan/Metal clear the
++	// whole volume in one command, while WebGPU render attachments select a
++	// single slice through WGPURenderPassColorAttachment::depthSlice and
++	// queue.writeTexture addresses a single slice per call. Clearing only z=0
++	// leaves slices 1..depth-1 with stale contents (this broke SDFGI, whose
++	// shared voxelization volumes and per-cascade light volumes are cleared
++	// between cascades/updates and are read back as a 3D volume).
++	const bool is_3d = (tex->dimension == WGPUTextureDimension_3D);
++
 +	if (tex->usage & WGPUTextureUsage_RenderAttachment) {
 +		// Fast path: clear via a zero-draw render pass (requires RenderAttachment usage).
 +		for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
-+			for (uint32_t layer = p_subresources.base_layer; layer < p_subresources.base_layer + p_subresources.layer_count; layer++) {
-+				// A single-subresource 2D texture's default view is exactly the
-+				// attachment view needed here. Reusing it avoids creating a short-lived
-+				// GPUTextureView on every clear (and the corresponding JavaScript GC
-+				// pressure in browser builds).
-+				const bool use_default_view = tex->handle != nullptr &&
-+						mip == 0 && layer == 0 &&
-+						tex->mipmaps == 1 && tex->layers == 1 &&
-+						tex->view_dimension == WGPUTextureViewDimension_2D;
-+				WGPUTextureView view = tex->default_view;
-+				if (!use_default_view) {
-+					WGPUTextureViewDescriptor view_desc = {};
-+					view_desc.format = tex->format;
-+					view_desc.dimension = WGPUTextureViewDimension_2D;
-+					view_desc.baseMipLevel = mip;
-+					view_desc.mipLevelCount = 1;
-+					view_desc.baseArrayLayer = layer;
-+					view_desc.arrayLayerCount = 1;
-+					view_desc.aspect = WGPUTextureAspect_All;
-+					view = wgpuTextureCreateView(tex->view_source, &view_desc);
++			const uint32_t depth = is_3d ? MAX(1u, tex->depth >> mip) : 1;
++			WGPUTextureView view_3d = nullptr;
++			if (is_3d) {
++				WGPUTextureViewDescriptor view_desc = {};
++				view_desc.format = tex->format;
++				view_desc.dimension = WGPUTextureViewDimension_3D;
++				view_desc.baseMipLevel = mip;
++				view_desc.mipLevelCount = 1;
++				view_desc.baseArrayLayer = 0;
++				view_desc.arrayLayerCount = 1;
++				view_desc.aspect = WGPUTextureAspect_All;
++				view_3d = wgpuTextureCreateView(tex->view_source, &view_desc);
++			}
++			const uint32_t layer_count = is_3d ? 1u : p_subresources.layer_count;
++			for (uint32_t layer_i = 0; layer_i < layer_count; layer_i++) {
++				const uint32_t layer = p_subresources.base_layer + layer_i;
++				for (uint32_t slice = 0; slice < depth; slice++) {
++					// A single-subresource 2D texture's default view is exactly the
++					// attachment view needed here. Reusing it avoids creating a short-lived
++					// GPUTextureView on every clear (and the corresponding JavaScript GC
++					// pressure in browser builds).
++					const bool use_default_view = !is_3d && tex->handle != nullptr &&
++							mip == 0 && layer == 0 &&
++							tex->mipmaps == 1 && tex->layers == 1 &&
++							tex->view_dimension == WGPUTextureViewDimension_2D;
++					WGPUTextureView view = tex->default_view;
++					if (is_3d) {
++						view = view_3d;
++					} else if (!use_default_view) {
++						WGPUTextureViewDescriptor view_desc = {};
++						view_desc.format = tex->format;
++						view_desc.dimension = WGPUTextureViewDimension_2D;
++						view_desc.baseMipLevel = mip;
++						view_desc.mipLevelCount = 1;
++						view_desc.baseArrayLayer = layer;
++						view_desc.arrayLayerCount = 1;
++						view_desc.aspect = WGPUTextureAspect_All;
++						view = wgpuTextureCreateView(tex->view_source, &view_desc);
++					}
++
++					WGPURenderPassColorAttachment color_att = {};
++					color_att.view = view;
++					color_att.depthSlice = is_3d ? slice : WGPU_DEPTH_SLICE_UNDEFINED;
++					color_att.loadOp = WGPULoadOp_Clear;
++					color_att.storeOp = WGPUStoreOp_Store;
++					color_att.clearValue = { p_color.r, p_color.g, p_color.b, p_color.a };
++
++					WGPURenderPassDescriptor rp_desc = {};
++					rp_desc.colorAttachmentCount = 1;
++					rp_desc.colorAttachments = &color_att;
++
++					WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(cmd->encoder, &rp_desc);
++					wgpuRenderPassEncoderEnd(pass);
++					wgpuRenderPassEncoderRelease(pass);
++					if (!use_default_view && !is_3d) {
++						wgpuTextureViewRelease(view);
++					}
 +				}
-+
-+				WGPURenderPassColorAttachment color_att = {};
-+				color_att.view = view;
-+				color_att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-+				color_att.loadOp = WGPULoadOp_Clear;
-+				color_att.storeOp = WGPUStoreOp_Store;
-+				color_att.clearValue = { p_color.r, p_color.g, p_color.b, p_color.a };
-+
-+				WGPURenderPassDescriptor rp_desc = {};
-+				rp_desc.colorAttachmentCount = 1;
-+				rp_desc.colorAttachments = &color_att;
-+
-+				WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(cmd->encoder, &rp_desc);
-+				wgpuRenderPassEncoderEnd(pass);
-+				wgpuRenderPassEncoderRelease(pass);
-+				if (!use_default_view) {
-+					wgpuTextureViewRelease(view);
-+				}
++			}
++			if (view_3d) {
++				wgpuTextureViewRelease(view_3d);
 +			}
 +		}
 +	} else {
 +		// Fallback for textures without RenderAttachment usage (e.g. storage-only
-+		// compute textures). Uses wgpuQueueWriteTexture to fill with the clear color.
++		// compute textures).
 +		ERR_FAIL_COND_MSG(!(tex->usage & WGPUTextureUsage_CopyDst),
 +				"Cannot clear texture: texture has neither RenderAttachment nor CopyDst usage.");
 +
@@ -9596,49 +9747,56 @@ index 00000000000..dbe14a95848
 +		ERR_FAIL_COND_MSG(bpp == 0,
 +				"Cannot clear texture via writeTexture: unsupported format.");
 +
-+		bool is_zero = (p_color.r == 0.0f && p_color.g == 0.0f && p_color.b == 0.0f && p_color.a == 0.0f);
++		const bool is_zero = (p_color.r == 0.0f && p_color.g == 0.0f && p_color.b == 0.0f && p_color.a == 0.0f);
 +
-+		// Encode one texel of the clear color.
-+		uint8_t texel[16] = {};
-+		if (!is_zero) {
++		if (is_zero) {
++			// Encoded copy from the persistent zero buffer: ordered with the rest of
++			// the command buffer (see the header comment on zero_clear_buffer).
++			_encode_zero_texture_clear(cmd, tex, p_subresources);
++		} else {
++			// Non-zero clears still use wgpuQueueWriteTexture. NOTE: that is a
++			// queue-level operation and therefore not ordered against the commands
++			// already recorded into the current (unsumbitted) command buffer; only
++			// use it for clears whose ordering does not matter (e.g. full-texture
++			// initialisation before first use).
++			uint8_t texel[16] = {};
 +			_encode_clear_texel(tex->format, p_color, texel);
-+		}
 +
-+		for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
-+			for (uint32_t layer = p_subresources.base_layer; layer < p_subresources.base_layer + p_subresources.layer_count; layer++) {
-+				uint32_t w = MAX(1u, tex->width >> mip);
-+				uint32_t h = MAX(1u, tex->height >> mip);
-+				uint32_t row_bytes = w * bpp;
++			for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
++				const uint32_t depth = is_3d ? MAX(1u, tex->depth >> mip) : 1;
++				const uint32_t layer_count = is_3d ? 1u : p_subresources.layer_count;
++				for (uint32_t layer_i = 0; layer_i < layer_count; layer_i++) {
++					const uint32_t layer = p_subresources.base_layer + layer_i;
++					for (uint32_t slice = 0; slice < depth; slice++) {
++						uint32_t w = MAX(1u, tex->width >> mip);
++						uint32_t h = MAX(1u, tex->height >> mip);
++						uint32_t row_bytes = w * bpp;
 +
-+				// Fill a CPU buffer with the clear texel pattern.
-+				Vector<uint8_t> data;
-+				data.resize(row_bytes * h);
-+				uint8_t *ptr = data.ptrw();
-+
-+				if (is_zero) {
-+					memset(ptr, 0, data.size());
-+				} else {
-+					for (uint32_t y = 0; y < h; y++) {
-+						for (uint32_t x = 0; x < w; x++) {
-+							memcpy(ptr + y * row_bytes + x * bpp, texel, bpp);
++						Vector<uint8_t> data;
++						data.resize(row_bytes * h);
++						uint8_t *ptr = data.ptrw();
++						for (uint32_t y = 0; y < h; y++) {
++							for (uint32_t x = 0; x < w; x++) {
++								memcpy(ptr + y * row_bytes + x * bpp, texel, bpp);
++							}
 +						}
++
++						WGPUTexelCopyTextureInfo dst = {};
++						dst.texture = tex->gpu_handle();
++						dst.mipLevel = mip;
++						dst.origin = { 0, 0, is_3d ? slice : layer };
++						dst.aspect = WGPUTextureAspect_All;
++
++						WGPUTexelCopyBufferLayout layout = {};
++						layout.offset = 0;
++						layout.bytesPerRow = row_bytes;
++						layout.rowsPerImage = h;
++
++						WGPUExtent3D extent = { w, h, 1 };
++
++						wgpuQueueWriteTexture(queue, &dst, ptr, data.size(), &layout, &extent);
 +					}
 +				}
-+
-+				WGPUTexelCopyTextureInfo dst = {};
-+				dst.texture = tex->gpu_handle();
-+				dst.mipLevel = mip;
-+				dst.origin = { 0, 0, layer };
-+				dst.aspect = WGPUTextureAspect_All;
-+
-+				WGPUTexelCopyBufferLayout layout = {};
-+				layout.offset = 0;
-+				layout.bytesPerRow = row_bytes;
-+				layout.rowsPerImage = h;
-+
-+				WGPUExtent3D extent = { w, h, 1 };
-+
-+				wgpuQueueWriteTexture(queue, &dst, ptr, data.size(), &layout, &extent);
 +			}
 +		}
 +	}
@@ -11681,8 +11839,12 @@ index 00000000000..dbe14a95848
 +		}
 +	}
 +
-+	// Demote read_write storage to read for vertex/fragment stages.
-+	if (p_stage == SHADER_STAGE_VERTEX || p_stage == SHADER_STAGE_FRAGMENT) {
++	// Demote read_write storage to read for the VERTEX stage only: WebGPU forbids a
++	// read_write storage buffer from being visible to the vertex stage. The FRAGMENT
++	// stage may write storage buffers (Forward+'s cluster builder and the SDFGI
++	// geometry-facing atomic buffer both do); demoting it turns buffer atomics into
++	// atomics on a read-only storage var, which WGSL rejects.
++	if (p_stage == SHADER_STAGE_VERTEX) {
 +		char *q = wgsl_str;
 +		while ((q = strstr(q, "var<storage, read_write>")) != nullptr) {
 +			memcpy(q, "var<storage, read>      ", 24);
@@ -13183,6 +13345,7 @@ index 00000000000..dbe14a95848
 +		// driver->texture_get_data() handles this with a persistent staging buffer
 +		// + frame-deferred async map (see ASYNC BUFFER READBACK section).
 +		case API_TRAIT_TEXTURE_GET_DATA_VIA_DRIVER: return 1;
++		case API_TRAIT_BUFFER_GET_DATA_VIA_DRIVER: return 1;
 +		// Skip transfer-worker path for layered Texture2DArray uploads; we
 +		// implement texture_initialize_direct_layered using wgpuQueueWriteTexture
 +		// directly (no GPU staging buffer, no command encoder, no barriers).
@@ -13282,10 +13445,10 @@ index 00000000000..dbe14a95848
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..95dfe2b23b5
+index 00000000000..b993b132a89
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,872 @@
+@@ -0,0 +1,886 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13568,6 +13731,20 @@ index 00000000000..95dfe2b23b5
 +	// to this throwaway buffer instead of triggering a validation error.
 +	WGPUBuffer aliasing_stub_buffer = nullptr;
 +	static constexpr uint64_t ALIASING_STUB_BUFFER_SIZE = 65536; // 64KB — large enough for any sub-emitter emission buffer
++
++	// --- Encoded zero-clear buffer ---
++	// command_clear_color_texture() used wgpuQueueWriteTexture for textures without
++	// RenderAttachment usage. That is a queue operation executed the moment it is
++	// recorded, while the graph-recording command buffer that holds earlier
++	// raster/compute work is only submitted at frame end - so the clear jumped
++	// ahead of work it must follow (SDFGI's per-cascade clears left the previous
++	// cascade's voxels in the shared 3D volumes, shortening the SDF). A persistent
++	// zero-filled buffer lets zero clears be encoded as copyBufferToTexture, which
++	// stays correctly ordered inside the command buffer.
++	WGPUBuffer zero_clear_buffer = nullptr;
++	uint64_t zero_clear_buffer_size = 0;
++	void _ensure_zero_clear_buffer(uint64_t p_size);
++	void _encode_zero_texture_clear(WGCommandBuffer *p_cmd_buf, WGTexture *p_texture, const TextureSubresourceRange &p_subresources);
 +
 +	// --- Dummy Samplers for BGL Rebinding ---
 +	// When a bind group must be re-created with a different BGL (e.g., because
