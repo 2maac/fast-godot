@@ -1643,6 +1643,8 @@ fallback when no framebuffer is known. The zero-the-rect path for a scissor
 that starts outside the attachment is kept (a zero scissor is legal and means
 "draw nothing").
 
+![TPS menu cast shadow: native Metal vs WebGPU pre-fix vs post-fix](webgpu_shadow_fix_menus.png)
+
 **Verification** (same 5120x2880 kiosk-fullscreen Dawn/Metal session, fresh
 profiles): fixed web menu shadows-on vs shadows-off now differs by **975,145 px
 (6.61 %)** vs native's 996,907 px (6.8 %) - the same cast shadow - and fixed web
