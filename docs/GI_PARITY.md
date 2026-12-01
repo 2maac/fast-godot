@@ -264,6 +264,39 @@ Verification (occlusion enabled on both sides, `sdfgi_use_occlusion=1`, same sce
 This removes the only intentional SDFGI difference; WebGPU now runs the complete
 SDFGI pipeline with the same features as native.
 
+## 4.4 Round-6: real-scene validation on the TPS demo (WebGPU SDFGI)
+
+With the full pipeline ported, the third-person-shooter demo was exported to
+WebGPU with `rendering/gi/parity_debug=true` and run headless with its bench
+autoload (`?bench=1&gi=0&giq=1`, SDFGI, 0.375 render scale), with
+`[GIPAR]` dumps enabled:
+
+- **Runs clean at 60 fps**, `0` GPU validation/shader errors, `0` frames over
+  20 ms (`[BENCH] SUMMARY fps=60.0 mean=16.66ms p95=17.36ms`, 241 measured frames).
+  This is the level that previously showed the "SDFGI keeps brightening / light
+  leaks" fallback symptom.
+- **SDF production is bit-identical on the real level**: the creation-time
+  `[GIPAR] tag=first_update` dump matches native exactly for `jfa_half0/1`,
+  `jfa_full0/1`, `sdf_c0` and `sdf_c1` (all hashes equal).
+- **Occlusion matches to the packing quantization**: decoded `occlusion_data_c0`
+  per-octant means native `0.838,0.846,0.852,0.864,0.850,0.841,0.865,0.860` vs
+  web `0.837,0.845,0.851,0.863,0.849,0.841,0.864,0.859` (≤0.2 %; 4-bit nibbles
+  vs `byte = nibble*17`), and the 16 depth slices agree.
+- The remaining differences at creation time are the known, platform-neutral
+  raster-write races (`render_albedo` mean 378 vs 363 here; it is a last-writer
+  race on voxel writes and varies run to run), so the light/aniso/probe values
+  downstream of it are not expected to be bit-equal on this level; the
+  comparison scene in `demos/gi_parity/` (single-writer geometry) is what
+  establishes the numeric light/probe parity.
+
+Consequences: the demo-level `LightmapGI` fallback for WebGPU
+(`docs/tps_webgpu_lightmap_fallback.patch`, which hid SDFGI/VoxelGI because
+SDFGI "converges to a different, time-dependent result") is now obsolete on
+engine grounds. Removing it from the published demo should be done together
+with a deterministic fixed-camera TPS A/B (the bench spawns randomized
+player/robot positions, so an image/stats A/B of the level needs the demo's
+deterministic-capture variant); that is the remaining TPS item.
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
@@ -275,8 +308,10 @@ These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line eviden
 2. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
    a synchronous (or deferred) CPU path for async-readback backends; pre-baked
    resources are the supported workflow (documented in `demos/gi_parity/README.md`).
-3. TPS demo re-verification, removal of the demo-level LightmapGI fallback, and
-   regenerating the patch stack from `/tmp/godot48-rc1`.
+3. **TPS demo:** the demo-level `LightmapGI` fallback can be removed (SDFGI now
+   runs on WebGPU at 60 fps with bit-identical SDF volumes); do it with a
+   deterministic fixed-camera A/B of the level. Patch stack already regenerated
+   and round-trip verified (2026-12-02, see `docs/PATCH_STACK.md`).
 4. Optional polish: SDFGI occlusion now renders a 64 MB packed volume on WebGPU
    (32 MB natively); if memory matters, a packed `rgba8` layout with two 4-bit
    values per channel plus a manual decode would halve it, at the cost of exact

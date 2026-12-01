@@ -383,3 +383,30 @@ for the 5 SDFGI preprocess pipelines + the SDF scene variant and check them agai
   the driver assumes when it keeps r8unorm physical (`_promote_storage_format:3245`).
 * **Resource initialisation**: WebGPU zero-initialises freshly created resources, which is why the
   one-slice clear at *creation* time is benign and only the runtime clears (H1) matter.
+
+## Resolution (2026-12-02)
+
+This audit predates the parity work in `docs/GI_PARITY.md`; several findings are now
+fixed in the WebGPU driver / RD renderer (patch stack regenerated, see
+`docs/PATCH_STACK.md` 2026-12-02):
+
+- **H2 (descriptor arrays flattened to element 0)** — SDFGI no longer uses texture
+  arrays: each cascade is a separate binding (20–51) with explicit sampling helpers
+  (`_sdfgi_append_cascade_textures` on the CPU side) in `gi.glsl`,
+  `sdfgi_integrate.glsl` and `sdfgi_direct_light.glsl`. VoxelGI's
+  `voxel_gi_textures[8]` still degrades to element 0 (single-instance is verified,
+  multi-instance remains).
+- **H4 (occlusion storage-image arrays)** — implemented with WebGPU-compatible
+  resources instead of arrays: eight per-octant volumes in one storage buffer
+  (`SDFGI_OCCLUSION_SSBO`, shader-side bounds checks), packed occlusion volume as
+  `R8G8B8A8_UNORM` with `byte = nibble * 17` (same floats as the native nibble decode
+  after `byte/255`), and the occlusion pass ORs the geometry-facing atomic buffer.
+  `uses_occlusion=false`, the 1×1 dummy texture and the `R4G4B4A4` view on WebGPU are
+  gone; `occlusion_data` matches native (pooled 0.96272 vs 0.96274 on the comparison
+  scene) and the full SDFGI image is pixel-equivalent.
+- **H1/H3/H5 (3D readback depth, 3D clear, recreate-every-frame)** — fixed (whole-volume
+  depth-aware readback, ordered zero-clear copies, `uses_occlusion_config` recreation
+  check). SDF production is bit-identical.
+- **Geometry-facing atomics** — the racy image load/store fallback was replaced by
+  storage-buffer `atomicOr` (WebGPU has no image atomics); without it the direct-light
+  energy/anisotropy diverged. See `docs/GI_PARITY.md` §4.1.
