@@ -20424,10 +20424,10 @@ index 00000000000..84b3ab922fc
 +
 diff --git a/test_project/export_presets.cfg b/test_project/export_presets.cfg
 new file mode 100644
-index 00000000000..10f8cf8a3d3
+index 00000000000..6440bb21018
 --- /dev/null
 +++ b/test_project/export_presets.cfg
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,48 @@
 +[runnable_presets]
 +
 +"HTML5 Fast"="HTML5 Fast"
@@ -20458,7 +20458,6 @@ index 00000000000..10f8cf8a3d3
 +variant/thread_support=false
 +vram_texture_compression/for_desktop=true
 +vram_texture_compression/for_mobile=false
-+shader_baker/enabled=true
 +html/export_icon=false
 +html/custom_html_shell=""
 +html/head_include=""
