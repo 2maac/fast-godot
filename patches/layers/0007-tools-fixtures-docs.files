@@ -249,9 +249,3 @@ webgpu/tests/wgsl_cache/package.json
 webgpu/tests/wgsl_cache/test_wgsl_cache.mjs
 webgpu/tests/wgsl_cache/test_wgsl_precompile.py
 webgpu/tests/wgsl_cache/verify_precompiled_hits.mjs
-tools/pmndrs_wgsl_to_spirv/Cargo.toml
-tools/pmndrs_wgsl_to_spirv/Cargo.lock
-tools/pmndrs_wgsl_to_spirv/README.md
-tools/pmndrs_wgsl_to_spirv/generate.sh
-tools/pmndrs_wgsl_to_spirv/src/main.rs
-tools/pmndrs_wgsl_to_spirv/.gitignore
