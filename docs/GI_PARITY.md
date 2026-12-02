@@ -341,6 +341,45 @@ values stay numerically equal to native and the frame differs by mean \|lum diff
 6.5e-4 (<1 % of pixels above 0.01; probe-history timing at the capture point, not a
 binding difference).
 
+## 4.6 Round-8: creation-relative `[GIPAR]` snapshots and the TPS deterministic harness
+
+**Creation-relative snapshots (landed).** The `[GIPAR]` light snapshots used to fire
+at absolute frame numbers (frame 5 and `parity_light_frame`), which is useless on a
+scene whose level loads late: the TPS demo loads its level around frame ~2300 natively
+(the menu runs uncapped) but around frame ~70 on web (wasm shader compilation blocks
+the first frames), so the same frame number meant different SDFGI ages. The stage
+machine now counts from `gipar_creation_frame` (recorded in `SDFGI::create`):
+snapshots fire at `creation+5` and `creation+parity_light_frame`. Verified on the TPS
+frozen runs: native dumped at frames 2290/2465 (creation ~2285), web at 78/253
+(creation ~73) — same SDFGI ages on both.
+
+**Deterministic TPS harness (in progress, not yet conclusive).** The demo's bench
+autoload has a `frozen=<secs>` mode that pauses the tree, removes the randomly spawned
+robots/player, freezes the level animators, places one player at a fixed spawn with a
+frozen idle pose and renders through a fixed camera — exactly what a deterministic
+A/B needs. Native and WebGPU runs agree on the setup: `spawn=Marker3D1`,
+`player_pos=(64.8183,-1.0765,78.7639)`,
+`camera_pos=(62.20206,0.8235,76.92126)` on both.
+
+It does not yet produce a trustworthy comparison frame on web:
+
+1. The engine-side PNG capture in frozen mode (`get_viewport().get_texture().get_image()`
+   then `save_png`) never runs on web (`shots=[]` in the bench line, no `upload=`
+   POSTs arrive), so the deterministic frame cannot be fetched that way.
+2. A CDP screenshot of the held paused frame shows a different view (and leftover
+   on-screen debug UI) instead of the frozen camera frame, i.e. the web paused frame
+   is not yet the state the harness intends to capture.
+3. Creation-time dumps during the un-paused part of the run are not comparable
+   (random spawn + different frame-rate timelines), so only the converged snapshot is
+   usable, and only when it lands after the pause in both runs.
+
+So the TPS pixel/deep A/B still needs harness work (most likely: capture the frozen
+frame through the WebGPU-side readback path, and switch/hide cameras and debug UI in a
+way that survives the paused tree). The demo-level `LightmapGI` fallback stays in
+place until that A/B is green; the real-scene evidence for the port remains the
+non-frozen TPS run in §4.4 (bit-identical SDF volumes, occlusion within 0.2 %, 60 fps,
+zero GPU errors).
+
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
@@ -349,10 +388,11 @@ These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line eviden
    a synchronous (or deferred) CPU path for async-readback backends; pre-baked
    resources are the supported workflow (documented in `demos/gi_parity/README.md`).
    Multi-instance rendering itself is verified (§4.5).
-3. **TPS demo:** the demo-level `LightmapGI` fallback can be removed (SDFGI now
-   runs on WebGPU at 60 fps with bit-identical SDF volumes); do it with a
-   deterministic fixed-camera A/B of the level. Patch stack already regenerated
-   and round-trip verified (2026-12-02, see `docs/PATCH_STACK.md`).
+3. **TPS demo:** finish the deterministic fixed-camera A/B of the level (see §4.6:
+   the frozen harness still has to produce a comparable web frame), then remove the
+   demo-level `LightmapGI` fallback (`docs/tps_webgpu_lightmap_fallback.patch`).
+   SDFGI itself already runs on the real level at 60 fps with bit-identical SDF
+   volumes (§4.4).
 4. Optional polish: SDFGI occlusion now renders a 64 MB packed volume on WebGPU
    (32 MB natively); if memory matters, a packed `rgba8` layout with two 4-bit
    values per channel plus a manual decode would halve it, at the cost of exact

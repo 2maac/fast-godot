@@ -700,8 +700,9 @@ helpers, and the matching four uniform-set sites (scene set with/without instanc
 GI `process_gi`, volumetric fog). The `0005` layer list also gained the previously
 unlisted `servers/rendering/renderer_rd/shaders/scene_forward_gi_inc.glsl`.
 
-Patch sizes: `0004` **951,946 B** (+423), `0005` **6,588,738 B** (+23,059); other
-layers unchanged. Round-trip verification repeated (2026-12-02): `tools/apply.sh`
+Patch sizes: `0004` **951,946 B** (+423), `0005` **6,589,441 B** (+23,762, the
+latest delta being the creation-relative `[GIPAR]` snapshot frames in `gi.cpp`);
+other layers unchanged. Round-trip verification repeated (2026-12-02): `tools/apply.sh`
 applies the bundle cleanly to a pristine `7c97c29779` worktree (`/tmp/verify-r7`),
 re-diffing every layer reproduces all 8 patches **byte-identically**, and the applied
 tree equals the `/tmp/godot48-rc1` build tree (rsync `--checksum` dry run: 0

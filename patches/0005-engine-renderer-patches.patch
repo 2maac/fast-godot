@@ -92257,7 +92257,7 @@ index d55f5c4085a..6c2068a8af6 100644
  		{
  			RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.cpp b/servers/rendering/renderer_rd/environment/gi.cpp
-index 3130c766486..4d25a62634b 100644
+index 3130c766486..1ddc1bba848 100644
 --- a/servers/rendering/renderer_rd/environment/gi.cpp
 +++ b/servers/rendering/renderer_rd/environment/gi.cpp
 @@ -40,10 +40,710 @@
@@ -92972,11 +92972,12 @@ index 3130c766486..4d25a62634b 100644
  GI *GI::singleton = nullptr;
  
  ////////////////////////////////////////////////////////////////////////////////
-@@ -415,10 +1115,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -415,10 +1115,14 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
  
 +	_gipar_reset();
++	gipar_creation_frame = RSG::rasterizer->get_frame_number();
 +
  	gi = p_gi;
  	num_cascades = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_cascades(p_env);
@@ -92986,7 +92987,7 @@ index 3130c766486..4d25a62634b 100644
  	y_scale_mode = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_y_scale(p_env);
  	static const float y_scale[3] = { 2.0, 1.5, 1.0 };
  	y_mult = y_scale[y_scale_mode];
-@@ -438,6 +1141,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -438,6 +1142,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	tf_sdf.texture_type = RD::TEXTURE_TYPE_3D;
  	tf_sdf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
  
@@ -92999,7 +93000,7 @@ index 3130c766486..4d25a62634b 100644
  	{
  		RD::TextureFormat tf_render = tf_sdf;
  		tf_render.format = RD::DATA_FORMAT_R16_UINT;
-@@ -449,14 +1158,31 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -449,14 +1159,31 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  
  		tf_render.format = RD::DATA_FORMAT_R8_UNORM; //at least its easy to visualize
  
@@ -93034,7 +93035,7 @@ index 3130c766486..4d25a62634b 100644
  
  		tf_render.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
  		render_sdf[0] = create_clear_texture(tf_render, "SDFGI Render SDF 0");
-@@ -470,17 +1196,56 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -470,17 +1197,56 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		render_sdf_half[1] = create_clear_texture(tf_render, "SDFGI Render SDF Half 1");
  	}
  
@@ -93097,7 +93098,7 @@ index 3130c766486..4d25a62634b 100644
  
  	RD::TextureFormat tf_aniso0 = tf_sdf;
  	tf_aniso0.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
-@@ -514,17 +1279,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -514,17 +1280,23 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		//octahedral lightprobes
  		RD::TextureFormat tf_octprobes = tf_probes;
  		tf_octprobes.array_layers = cascades.size() * 2;
@@ -93129,7 +93130,7 @@ index 3130c766486..4d25a62634b 100644
  
  		//texture handling ambient data, to integrate with volumetric foc
  		RD::TextureFormat tf_ambient = tf_probes;
-@@ -540,7 +1311,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -540,7 +1312,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	cascades_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SDFGI::Cascade::UBO) * SDFGI::MAX_CASCADES);
  
  	occlusion_data = create_clear_texture(tf_occlusion, "SDFGI Occlusion Data");
@@ -93141,7 +93142,7 @@ index 3130c766486..4d25a62634b 100644
  		RD::TextureView tv;
  		tv.format_override = RD::DATA_FORMAT_R4G4B4A4_UNORM_PACK16;
  		occlusion_texture = RD::get_singleton()->texture_create_shared(tv, occlusion_data);
-@@ -556,7 +1330,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -556,7 +1331,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		cascade.light_aniso_0_tex = create_clear_texture(tf_aniso0, "SDFGI Cascade Light Aniso 0 Texture");
  		cascade.light_aniso_1_tex = create_clear_texture(tf_aniso1, "SDFGI Cascade Light Aniso 1 Texture");
  
@@ -93152,7 +93153,7 @@ index 3130c766486..4d25a62634b 100644
  			RD::TextureView tv;
  			tv.format_override = RD::DATA_FORMAT_E5B9G9R9_UFLOAT_PACK32;
  			cascade.light_tex = RD::get_singleton()->texture_create_shared(tv, cascade.light_data);
-@@ -589,7 +1365,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -589,7 +1366,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		cascade.solid_cell_buffer = RD::get_singleton()->storage_buffer_create(sizeof(SDFGI::Cascade::SolidCell) * solid_cell_count);
  		cascade.solid_cell_dispatch_buffer_storage = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>());
  		cascade.solid_cell_dispatch_buffer_call = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
@@ -93161,7 +93162,7 @@ index 3130c766486..4d25a62634b 100644
  		{
  			Vector<RD::Uniform> uniforms;
  			{
-@@ -606,7 +1382,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -606,7 +1383,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				u.append_id(render_albedo);
  				uniforms.push_back(u);
  			}
@@ -93170,7 +93171,7 @@ index 3130c766486..4d25a62634b 100644
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  				u.binding = 3;
-@@ -666,6 +1442,21 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -666,6 +1443,21 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				uniforms.push_back(u);
  			}
  
@@ -93192,7 +93193,7 @@ index 3130c766486..4d25a62634b 100644
  			cascade.sdf_store_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_STORE), 0);
  		}
  
-@@ -718,7 +1509,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -718,7 +1510,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		}
  		{
  			Vector<RD::Uniform> uniforms;
@@ -93201,7 +93202,7 @@ index 3130c766486..4d25a62634b 100644
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  				u.binding = 1;
-@@ -734,6 +1525,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -734,6 +1526,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  				u.append_id(occlusion_data);
  				uniforms.push_back(u);
  			}
@@ -93215,7 +93216,7 @@ index 3130c766486..4d25a62634b 100644
  
  			cascade.scroll_occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
  		}
-@@ -743,17 +1541,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -743,17 +1542,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  	for (SDFGI::Cascade &cascade : cascades) {
  		Vector<RD::Uniform> uniforms;
  		{
@@ -93234,7 +93235,7 @@ index 3130c766486..4d25a62634b 100644
  		}
  		{
  			RD::Uniform u;
-@@ -968,7 +1756,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -968,7 +1757,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  			u.append_id(render_albedo);
  			uniforms.push_back(u);
  		}
@@ -93243,7 +93244,7 @@ index 3130c766486..4d25a62634b 100644
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
  			u.binding = 2;
-@@ -984,6 +1772,22 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -984,6 +1773,22 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  			u.append_id(render_geom_facing);
  			uniforms.push_back(u);
  		}
@@ -93266,7 +93267,7 @@ index 3130c766486..4d25a62634b 100644
  
  		occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
  	}
-@@ -994,56 +1798,16 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
+@@ -994,56 +1799,16 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
  		Vector<RD::Uniform> uniforms;
  
  		{
@@ -93327,7 +93328,7 @@ index 3130c766486..4d25a62634b 100644
  		}
  		{
  			RD::Uniform u;
-@@ -1159,11 +1923,26 @@ GI::SDFGI::~SDFGI() {
+@@ -1159,11 +1924,26 @@ GI::SDFGI::~SDFGI() {
  	RD::get_singleton()->free_rid(render_sdf_half[0]);
  	RD::get_singleton()->free_rid(render_sdf_half[1]);
  
@@ -93355,7 +93356,7 @@ index 3130c766486..4d25a62634b 100644
  
  	RD::get_singleton()->free_rid(lightprobe_data);
  	RD::get_singleton()->free_rid(lightprobe_history_scroll);
-@@ -1246,6 +2025,27 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
+@@ -1246,6 +2026,31 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
  			}
  		}
  	}
@@ -93367,14 +93368,18 @@ index 3130c766486..4d25a62634b 100644
 +			gipar_snapshot_pending = false;
 +			_gipar_begin_first_update(this);
 +		}
-+		// Two light snapshots: an early frame (5) shows whether the first computed
-+		// values already differ, the converged frame (180) shows the steady state.
++		// Two light snapshots relative to the SDFGI creation frame: an early one
++		// (creation+5) shows whether the first computed values already differ, the
++		// converged one (creation+parity_light_frame, default 180) shows steady state.
++		// Creation-relative so runs whose levels load at different frame numbers (e.g.
++		// the TPS demo natively vs on web) still dump the same SDFGI age.
 +		const int light_frame = int(ProjectSettings::get_singleton()->get_setting("rendering/gi/parity_light_frame", 180));
 +		const uint32_t current_frame = RSG::rasterizer->get_frame_number();
-+		if (gipar_light_stage == 0 && current_frame >= 5) {
++		const uint32_t frames_since_creation = current_frame >= gipar_creation_frame ? current_frame - gipar_creation_frame : 0;
++		if (gipar_light_stage == 0 && frames_since_creation >= 5) {
 +			gipar_light_stage = 1;
 +			_gipar_begin_light(this);
-+		} else if (gipar_light_stage == 1 && !gipar_state.active && current_frame >= (uint32_t)MAX(6, light_frame)) {
++		} else if (gipar_light_stage == 1 && !gipar_state.active && frames_since_creation >= (uint32_t)MAX(6, light_frame)) {
 +			gipar_light_stage = 2;
 +			_gipar_begin_light(this);
 +		}
@@ -93383,7 +93388,7 @@ index 3130c766486..4d25a62634b 100644
  }
  
  void GI::SDFGI::update_light() {
-@@ -2053,7 +2853,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
+@@ -2053,7 +2858,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
  		}
  
  		if (idx > 0) {
@@ -93392,7 +93397,7 @@ index 3130c766486..4d25a62634b 100644
  		}
  
  		cascade_dynamic_light_count[i] = idx;
-@@ -2078,10 +2878,13 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+@@ -2078,10 +2883,13 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
  		RD::get_singleton()->texture_clear(render_emission, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(render_emission_aniso, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(render_geom_facing, Color(0, 0, 0, 0), 0, 1, 0, 1);
@@ -93407,7 +93412,7 @@ index 3130c766486..4d25a62634b 100644
  
  	if (cascade_next != cascade) {
  		RD::get_singleton()->draw_command_begin_label("SDFGI Pre-Process Cascade");
-@@ -2389,6 +3192,34 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
+@@ -2389,6 +3197,34 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
  		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_0_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
  		RD::get_singleton()->texture_clear(cascades[cascade].light_aniso_1_tex, Color(0, 0, 0, 0), 0, 1, 0, 1);
  
@@ -93442,7 +93447,7 @@ index 3130c766486..4d25a62634b 100644
  #if 0
  		Vector<uint8_t> data = RD::get_singleton()->texture_get_data(cascades[cascade].sdf, 0);
  		Ref<Image> img;
-@@ -2544,7 +3375,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
+@@ -2544,7 +3380,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
  			}
  
  			if (idx > 0) {
@@ -93451,7 +93456,7 @@ index 3130c766486..4d25a62634b 100644
  			}
  
  			light_count[i] = idx;
-@@ -2640,7 +3471,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
+@@ -2640,7 +3476,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
  			tf.texture_type = RD::TEXTURE_TYPE_3D;
  			tf.mipmaps = levels.size();
  
@@ -93460,7 +93465,7 @@ index 3130c766486..4d25a62634b 100644
  
  			texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
  			RD::get_singleton()->set_resource_name(texture, "VoxelGI Instance Texture");
-@@ -3643,6 +4474,15 @@ void GI::init(SkyRD *p_sky) {
+@@ -3643,6 +4479,15 @@ void GI::init(SkyRD *p_sky) {
  		preprocess_modes.push_back("\n#define MODE_OCCLUSION\n");
  		preprocess_modes.push_back("\n#define MODE_STORE\n");
  		String defines = "\n#define OCCLUSION_SIZE " + itos(SDFGI::CASCADE_SIZE / SDFGI::PROBE_DIVISOR) + "\n";
@@ -93476,7 +93481,7 @@ index 3130c766486..4d25a62634b 100644
  		sdfgi_shader.preprocess.initialize(preprocess_modes, defines);
  		sdfgi_shader.preprocess_shader = sdfgi_shader.preprocess.version_create();
  		for (int i = 0; i < SDFGIShader::PRE_PROCESS_MAX; i++) {
-@@ -3653,6 +4493,9 @@ void GI::init(SkyRD *p_sky) {
+@@ -3653,6 +4498,9 @@ void GI::init(SkyRD *p_sky) {
  	{
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
@@ -93486,7 +93491,7 @@ index 3130c766486..4d25a62634b 100644
  
  		Vector<String> direct_light_modes;
  		direct_light_modes.push_back("\n#define MODE_PROCESS_STATIC\n");
-@@ -3668,6 +4511,9 @@ void GI::init(SkyRD *p_sky) {
+@@ -3668,6 +4516,9 @@ void GI::init(SkyRD *p_sky) {
  		//calculate tables
  		String defines = "\n#define OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
  		defines += "\n#define SH_SIZE " + itos(SDFGI::SH_SIZE) + "\n";
@@ -93496,7 +93501,7 @@ index 3130c766486..4d25a62634b 100644
  		if (p_sky->sky_use_octmap_array) {
  			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
  		}
-@@ -3714,6 +4560,11 @@ void GI::init(SkyRD *p_sky) {
+@@ -3714,6 +4565,11 @@ void GI::init(SkyRD *p_sky) {
  	{
  		//calculate tables
  		String defines = "\n#define SDFGI_OCT_SIZE " + itos(SDFGI::LIGHTPROBE_OCT_SIZE) + "\n";
@@ -93508,7 +93513,7 @@ index 3130c766486..4d25a62634b 100644
  
  		Vector<ShaderRD::VariantDefine> variants;
  		for (uint32_t vrs = 0; vrs < 2; vrs++) {
-@@ -3977,6 +4828,42 @@ void GI::RenderBuffersGI::free_data() {
+@@ -3977,6 +4833,42 @@ void GI::RenderBuffersGI::free_data() {
  
  void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances) {
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -93551,7 +93556,7 @@ index 3130c766486..4d25a62634b 100644
  	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
  
  	ERR_FAIL_COND_MSG(p_view_count > 2, "Maximum of 2 views supported for Processing GI.");
-@@ -4099,57 +4986,25 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4099,57 +4991,25 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  		// setup our uniform set
  		if (rbgi->uniform_set[v].is_null() || !RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
  			Vector<RD::Uniform> uniforms;
@@ -93625,7 +93630,7 @@ index 3130c766486..4d25a62634b 100644
  			}
  			{
  				RD::Uniform u;
-@@ -4221,7 +5076,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4221,7 +5081,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
  				u.binding = 14;
@@ -93634,7 +93639,7 @@ index 3130c766486..4d25a62634b 100644
  				u.append_id(buffer);
  				uniforms.push_back(u);
  			}
-@@ -4239,7 +5094,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4239,7 +5099,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  				u.append_id(rbgi->get_voxel_gi_buffer());
  				uniforms.push_back(u);
  			}
@@ -93643,7 +93648,7 @@ index 3130c766486..4d25a62634b 100644
  				RD::Uniform u;
  				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
  				u.binding = 17;
-@@ -4247,6 +5102,14 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
+@@ -4247,6 +5107,14 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
  					u.append_id(rbgi->voxel_gi_textures[i]);
  				}
  				uniforms.push_back(u);
@@ -93659,7 +93664,7 @@ index 3130c766486..4d25a62634b 100644
  			{
  				RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.h b/servers/rendering/renderer_rd/environment/gi.h
-index 496e7ac3594..7245220164e 100644
+index 496e7ac3594..b4c668c2a26 100644
 --- a/servers/rendering/renderer_rd/environment/gi.h
 +++ b/servers/rendering/renderer_rd/environment/gi.h
 @@ -467,6 +467,12 @@ public:
@@ -93675,7 +93680,7 @@ index 496e7ac3594..7245220164e 100644
  		RID scene_data_ubo;
  
  		RID get_voxel_gi_buffer();
-@@ -629,11 +635,34 @@ public:
+@@ -629,11 +635,38 @@ public:
  		RID render_emission;
  		RID render_emission_aniso;
  		RID render_occlusion[8];
@@ -93706,11 +93711,15 @@ index 496e7ac3594..7245220164e 100644
 +		RID gipar_half1;
 +		bool gipar_snapshot_pending = false;
 +		uint32_t gipar_snapshot_frame = 0;
++		// Frame the SDFGI object was created on: the [GIPAR] light snapshots are
++		// taken relative to this (creation+N) so native/web runs with different
++		// level-load frame numbers dump the same SDFGI age (e.g. the TPS demo).
++		uint32_t gipar_creation_frame = 0;
 +
  		// used for ping pong processing in cascades
  		RID sdf_initialize_uniform_set;
  		RID sdf_initialize_half_uniform_set;
-@@ -651,6 +680,7 @@ public:
+@@ -651,6 +684,7 @@ public:
  		RID lightprobe_data;
  		RID occlusion_texture;
  		RID occlusion_data;
@@ -93718,7 +93727,7 @@ index 496e7ac3594..7245220164e 100644
  		RID ambient_texture; //integrates with volumetric fog
  
  		RID lightprobe_history_scroll; //used for scrolling lightprobes
-@@ -669,6 +699,10 @@ public:
+@@ -669,6 +703,10 @@ public:
  		RID debug_probes_uniform_set;
  		RID cascades_ubo;
  
