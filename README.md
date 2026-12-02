@@ -45,8 +45,9 @@ since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
 **dynamic-resolution ("Auto") controller** as an engine-level `Viewport` governor that adapts the
 MABA internal scale in 1 % steps — down while the presented rate is below the VSync cap, back up
 while it holds — starting at native 1.0 with the floor configurable down to 0.30; it targets an
-explicit FPS limit, the measured display refresh period where the platform reports it, or a
-behavioural VSync calibration otherwise (web), and greys out the Resolution
+explicit FPS limit, the measured display refresh period (a native query, or the
+requestAnimationFrame cadence on web), or a behavioural VSync calibration when neither is
+available, and greys out the Resolution
 Scale preset while it is active — see
 [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
 

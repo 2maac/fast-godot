@@ -146,7 +146,12 @@ reworked into an engine-level bidirectional governor. It is **off by default**.
     floor-probe mean is the **bottleneck interval**, not the VSync interval, and using it would stop
     the downscale above `min_scale` while the presented rate is still below VSync. With the measured
     target the loop keeps stepping down to `min_scale` and holds there.
-  - **Behavioural fallback** (the web display server cannot report a refresh rate): floor probe =
+  - **Web (rAF cadence probe).** The web display server has no refresh-rate API (WebGPU has no
+    presentation-timing surface either), so the shell measures the requestAnimationFrame cadence at
+    startup — 24 samples while the wasm loads; median for a tight cadence, median of the lowest
+    quartile when frames coalesce; the samples must sit near integer multiples of the period or
+    nothing is published — and `screen_get_refresh_rate()` returns it. When the probe has no value
+    (hidden tab, uncapped/non-quantised cadence) the **behavioural fallback** applies: floor probe =
     **mean of 60** presented intervals (the true average presented rate — the VSync interval only
     when the floor scale actually holds VSync), then a bounded binary search with median probes for
     the highest rung that holds it.
@@ -219,19 +224,21 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 | floor / explicit target | VSync OFF + explicit unreachable target floors at 0.30 and holds; explicit 60 fps target stays at the ceiling; VSync OFF + auto is inert |
 | any | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA warns once and stays inert; disabled → no `[DR]` lines/behaviour change |
 
-WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site, 2026-12-02 23:0x build): the web
-display server cannot report a refresh rate (`[DR] … refresh=0.00ms`), so the browser runs the
-behavioural fallback — the rAF pacing is the observable target. With the demo preset at 0.375 and
-`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1`, the first `[DR]` line is `scale=1.00`, the
-60-frame floor **mean** gives the 16.67 ms rAF/VSync cap, the binary search lands at 0.99, and the
-control loop up-probes to the ceiling and holds there (`[BENCH] SUMMARY … dscale=1.00`, ~60 fps) with
-**0 `GPUValidationError` / 0 SPIR-V→WGSL errors**. An explicit unreachable target (240 fps with an
-uncapped rAF) still steps down cleanly to the 0.30 floor (`state=fps`). The web build's on-screen
-debug overlay shows the live `Render Scale` / `Dynamic Res` lines and the bench stats include
-`dscale=…`. **Known web limitation:** without a refresh-rate API the behavioural cap can read the
-bottleneck interval when even the floor scale is over budget (high-refresh display in an over-budget
-scene), so the "holds above `min_scale`" case can still occur on the web build; the measured-refresh
-target fixes it on native macOS/Windows/Linux.
+WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site, 2026-12-02 23:25 build): the web
+display server now reports the measured refresh rate (`[DR] … refresh=16.67ms`,
+`cap=16.67ms(display)`) — `platform/web/js/engine/engine.js` samples the requestAnimationFrame
+cadence at startup (browsers, WebGPU included, expose no refresh-rate API) and
+`DisplayServerWeb::screen_get_refresh_rate()` returns it. With the demo preset at 0.375 and
+`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1` the controller calibrates to the measured cap,
+up-probes to the ceiling and holds it (`[BENCH] SUMMARY … dscale=1.00`, 60 fps) with
+**0 `GPUValidationError` / 0 SPIR-V→WGSL errors**. A synthetic monotonically-quantised 165 Hz rAF
+cadence gives `refresh=6.06ms` / `cap=6.06ms(display)` (the governor then correctly treats the real
+60 Hz frame rate as over budget and holds the floor); the estimator is covered by a 14-case unit
+test (60/120/144/165 Hz clean, coalesced/missed-frame cadences, load stalls, hidden tab, a
+non-VSync/jittery cadence that is rejected). When the probe has no value the behavioural floor-probe
+fallback above is used. An explicit unreachable target (240 fps with an uncapped rAF) still steps
+down cleanly to the 0.30 floor (`state=fps`). The web build's on-screen debug overlay shows the live
+`Render Scale` / `Dynamic Res` lines and the bench stats include `dscale=…`.
 
 ### History reset
 
@@ -256,6 +263,7 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
 | `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, measured display-refresh / behavioural VSync target, 10-frame median control loop, `[DR]` debug) |
+| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: startup rAF-cadence measurement + `DisplayServerWeb::screen_get_refresh_rate()` |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 

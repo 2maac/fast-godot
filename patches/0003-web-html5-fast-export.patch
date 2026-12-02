@@ -77,7 +77,7 @@ index 36aae28ee67..760c48adb4c 100644
      env.Append(LINKFLAGS=["-sINVOKE_RUN=0"])
  
 diff --git a/platform/web/display_server_web.cpp b/platform/web/display_server_web.cpp
-index 3a5a8c38784..260bc5cc925 100644
+index 3a5a8c38784..c1d9309ff88 100644
 --- a/platform/web/display_server_web.cpp
 +++ b/platform/web/display_server_web.cpp
 @@ -42,6 +42,7 @@
@@ -199,6 +199,23 @@ index 3a5a8c38784..260bc5cc925 100644
  }
  
  bool DisplayServerWeb::has_feature(DisplayServerEnums::Feature p_feature) const {
+@@ -1306,7 +1376,15 @@ float DisplayServerWeb::screen_get_refresh_rate(int p_screen) const {
+ 	int screen_count = get_screen_count();
+ 	ERR_FAIL_INDEX_V(p_screen, screen_count, SCREEN_REFRESH_RATE_FALLBACK);
+ 
+-	return SCREEN_REFRESH_RATE_FALLBACK; // Web doesn't have much of a need for the screen refresh rate, and there's no native way to do so.
++	// No web API reports the display refresh rate (WebGPU has no presentation-timing
++	// surface either), so the shell measures the requestAnimationFrame cadence at
++	// startup (platform/web/js/engine/engine.js). Returns 0 until that probe has a
++	// value; the engine then keeps its behavioural VSync calibration for this query.
++	const int refresh_rate = godot_js_display_refresh_rate_get();
++	if (refresh_rate > 0) {
++		return (float)refresh_rate;
++	}
++	return SCREEN_REFRESH_RATE_FALLBACK;
+ }
+ 
+ Vector<DisplayServerEnums::WindowID> DisplayServerWeb::get_window_list() const {
 diff --git a/platform/web/display_server_web.h b/platform/web/display_server_web.h
 index 9b3901c3b75..1d36a915d57 100644
 --- a/platform/web/display_server_web.h
@@ -557,7 +574,7 @@ index 00000000000..b2725010989
 +	}
 +};
 diff --git a/platform/web/godot_js.h b/platform/web/godot_js.h
-index 30cc1df979f..3f2e39a3208 100644
+index 30cc1df979f..1d748a437c6 100644
 --- a/platform/web/godot_js.h
 +++ b/platform/web/godot_js.h
 @@ -55,7 +55,6 @@ extern int godot_js_os_execute(const char *p_path, const char *p_json_args);
@@ -568,6 +585,14 @@ index 30cc1df979f..3f2e39a3208 100644
  extern int godot_js_os_has_feature(const char *p_ftr);
  extern int godot_js_pwa_cb(void (*p_callback)());
  extern int godot_js_pwa_update();
+@@ -93,6 +92,7 @@ extern void godot_js_tts_stop();
+ // Display
+ extern int godot_js_display_screen_dpi_get();
+ extern double godot_js_display_pixel_ratio_get();
++extern int godot_js_display_refresh_rate_get();
+ extern void godot_js_display_alert(const char *p_text);
+ extern int godot_js_display_touchscreen_is_available();
+ extern int godot_js_display_is_swap_ok_cancel();
 diff --git a/platform/web/js/engine/config.js b/platform/web/js/engine/config.js
 index d78f1e61fc4..b8cd0624e1a 100644
 --- a/platform/web/js/engine/config.js
@@ -682,10 +707,89 @@ index d78f1e61fc4..b8cd0624e1a 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..351054f4cb1 100644
+index 592a97f9e90..2372f198012 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
-@@ -207,11 +207,26 @@ const Engine = (function () {
+@@ -11,6 +11,78 @@
+ const Engine = (function () {
+ 	const preloader = new Preloader();
+ 
++	// Display refresh period probe for the engine's dynamic-resolution governor.
++	// Browsers expose no display refresh-rate API — WebGPU included: GPUAdapter,
++	// GPUDevice and GPUCanvasContext have no presentation-timing surface — so the
++	// requestAnimationFrame cadence is the only observable refresh signal. Measure it
++	// while the page is still starting up (the wasm is being fetched/compiled, the
++	// engine is not rendering yet) and publish it for
++	// platform/web/js/libs/library_godot_display.js, which feeds
++	// DisplayServerWeb::screen_get_refresh_rate().
++	(function probeDisplayRefreshRate() {
++		if (typeof requestAnimationFrame !== 'function') {
++			return;
++		}
++		const samples = [];
++		const MAX_SAMPLES = 24;
++		const MAX_TICKS = 180;
++		let ticks = 0;
++		let lastTimestamp = 0;
++		function publish() {
++			if (samples.length < 4) {
++				return; // Hidden/throttled tab: the engine keeps its behavioural fallback.
++			}
++			samples.sort(function (a, b) { return a - b; });
++			const mid = samples.length >> 1;
++			const median = samples.length % 2 ? samples[mid] : (samples[mid - 1] + samples[mid]) * 0.5;
++			const spread = samples[samples.length - 1] - samples[0];
++			let refreshMs;
++			if (spread <= Math.max(0.5, median * 0.1)) {
++				// Tight cadence: every sampled frame ran at the refresh interval.
++				refreshMs = median;
++			} else {
++				// rAF timestamps advance by one or more refresh intervals (frames can be
++				// coalesced while the main thread is busy); the fastest cadence is the
++				// refresh interval. Take the median of the lowest quartile so a single
++				// anomalous fast timestamp cannot pin the estimate.
++				const lowest = samples.slice(0, Math.max(3, Math.ceil(samples.length * 0.25)));
++				refreshMs = lowest[Math.floor(lowest.length / 2)];
++			}
++			// Under VSync, rAF timestamps are integer multiples of the refresh interval.
++			// Corroborate the estimate against the samples so a non-VSync-paced cadence
++			// (e.g. an uncapped rAF) does not masquerade as a very high refresh rate; on
++			// failure the engine keeps its behavioural VSync calibration.
++			let multiples = 0;
++			for (const delta of samples) {
++				const k = Math.round(delta / refreshMs);
++				if (k >= 1 && Math.abs(delta - k * refreshMs) <= refreshMs * 0.1) {
++					multiples++;
++				}
++			}
++			if (multiples < Math.max(4, Math.ceil(samples.length * 0.6))) {
++				return;
++			}
++			globalThis['__fastGodotDisplayRefreshMs'] = refreshMs;
++		}
++		function tick(timestamp) {
++			if (lastTimestamp > 0) {
++				const delta = timestamp - lastTimestamp;
++				// Ignore zero/negative timestamps and multi-second stalls.
++				if (delta > 0.5 && delta < 250.0) {
++					samples.push(delta);
++				}
++			}
++			lastTimestamp = timestamp;
++			ticks++;
++			if (samples.length >= MAX_SAMPLES || ticks >= MAX_TICKS) {
++				publish();
++				return;
++			}
++			requestAnimationFrame(tick);
++		}
++		requestAnimationFrame(tick);
++	}());
++
+ 	let loadPromise = null;
+ 	let loadPath = '';
+ 	let initPromise = null;
+@@ -207,11 +279,26 @@ const Engine = (function () {
  				this.config.args = ['--main-pack', pack].concat(this.config.args);
  				// Start and init with execName as loadPath if not inited.
  				const me = this;
@@ -717,7 +821,7 @@ index 592a97f9e90..351054f4cb1 100644
  				});
  			},
  
-@@ -293,9 +308,149 @@ const Engine = (function () {
+@@ -293,9 +380,149 @@ const Engine = (function () {
  		return new Engine(initConfig);
  	}
  
@@ -1129,6 +1233,31 @@ index fb3dce49b80..f1f28321cfa 100644
  						GodotAudioWorklet.ring_buffer.receive(buf);
  					} else {
  						GodotRuntime.error(event.data);
+diff --git a/platform/web/js/libs/library_godot_display.js b/platform/web/js/libs/library_godot_display.js
+index 81172591155..422eb9022fe 100644
+--- a/platform/web/js/libs/library_godot_display.js
++++ b/platform/web/js/libs/library_godot_display.js
+@@ -477,6 +477,20 @@ const GodotDisplay = {
+ 		return GodotDisplayScreen.getPixelRatio();
+ 	},
+ 
++	// The display refresh rate measured by the rAF probe in
++	// platform/web/js/engine/engine.js, in whole Hz. Returns 0 while the probe has
++	// no value yet (or when the page never got animation frames), in which case the
++	// engine falls back to its behavioural VSync calibration.
++	godot_js_display_refresh_rate_get__proxy: 'sync',
++	godot_js_display_refresh_rate_get__sig: 'i',
++	godot_js_display_refresh_rate_get: function () {
++		const ms = globalThis['__fastGodotDisplayRefreshMs'];
++		if (typeof ms !== 'number' || !(ms > 0)) {
++			return 0;
++		}
++		return Math.round(1000.0 / ms);
++	},
++
+ 	godot_js_display_fullscreen_request__proxy: 'sync',
+ 	godot_js_display_fullscreen_request__sig: 'i',
+ 	godot_js_display_fullscreen_request: function () {
 diff --git a/platform/web/js/libs/library_godot_os.js b/platform/web/js/libs/library_godot_os.js
 index 3e7d0ab2678..f466bbe9c0b 100644
 --- a/platform/web/js/libs/library_godot_os.js

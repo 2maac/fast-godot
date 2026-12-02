@@ -11,6 +11,7 @@ platform/web/js/engine/config.js
 platform/web/js/engine/engine.js
 platform/web/js/libs/audio.worklet.js
 platform/web/js/libs/library_godot_audio.js
+platform/web/js/libs/library_godot_display.js
 platform/web/js/libs/library_godot_os.js
 platform/web/os_web.cpp
 platform/web/os_web.h
