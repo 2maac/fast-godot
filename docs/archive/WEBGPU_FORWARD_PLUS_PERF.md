@@ -22,7 +22,7 @@ that call traffic — not the GPU — is the difference to native.
 
 Four optimizations landed (folded into the patch stack as
 `patches/0004-webgpu-driver.patch` + `patches/0005-engine-renderer-patches.patch`;
-the standalone diff is `docs/webgpu_forward_plus_perf.patch`):
+the standalone diff is `webgpu_forward_plus_perf.patch` in this folder):
 
 1. **deferred mid-frame submits** — 22 → 2 `queue.submit` calls per frame;
 2. **used-size instance-buffer flushes** — 2.17 → ~0.85 MB uploaded per frame;

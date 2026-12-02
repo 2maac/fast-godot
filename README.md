@@ -13,7 +13,8 @@ tools/apply.sh                # apply the stack to a Godot checkout
 tools/make-patches.sh         # regenerate the stack from a modified checkout
 docs/PATCH_STACK.md           # what every patch does and why
 docs/WEBGPU_HANDOFF.md        # primary handoff (start here)
-docs/WEBGPU_DRIVER_MIGRATION.md  # archived 4.7 driver history
+docs/GI_PARITY.md             # SDFGI/VoxelGI parity contract and A/B harness
+docs/archive/                 # historical notes (not current state)
 ```
 
 The Godot source itself is a link, not content: clone it from
@@ -83,6 +84,8 @@ detached checkout).
 
 | doc | what it is |
 |---|---|
-| [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) | **primary handoff** — current state, build/export flow, MSAA/ring status, encryption, open work |
+| [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) | **primary handoff** — current state (2026-12-02), build/export flow, verification recipe, open work |
 | [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) | what every patch layer contains and how to apply/regenerate |
-| [`docs/WEBGPU_DRIVER_MIGRATION.md`](docs/WEBGPU_DRIVER_MIGRATION.md) | archived history of the komm64 WebGPU driver adoption (4.7) |
+| [`docs/GI_PARITY.md`](docs/GI_PARITY.md) | SDFGI/VoxelGI parity contract + internal-buffer A/B harness |
+| [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) | SDFGI/VoxelGI pipeline audit notes |
+| [`docs/archive/`](docs/archive/README.md) | archived history: dated port log, superseded perf research, raw-WGSL port notes, 4.7 driver migration |
