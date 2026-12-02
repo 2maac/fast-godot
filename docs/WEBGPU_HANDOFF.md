@@ -32,7 +32,9 @@
 > GI parity rounds (geometry-facing atomics, per-cascade bindings, occlusion port — see
 > `docs/GI_PARITY.md`). A deterministic fixed-camera TPS A/B is green (§4.6 there), and
 > `docs/tps_webgpu_lightmap_fallback.patch` has been deleted: WebGPU TPS demo builds keep
-> SDFGI/VoxelGI selectable. The text below is kept as history.
+> SDFGI/VoxelGI selectable (the demo-side reversal, which removes the LightmapGI-only
+> `_sanitize_gi_type()` and the hidden GI buttons, is kept as
+> `docs/tps_webgpu_gi_enabled.patch`). The text below is kept as history.
 
 **What we measured.** A deterministic fixed-camera A/B (same TPS demo, same settings, player and
 robots removed so captures are repeatable, identical 1920x1080 resolution, headless Chrome 158 /

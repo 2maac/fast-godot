@@ -413,8 +413,12 @@ pixels > 0.01, max 0.456), while native-vs-native frozen captures are near-ident
 emissive/tonemap/tonemap-input difference on this level, outside the GI pipeline.
 
 Consequence: the demo-level `LightmapGI` fallback — whose entire justification was the
-WebGPU SDFGI divergence — is **removed** (the patch file is deleted; future TPS demo
-copies keep SDFGI/VoxelGI selectable on the web driver). The repro recipe is in
+WebGPU SDFGI divergence — is **removed**: `docs/tps_webgpu_lightmap_fallback.patch` is
+deleted, and the demo-side reversal (drop `_sanitize_gi_type()`, stop hiding the
+VoxelGI/SDFGI buttons on WebGPU) is kept as `docs/tps_webgpu_gi_enabled.patch`. It was
+applied to the live TPS demo project and verified in a WebGPU build: the Settings screen
+offers LightmapGI/VoxelGI/SDFGI and both SDFGI and VoxelGI render at 60 fps with zero
+GPU/script errors. The repro recipe is in
 `docs/GI_PARITY.md` above; the two project settings it needs are
 `rendering/gi/parity_debug=true` and `rendering/gi/parity_light_frame=600`.
 
