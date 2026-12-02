@@ -1,0 +1,8 @@
+# Godot project cache / import state
+.godot/
+
+# Web export output (Grit export pipeline)
+exports/
+
+# Local run logs (run_native.sh writes here)
+logs/

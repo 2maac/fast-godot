@@ -19,6 +19,7 @@ core/os/secure_memory.cpp
 core/os/secure_memory.h
 core/variant/variant.h
 core/variant/variant_internal.h
+doc/classes/ProjectSettings.xml
 doc/classes/RenderingServer.xml
 doc/classes/Viewport.xml
 editor/editor_node.cpp
@@ -88,6 +89,8 @@ servers/rendering/renderer_rd/effects/fsr.cpp
 servers/rendering/renderer_rd/effects/fsr.h
 servers/rendering/renderer_rd/effects/fsr2.cpp
 servers/rendering/renderer_rd/effects/fsr2.h
+servers/rendering/renderer_rd/effects/maba.cpp
+servers/rendering/renderer_rd/effects/maba.h
 servers/rendering/renderer_rd/effects/taa.cpp
 servers/rendering/renderer_rd/effects/tone_mapper.cpp
 servers/rendering/renderer_rd/environment/fog.cpp
@@ -116,6 +119,8 @@ servers/rendering/renderer_rd/shaders/cluster_render.glsl
 servers/rendering/renderer_rd/shaders/effects/copy.glsl
 servers/rendering/renderer_rd/shaders/effects/copy_depth_to_fb.glsl
 servers/rendering/renderer_rd/shaders/effects/copy_to_fb.glsl
+servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl
+servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl
 servers/rendering/renderer_rd/shaders/effects/motion_vectors.glsl
 servers/rendering/renderer_rd/shaders/effects/resolve.glsl
 servers/rendering/renderer_rd/shaders/effects/smaa_edge_detection.glsl

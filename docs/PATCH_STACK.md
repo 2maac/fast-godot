@@ -11,7 +11,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-temporal-removal work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,022,524 B, `0007` 3,543,676 B, 1,797 changed files covered by the 1,806-path layer union, with 9 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,074,479 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,810 changed files covered by the 1,814-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -652,6 +652,12 @@ hosting; baking grows the TPS pck to 987,140,736 B. See `WEBGPU_HANDOFF.md`.
   per-stage sampler/storage maxima need per-used-shader scoping before they can
   be enforced (the baked worst case exceeds Chromium's 10 storage
   buffers/stage). See `WEBGPU_HANDOFF.md`.
+- **MABA 3 temporal upscaler (mode 6, added 2026-12-02)** is first-class on native and
+  WebGPU (see `docs/MABA_UPSCALER.md`), but: multiview/XR is unsupported (mode falls
+  back to no upscaling on a multi-view viewport), there is no explicit
+  history-reset API (camera-cut/teleport heuristics only, same situation as FSR 2), and
+  Frame Generation was deliberately **not** ported (the addon's version reprojects
+  camera motion only and needs present-loop pacing work).
 - The stock editor-side CFB writer is reused for encrypted packs; the runtime
   only needs the keystream decoder (see the handoff).
 
@@ -687,6 +693,51 @@ layer with its `patches/layers/*.files` list reproduces all 8 patches
 **byte-identically**; and the applied tree is byte-identical to the
 `/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
 differences).
+
+## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
+
+The MABA Upscaler 3 temporal super-resolution resolve
+(https://github.com/MABA-Studios321/MABA-Upscaler-3, Apache-2.0, Copyright 2026
+MABA Studios) is now **part of the engine**, not an addon: a new
+`VIEWPORT_SCALING_3D_MODE_MABA = 6` / `Viewport.SCALING_3D_MODE_MABA` appended after
+`NEAREST` (so old saved project values keep their meaning; `SCALING_3D_MODE_MAX` = 7) and
+classified as a **temporal** scaling mode, so it reuses the engine's temporal jitter,
+motion-vector requirement and FSR2-style pre-tonemap upscale slot. It runs on native
+Vulkan/Metal **and** the WebGPU backend (the WebGPU driver needed no changes: the effect
+is fragment-only with three render targets and a 48-byte push constant, all handled by
+the existing SPIR-V→WGSL path). Contract, constants, limits and verification numbers:
+`docs/MABA_UPSCALER.md`; A/B scene: `demos/maba_parity/`.
+
+- **`0005` (engine/renderer): 6,022,524 → 6,074,479 B** (layer list 164 → 169 paths).
+  New `servers/rendering/renderer_rd/effects/maba.{h,cpp}` and
+  `shaders/effects/maba_tsr_{resolve,present}.glsl`; `SCALE_MABA` seam +
+  `ensure_maba()` context lifecycle in `render_forward_clustered.{h,cpp}` (the effect and
+  the motion-vector store are created lazily, so projects that never select the mode pay
+  no shader-compilation cost); `use_upscaled_texture` includes MABA; viewport
+  availability/fallbacks, the render-size switch and the Forward+ gate; enum value +
+  TEMPORAL classification + Viewport/project-setting hints; `doc/classes/{Viewport,
+  RenderingServer,ProjectSettings}.xml`. Motion vectors: the existing
+  `MotionVectorsStore` (previously MetalFX-temporal-only, now also used by MABA) fills
+  camera-derived motion for static pixels before the motion pass renders moving objects,
+  so the resolve uses real per-pixel `prev_uv - cur_uv` velocity, not the addon's
+  camera-only reprojection.
+- **`0006` (thirdparty): 15,133,768 → 15,147,616 B** (layer list 1,217 → 1,220 paths):
+  `thirdparty/maba_upscaler/{LICENSE,NOTICE,README.md}` (Apache-2.0; the temporal resolve
+  contains no FSR 2 code and the upstream EASU/FSR 1.0-derived spatial path is not
+  included) and its `thirdparty/README.md` entry.
+- `0001` 506,374, `0002` 203,698, `0003` 52,689, `0004` 952,086, `0007` 3,543,676,
+  `0099` 78,585 B (unchanged). Round-trip verification: `tools/apply.sh` applies the
+  regenerated bundle to a pristine `7c97c29779` checkout and re-diffing every layer
+  reproduces all 8 patches **byte-identically** (`/tmp/fg-verify/roundtrip.sh
+  --from-scratch`); 1,810 changed files are covered by the 1,814-path layer union (0
+  uncovered, 4 layer paths unmodified).
+- Verification (Apple M5): native Metal and Chrome 158/Dawn-Metal both run the mode with
+  0 GPU-validation/SPIR-V→WGSL errors at 59-60 fps; the native and WebGPU images are
+  **74.8 dB PSNR apart at scale 0.59** (0.000 % pixels > 2/255, versus 27.3 dB for FSR 2
+  and 43.7 dB for FSR 1 on the same scene) and the quality vs a 2× supersampled reference
+  is 23.99 dB static / 22.74 dB motion (bilinear 21.63 / 21.74, FSR 1 21.81 / 22.00,
+  native FSR 2 26.79 / 23.10). FSR 1, FSR 2 and bilinear are unchanged. Full numbers and
+  the repro recipe are in `docs/MABA_UPSCALER.md`.
 
 ## 2026-12-02: pmndrs Spatial upscaler (mode 6) removed
 

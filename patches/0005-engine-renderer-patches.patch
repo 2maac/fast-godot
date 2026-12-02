@@ -1807,6 +1807,55 @@ index 65f9e9772cf..9920994d55c 100644
  		}
  	}
  };
+diff --git a/doc/classes/ProjectSettings.xml b/doc/classes/ProjectSettings.xml
+index 297077ddc86..3dc21ea3278 100644
+--- a/doc/classes/ProjectSettings.xml
++++ b/doc/classes/ProjectSettings.xml
+@@ -3464,8 +3464,8 @@
+ 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
+ 		</member>
+ 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
+-			Sets the scaling 3D mode. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
+-			[b]Note:[/b] FSR is only effective when using the Forward+ rendering method, not Mobile or Compatibility. If using an incompatible rendering method, FSR will fall back to bilinear scaling.
++			Sets the scaling 3D mode. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance). MABA 3 is a temporal super-resolution upscaler by MABA Studios that runs in the same pre-tonemap slot as FSR 2 and uses the engine's motion vectors.
++			[b]Note:[/b] FSR and MABA 3 are only effective when using the Forward+ rendering method, not Mobile or Compatibility. If using an incompatible rendering method, FSR and MABA 3 will fall back to bilinear scaling.
+ 		</member>
+ 		<member name="rendering/scaling_3d/mode.ios" type="int" setter="" getter="">
+ 			iOS override for [member rendering/scaling_3d/mode]. This allows selecting the MetalFX spatial and MetalFX temporal scaling modes, which are exclusive to platforms where the Metal rendering driver is used.
+diff --git a/doc/classes/RenderingServer.xml b/doc/classes/RenderingServer.xml
+index f373a64a7a3..e88f78cfa18 100644
+--- a/doc/classes/RenderingServer.xml
++++ b/doc/classes/RenderingServer.xml
+@@ -5435,7 +5435,11 @@
+ 			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
+ 			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
+ 		</constant>
+-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="6" enum="ViewportScaling3DMode">
++		<constant name="VIEWPORT_SCALING_3D_MODE_MABA" value="6" enum="ViewportScaling3DMode">
++			Use the MABA Upscaler 3 temporal super-resolution upscaler for the viewport's 3D buffer. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. This temporal upscaler runs in the same pre-tonemap slot as [constant VIEWPORT_SCALING_3D_MODE_FSR2] and uses the engine's motion vectors. Values less than [code]1.0[/code] will result in the viewport being upscaled using MABA 3. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] will use MABA 3 at native resolution as a TAA solution.
++			[b]Note:[/b] Only supported when using the Forward+ rendering method.
++		</constant>
++		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
+ 			Represents the size of the [enum ViewportScaling3DMode] enum.
+ 		</constant>
+ 		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">
+diff --git a/doc/classes/Viewport.xml b/doc/classes/Viewport.xml
+index 57618f2eeb1..469504cc7ed 100644
+--- a/doc/classes/Viewport.xml
++++ b/doc/classes/Viewport.xml
+@@ -579,7 +579,11 @@
+ 			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
+ 			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
+ 		</constant>
+-		<constant name="SCALING_3D_MODE_MAX" value="6" enum="Scaling3DMode">
++		<constant name="SCALING_3D_MODE_MABA" value="6" enum="Scaling3DMode">
++			Use the MABA Upscaler 3 temporal super-resolution upscaler for the viewport's 3D buffer. The amount of scaling can be set using [member scaling_3d_scale]. This temporal upscaler runs in the same pre-tonemap slot as [constant SCALING_3D_MODE_FSR2] and uses the engine's motion vectors. Values less than [code]1.0[/code] will result in the viewport being upscaled using MABA 3. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] will use MABA 3 at native resolution as a TAA solution.
++			[b]Note:[/b] Only supported when using the Forward+ rendering method.
++		</constant>
++		<constant name="SCALING_3D_MODE_MAX" value="7" enum="Scaling3DMode">
+ 			Represents the size of the [enum Scaling3DMode] enum.
+ 		</constant>
+ 		<constant name="MSAA_DISABLED" value="0" enum="MSAA">
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
 index 2fb7e6c4ca8..19d9aca2700 100644
 --- a/editor/editor_node.cpp
@@ -85396,6 +85445,39 @@ index bb6b0771571..ff763964e23 100644
  	void set_option_count(int p_count);
  	int get_option_count() const;
  
+diff --git a/scene/main/viewport.cpp b/scene/main/viewport.cpp
+index 12c75ecc6b9..4d5e277f214 100644
+--- a/scene/main/viewport.cpp
++++ b/scene/main/viewport.cpp
+@@ -5420,7 +5420,7 @@ void Viewport::_bind_methods() {
+ 
+ #ifndef _3D_DISABLED
+ 	ADD_GROUP("Scaling 3D", "");
+-	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4"), "set_scaling_3d_mode", "get_scaling_3d_mode");
++	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,MABA 3 (Temporal - Fast):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
+ 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
+ 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
+ 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
+@@ -5486,6 +5486,7 @@ void Viewport::_bind_methods() {
+ 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_SPATIAL);
+ 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_TEMPORAL);
+ 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
++	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MABA);
+ 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
+ 
+ 	BIND_ENUM_CONSTANT(MSAA_DISABLED);
+diff --git a/scene/main/viewport.h b/scene/main/viewport.h
+index 46d432daab4..1d157b1b4eb 100644
+--- a/scene/main/viewport.h
++++ b/scene/main/viewport.h
+@@ -106,6 +106,7 @@ public:
+ 		SCALING_3D_MODE_METALFX_SPATIAL,
+ 		SCALING_3D_MODE_METALFX_TEMPORAL,
+ 		SCALING_3D_MODE_NEAREST,
++		SCALING_3D_MODE_MABA,
+ 		SCALING_3D_MODE_MAX
+ 	};
+ 
 diff --git a/scene/resources/compressed_texture.cpp b/scene/resources/compressed_texture.cpp
 index 5db54a3f335..407b40eedc9 100644
 --- a/scene/resources/compressed_texture.cpp
@@ -85836,6 +85918,482 @@ index 5c1d1fc434c..3684b429ece 100644
  	struct {
  		Fsr2DepthClipPassShaderRD depth_clip;
  		Fsr2ReconstructPreviousDepthPassShaderRD reconstruct_previous_depth;
+diff --git a/servers/rendering/renderer_rd/effects/maba.cpp b/servers/rendering/renderer_rd/effects/maba.cpp
+new file mode 100644
+index 00000000000..664a1396219
+--- /dev/null
++++ b/servers/rendering/renderer_rd/effects/maba.cpp
+@@ -0,0 +1,322 @@
++/**************************************************************************/
++/*  maba.cpp                                                              */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "maba.h"
++
++#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
++#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
++
++using namespace RendererRD;
++
++// The reference implementation's ghost-rejection defaults. They are deliberately not
++// exposed as project settings: the public knobs are the scaling mode, the scale factor and
++// the existing `rendering/scaling_3d/fsr_sharpness` setting (mapped to the present sharpness).
++static const float MABA_DEPTH_TOLERANCE = 0.01f;
++static const float MABA_CLIP_GAMMA = 1.25f;
++
++// History is at output resolution: two RGBA16F colour textures, one shown image and two
++// single-channel linear-depth textures for the previous-frame disocclusion test.
++static const RD::DataFormat MABA_HISTORY_FORMAT = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
++static const RD::DataFormat MABA_DEPTH_FORMAT = RD::DATA_FORMAT_R16_SFLOAT;
++
++MABAEffect::MABAEffect() {
++	Vector<String> modes;
++	modes.push_back("");
++	resolve_shader.initialize(modes);
++	resolve_shader_version = resolve_shader.version_create();
++
++	RD::PipelineRasterizationState raster_state;
++	raster_state.cull_mode = RD::POLYGON_CULL_DISABLED;
++	resolve_pipeline.setup(resolve_shader.version_get_shader(resolve_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, raster_state, RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(3), 0);
++
++	present_shader.initialize(modes);
++	present_shader_version = present_shader.version_create();
++	present_pipeline.setup(present_shader.version_get_shader(present_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, raster_state, RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(1), 0);
++
++	// Output-resolution float history. Every RenderingDevice backend supports RGBA16F
++	// colour attachments and sampling; the R16F depth history is a colour attachment too
++	// (WebGPU cannot render to R32F, and 16-bit linear depth is far more precise than the
++	// 1% disocclusion tolerance needs).
++	const BitField<RD::TextureUsageBits> required_usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
++	if (!RD::get_singleton()->texture_is_format_supported_for_usage(MABA_HISTORY_FORMAT, required_usage) ||
++			!RD::get_singleton()->texture_is_format_supported_for_usage(MABA_DEPTH_FORMAT, required_usage)) {
++		supported = false;
++	}
++
++	if (!resolve_shader.version_get_shader(resolve_shader_version, 0).is_valid() ||
++			!present_shader.version_get_shader(present_shader_version, 0).is_valid()) {
++		supported = false;
++	}
++}
++
++MABAEffect::~MABAEffect() {
++	resolve_shader.version_free(resolve_shader_version);
++	present_shader.version_free(present_shader_version);
++}
++
++MABAEffect::Context::~Context() {
++	free_resources();
++}
++
++RID MABAEffect::_create_texture(Size2i p_size, RD::DataFormat p_format, uint32_t p_usage_bits) {
++	RD::TextureFormat tf;
++	tf.format = p_format;
++	tf.texture_type = RD::TEXTURE_TYPE_2D;
++	tf.width = p_size.width;
++	tf.height = p_size.height;
++	tf.depth = 1;
++	tf.array_layers = 1;
++	tf.mipmaps = 1;
++	tf.samples = RD::TEXTURE_SAMPLES_1;
++	tf.usage_bits = p_usage_bits;
++	return RD::get_singleton()->texture_create(tf, RD::TextureView());
++}
++
++void MABAEffect::Context::free_resources() {
++	RD *rd = RD::get_singleton();
++	if (rd != nullptr) {
++		if (present_framebuffer.is_valid()) {
++			rd->free_rid(present_framebuffer);
++			present_framebuffer = RID();
++		}
++		for (int i = 0; i < 2; i++) {
++			if (resolve_framebuffer[i].is_valid()) {
++				rd->free_rid(resolve_framebuffer[i]);
++				resolve_framebuffer[i] = RID();
++			}
++		}
++		for (int i = 0; i < 2; i++) {
++			if (history[i].is_valid()) {
++				rd->free_rid(history[i]);
++				history[i] = RID();
++			}
++			if (depth_history[i].is_valid()) {
++				rd->free_rid(depth_history[i]);
++				depth_history[i] = RID();
++			}
++		}
++		if (shown.is_valid()) {
++			rd->free_rid(shown);
++			shown = RID();
++		}
++	}
++	present_output = RID();
++}
++
++bool MABAEffect::_ensure_targets(Context *p_context, Size2i p_internal_size, Size2i p_target_size) {
++	if (p_context->history[0].is_valid() && p_context->internal_size == p_internal_size && p_context->target_size == p_target_size) {
++		return true;
++	}
++
++	p_context->free_resources();
++	p_context->internal_size = p_internal_size;
++	p_context->target_size = p_target_size;
++
++	if (p_target_size.x < 1 || p_target_size.y < 1) {
++		return false;
++	}
++
++	const uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
++	for (int i = 0; i < 2; i++) {
++		p_context->history[i] = _create_texture(p_target_size, MABA_HISTORY_FORMAT, usage_bits);
++		p_context->depth_history[i] = _create_texture(p_target_size, MABA_DEPTH_FORMAT, usage_bits);
++	}
++	p_context->shown = _create_texture(p_target_size, MABA_HISTORY_FORMAT, usage_bits);
++
++	bool valid = p_context->shown.is_valid();
++	for (int i = 0; i < 2; i++) {
++		valid = valid && p_context->history[i].is_valid() && p_context->depth_history[i].is_valid();
++	}
++	if (!valid) {
++		p_context->free_resources();
++		return false;
++	}
++
++	for (int i = 0; i < 2; i++) {
++		Vector<RID> attachments;
++		attachments.push_back(p_context->history[i]);
++		attachments.push_back(p_context->shown);
++		attachments.push_back(p_context->depth_history[i]);
++		p_context->resolve_framebuffer[i] = RD::get_singleton()->framebuffer_create(attachments);
++		if (!p_context->resolve_framebuffer[i].is_valid()) {
++			p_context->free_resources();
++			return false;
++		}
++	}
++
++	// New (or re-created) history: the first frame must ignore it.
++	p_context->write_index = 0;
++	p_context->first_frame = true;
++	p_context->has_prev_camera = false;
++
++	return true;
++}
++
++MABAEffect::Context *MABAEffect::create_context(Size2i p_internal_size, Size2i p_target_size) {
++	Context *context = memnew(Context);
++	if (!supported || !_ensure_targets(context, p_internal_size, p_target_size)) {
++		memdelete(context);
++		return nullptr;
++	}
++	return context;
++}
++
++void MABAEffect::free_context(Context *p_context) {
++	if (p_context != nullptr) {
++		memdelete(p_context);
++	}
++}
++
++void MABAEffect::process(Context *p_context, const Parameters &p_params) {
++	if (!supported || p_context == nullptr) {
++		return;
++	}
++	RD *rd = RD::get_singleton();
++	ERR_FAIL_NULL(rd);
++
++	if (!_ensure_targets(p_context, p_params.internal_size, p_params.target_size)) {
++		return;
++	}
++	if (!p_params.color.is_valid() || !p_params.depth.is_valid() || !p_params.velocity.is_valid() || !p_params.output.is_valid()) {
++		return;
++	}
++
++	MaterialStorage *material_storage = MaterialStorage::get_singleton();
++	ERR_FAIL_NULL(material_storage);
++	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
++	ERR_FAIL_NULL(uniform_set_cache);
++
++	// Camera-cut detection. The engine provides no accumulation-reset API, so a large
++	// camera discontinuity (teleport, cut, FOV change) drops the history; resolution and
++	// mode changes re-create the render buffers and with them this context.
++	bool reset = p_params.reset_accumulation || p_context->first_frame;
++	if (!reset && p_context->has_prev_camera) {
++		const Transform3D &current = p_params.cam_transform;
++		const Transform3D &previous = p_context->prev_cam_transform;
++		if (current.origin.distance_squared_to(previous.origin) > 20.0 * 20.0) {
++			reset = true;
++		} else if (Math::abs(current.basis.get_rotation_quaternion().dot(previous.basis.get_rotation_quaternion())) < 0.866f) {
++			// More than 60 degrees of rotation.
++			reset = true;
++		} else if (p_params.orthogonal != p_context->prev_orthogonal) {
++			reset = true;
++		} else {
++			const real_t current_m11 = Math::abs(p_params.cam_projection.columns[1][1]);
++			const real_t previous_m11 = Math::abs(p_context->prev_cam_projection.columns[1][1]);
++			if (previous_m11 > 1e-6 && Math::abs(current_m11 - previous_m11) > 0.3 * previous_m11) {
++				reset = true;
++			}
++		}
++	}
++	p_context->prev_cam_transform = p_params.cam_transform;
++	p_context->prev_cam_projection = p_params.cam_projection;
++	p_context->prev_orthogonal = p_params.orthogonal;
++	p_context->has_prev_camera = true;
++	p_context->first_frame = false;
++
++	const int write_index = p_context->write_index;
++	const int read_index = 1 - write_index;
++
++	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
++	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
++
++	{
++		// Resolve pass: 2x2 gather + history reprojection at output resolution.
++		ResolvePushConstant push_constant;
++		memset(&push_constant, 0, sizeof(ResolvePushConstant));
++		push_constant.jitter[0] = p_params.jitter.x;
++		push_constant.jitter[1] = p_params.jitter.y;
++		push_constant.reset = reset ? 1.0f : 0.0f;
++		push_constant.depth_tolerance = MABA_DEPTH_TOLERANCE;
++		push_constant.z_near = p_params.z_near;
++		push_constant.z_far = p_params.z_far;
++		push_constant.clip_gamma = MABA_CLIP_GAMMA;
++		push_constant.orthogonal = p_params.orthogonal ? 1.0f : 0.0f;
++		push_constant.internal_size[0] = p_params.internal_size.x;
++		push_constant.internal_size[1] = p_params.internal_size.y;
++		push_constant.target_size[0] = p_params.target_size.x;
++		push_constant.target_size[1] = p_params.target_size.y;
++
++		RID shader = resolve_shader.version_get_shader(resolve_shader_version, 0);
++		ERR_FAIL_COND(shader.is_null());
++
++		RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_params.color }));
++		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_params.depth }));
++		RD::Uniform u_velocity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_params.velocity }));
++		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ linear_sampler, p_context->history[read_index] }));
++		RD::Uniform u_prev_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ nearest_sampler, p_context->depth_history[read_index] }));
++
++		RID uniform_set = uniform_set_cache->get_cache(shader, 0, u_color, u_depth, u_velocity, u_history, u_prev_depth);
++		ERR_FAIL_COND(uniform_set.is_null());
++
++		RID framebuffer = p_context->resolve_framebuffer[write_index];
++		RD::DrawListID draw_list = rd->draw_list_begin(framebuffer);
++		rd->draw_list_bind_render_pipeline(draw_list, resolve_pipeline.get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(framebuffer)));
++		rd->draw_list_bind_uniform_set(draw_list, uniform_set, 0);
++		rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ResolvePushConstant));
++		rd->draw_list_draw(draw_list, false, 1, 3);
++		rd->draw_list_end();
++	}
++
++	{
++		// Present pass: decompress + clamped 5-tap sharpen into the engine's upscaled texture.
++		if (!p_context->present_framebuffer.is_valid() || p_context->present_output != p_params.output) {
++			if (p_context->present_framebuffer.is_valid()) {
++				rd->free_rid(p_context->present_framebuffer);
++			}
++			Vector<RID> attachments;
++			attachments.push_back(p_params.output);
++			p_context->present_framebuffer = rd->framebuffer_create(attachments);
++			p_context->present_output = p_params.output;
++		}
++		ERR_FAIL_COND(!p_context->present_framebuffer.is_valid());
++
++		PresentPushConstant push_constant;
++		memset(&push_constant, 0, sizeof(PresentPushConstant));
++		push_constant.sharpness = CLAMP(p_params.sharpness, 0.0f, 1.0f);
++
++		RID shader = present_shader.version_get_shader(present_shader_version, 0);
++		ERR_FAIL_COND(shader.is_null());
++
++		RD::Uniform u_shown(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_context->shown }));
++		RID uniform_set = uniform_set_cache->get_cache(shader, 0, u_shown);
++		ERR_FAIL_COND(uniform_set.is_null());
++
++		RID framebuffer = p_context->present_framebuffer;
++		RD::DrawListID draw_list = rd->draw_list_begin(framebuffer);
++		rd->draw_list_bind_render_pipeline(draw_list, present_pipeline.get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(framebuffer)));
++		rd->draw_list_bind_uniform_set(draw_list, uniform_set, 0);
++		rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(PresentPushConstant));
++		rd->draw_list_draw(draw_list, false, 1, 3);
++		rd->draw_list_end();
++	}
++
++	p_context->write_index = read_index;
++}
+diff --git a/servers/rendering/renderer_rd/effects/maba.h b/servers/rendering/renderer_rd/effects/maba.h
+new file mode 100644
+index 00000000000..97b1ae28724
+--- /dev/null
++++ b/servers/rendering/renderer_rd/effects/maba.h
+@@ -0,0 +1,142 @@
++/**************************************************************************/
++/*  maba.h                                                                */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
++#include "servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl.gen.h"
++#include "servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl.gen.h"
++
++namespace RendererRD {
++
++/* MABA Upscaler 3 temporal super-resolution upscaler.
++ *
++ * This is a port of the temporal resolve of MABA Upscaler 3
++ * (https://github.com/MABA-Studios321/MABA-Upscaler-3), Copyright 2026 MABA Studios
++ * (owner: Muhammad Affan Bin Adnan), licensed under the Apache License 2.0.
++ * See thirdparty/maba_upscaler/ for the license and notice.
++ *
++ * It runs in the same pre-tonemap slot as FSR 2: the scene renders at the internal
++ * resolution with a sub-texel jitter, this effect accumulates the jittered samples in
++ * output-resolution history (reprojected with the engine motion vectors, rejected on
++ * disocclusion, clamped to the local YCoCg range) and writes the resolved image into
++ * the engine's upscaled texture, which the regular tonemapper then processes.
++ *
++ * Frame Generation is not ported.
++ */
++class MABAEffect {
++public:
++	struct Parameters {
++		Size2i internal_size;
++		Size2i target_size;
++		RID color;
++		RID depth;
++		RID velocity;
++		RID output;
++		Vector2 jitter;
++		float z_near = 0.0f;
++		float z_far = 1.0f;
++		float sharpness = 0.0f;
++		bool orthogonal = false;
++		bool reset_accumulation = false;
++		Transform3D cam_transform;
++		Projection cam_projection;
++	};
++
++	/* Per-render-buffer state. History textures are allocated at output resolution and
++	 * survive internal (render scale) changes, like the reference implementation. */
++	class Context {
++	public:
++		Size2i internal_size;
++		Size2i target_size;
++		RID history[2];
++		RID shown;
++		RID depth_history[2];
++		RID resolve_framebuffer[2];
++		RID present_framebuffer;
++		RID present_output;
++		int write_index = 0;
++		bool first_frame = true;
++
++		/* Camera-cut detection: the engine provides no history-reset API. */
++		bool has_prev_camera = false;
++		bool prev_orthogonal = false;
++		Transform3D prev_cam_transform;
++		Projection prev_cam_projection;
++
++		Context() = default;
++		~Context();
++
++		void free_resources();
++	};
++
++	MABAEffect();
++	~MABAEffect();
++
++	bool is_supported() const { return supported; }
++
++	Context *create_context(Size2i p_internal_size, Size2i p_target_size);
++	void free_context(Context *p_context);
++
++	void process(Context *p_context, const Parameters &p_params);
++
++private:
++	struct ResolvePushConstant {
++		float jitter[2];
++		float reset;
++		float depth_tolerance;
++		float z_near;
++		float z_far;
++		float clip_gamma;
++		float orthogonal;
++		float internal_size[2];
++		float target_size[2];
++	};
++
++	struct PresentPushConstant {
++		float sharpness;
++		float pad[3];
++	};
++
++	bool _ensure_targets(Context *p_context, Size2i p_internal_size, Size2i p_target_size);
++	RID _create_texture(Size2i p_size, RD::DataFormat p_format, uint32_t p_usage_bits);
++
++	bool supported = true;
++
++	MabaTsrResolveShaderRD resolve_shader;
++	RID resolve_shader_version;
++	PipelineCacheRD resolve_pipeline;
++
++	MabaTsrPresentShaderRD present_shader;
++	RID present_shader_version;
++	PipelineCacheRD present_pipeline;
++};
++
++} // namespace RendererRD
 diff --git a/servers/rendering/renderer_rd/effects/taa.cpp b/servers/rendering/renderer_rd/effects/taa.cpp
 index 9125301c431..d553569cec7 100644
 --- a/servers/rendering/renderer_rd/effects/taa.cpp
@@ -87392,7 +87950,7 @@ index 496e7ac3594..b4c668c2a26 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..13183aed31b 100644
+index 028f18de6bc..9cffc5e9a70 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -30,7 +30,10 @@
@@ -87406,7 +87964,32 @@ index 028f18de6bc..13183aed31b 100644
  #include "servers/rendering/renderer_rd/environment/fog.h"
  #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
  #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
-@@ -928,8 +931,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+@@ -96,6 +99,12 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
+ 	}
+ }
+ 
++void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_maba(RendererRD::MABAEffect *p_effect) {
++	if (maba_context == nullptr) {
++		maba_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
++	}
++}
++
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
+ 	if (mfx_temporal_context == nullptr) {
+@@ -136,6 +145,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
+ 		fsr2_context = nullptr;
+ 	}
+ 
++	if (maba_context) {
++		memdelete(maba_context);
++		maba_context = nullptr;
++	}
++
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+ 	if (mfx_temporal_context) {
+ 		memdelete(mfx_temporal_context);
+@@ -928,8 +942,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
  		}
  	}
  
@@ -87421,7 +88004,7 @@ index 028f18de6bc..13183aed31b 100644
  	}
  }
  
-@@ -961,6 +969,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+@@ -961,6 +980,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
  
  	if (!p_append) {
  		rl->clear();
@@ -87429,7 +88012,7 @@ index 028f18de6bc..13183aed31b 100644
  		if (p_render_list == RENDER_LIST_OPAQUE) {
  			// Opaque fills motion and alpha lists.
  			render_list[RENDER_LIST_MOTION].clear();
-@@ -1671,7 +1680,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
+@@ -1671,7 +1691,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
  		}
  		//render positional shadows
  		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -87438,7 +88021,12 @@ index 028f18de6bc..13183aed31b 100644
  		}
  
  		_render_shadow_process();
-@@ -1867,7 +1876,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1863,11 +1883,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		SCALE_NONE,
+ 		SCALE_FSR2,
+ 		SCALE_MFX,
++		SCALE_MABA,
+ 	} scale_type = SCALE_NONE;
  
  	switch (rb->get_scaling_3d_mode()) {
  		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -87454,7 +88042,28 @@ index 028f18de6bc..13183aed31b 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -2195,7 +2211,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1876,6 +1904,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 			scale_type = SCALE_NONE;
+ #endif
+ 			break;
++		case RSE::VIEWPORT_SCALING_3D_MODE_MABA:
++			// MABA 3 renders output-resolution history and uses the engine motion vectors;
++			// multiview is not supported (the resolve is per view). The effect (and its
++			// shaders) is created lazily so projects that never select the mode don't pay
++			// the startup shader-compilation cost.
++			if (maba_effect == nullptr) {
++				maba_effect = memnew(RendererRD::MABAEffect);
++			}
++			if (maba_effect->is_supported() && rb->get_view_count() == 1) {
++				scale_type = SCALE_MABA;
++			} else {
++				WARN_PRINT_ONCE("MABA 3 upscaling is not supported by the current rendering device. Falling back to no 3D upscaling.");
++			}
++			break;
+ 		default:
+ 			break;
+ 	}
+@@ -2195,7 +2237,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
  	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
@@ -87472,7 +88081,59 @@ index 028f18de6bc..13183aed31b 100644
  	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
  
  	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
-@@ -2901,6 +2926,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+@@ -2319,7 +2370,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		RD::get_singleton()->draw_command_end_label();
+ 
+ 		if (using_motion_pass) {
+-			if (scale_type == SCALE_MFX) {
++			if (scale_type == SCALE_MFX || scale_type == SCALE_MABA) {
++				// Filled lazily: before MABA it was only used by MetalFX temporal, so on
++				// other builds the compute shader was never initialized.
++				if (motion_vectors_store == nullptr) {
++					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
++				}
+ 				motion_vectors_store->process(rb,
+ 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
+ 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
+@@ -2608,6 +2664,37 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 				fsr2_effect->upscale(params);
+ 			}
+ 
++			RD::get_singleton()->draw_command_end_label();
++		} else if (scale_type == SCALE_MABA) {
++			rb_data->ensure_maba(maba_effect);
++
++			RD::get_singleton()->draw_command_begin_label("MABA 3");
++			RENDER_TIMESTAMP("MABA 3");
++
++			Vector2 jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
++
++			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
++				RendererRD::MABAEffect::Parameters params;
++				params.internal_size = rb->get_internal_size();
++				params.target_size = rb->get_target_size();
++				params.color = rb->get_internal_texture(v);
++				params.depth = rb->get_depth_texture(v);
++				params.velocity = rb->get_velocity_buffer(false, v);
++				params.output = rb->get_upscaled_texture(v);
++				params.jitter = jitter;
++				params.z_near = p_render_data->scene_data->z_near;
++				params.z_far = p_render_data->scene_data->z_far;
++				// The reference sharpening is subtle (0.12 * a 0-1 knob); the engine exposes
++				// FSR sharpness in 0-2 with a 0.2 default, so scale it to the same 0.06 default.
++				params.sharpness = CLAMP(rb->get_fsr_sharpness() * 0.3f, 0.0f, 0.4f);
++				params.orthogonal = p_render_data->scene_data->cam_orthogonal;
++				params.reset_accumulation = false;
++				params.cam_transform = p_render_data->scene_data->cam_transform;
++				params.cam_projection = p_render_data->scene_data->cam_projection;
++
++				maba_effect->process(rb_data->get_maba_context(), params);
++			}
++
+ 			RD::get_singleton()->draw_command_end_label();
+ 		} else if (scale_type == SCALE_MFX) {
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+@@ -2901,6 +2988,7 @@ void RenderForwardClustered::_render_shadow_begin() {
  	_update_render_base_uniform_set();
  
  	render_list[RENDER_LIST_SECONDARY].clear();
@@ -87480,7 +88141,7 @@ index 028f18de6bc..13183aed31b 100644
  	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
  	// because _fill_instance_data will do that if it detects p_offset == 0u.
  }
-@@ -2984,7 +3010,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+@@ -2984,7 +3072,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
  void RenderForwardClustered::_render_shadow_process() {
  	RenderingDevice *rd = RenderingDevice::get_singleton();
  	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
@@ -87492,7 +88153,7 @@ index 028f18de6bc..13183aed31b 100644
  	}
  
  	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
-@@ -3198,7 +3227,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
+@@ -3198,7 +3289,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
  	RD::get_singleton()->draw_command_end_label();
  }
  
@@ -87501,7 +88162,7 @@ index 028f18de6bc..13183aed31b 100644
  	RENDER_TIMESTAMP("Render SDFGI");
  
  	RD::get_singleton()->draw_command_begin_label("Render SDFGI Voxel");
-@@ -3265,11 +3294,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3265,11 +3356,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  		scene_data.emissive_exposure_normalization = p_exposure_normalization;
  		uint32_t uniform_buffer_index = _setup_environment(&render_data, true, fb_size, fb_size, Color());
  
@@ -87534,7 +88195,7 @@ index 028f18de6bc..13183aed31b 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -3612,23 +3660,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3612,23 +3722,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  		uniforms.push_back(u);
  	}
  	{
@@ -87583,7 +88244,7 @@ index 028f18de6bc..13183aed31b 100644
  	}
  
  	{
-@@ -3894,7 +3957,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3894,7 +4019,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
  }
  
@@ -87592,7 +88253,7 @@ index 028f18de6bc..13183aed31b 100644
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	thread_local LocalVector<RD::Uniform> uniforms;
  	uniforms.clear();
-@@ -3983,16 +4046,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -3983,16 +4108,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  
  	{
  		// No VoxelGIs
@@ -87625,7 +88286,7 @@ index 028f18de6bc..13183aed31b 100644
  	}
  
  	{
-@@ -4090,10 +4161,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -4090,10 +4223,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  		uniforms.push_back(u);
  	}
  	{
@@ -87648,7 +88309,7 @@ index 028f18de6bc..13183aed31b 100644
  		uniforms.push_back(u);
  	}
  	{
-@@ -4190,7 +4270,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
+@@ -4190,7 +4332,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
  	static const uint32_t history_frames_to_converge[RSE::ENV_SDFGI_CONVERGE_MAX] = { 5, 10, 15, 20, 25, 30 };
  	uint32_t requested_history_size = history_frames_to_converge[gi.sdfgi_frames_to_converge];
  
@@ -87657,7 +88318,7 @@ index 028f18de6bc..13183aed31b 100644
  		//configuration changed, erase
  		sdfgi.unref();
  		rb->set_custom_data(RB_SCOPE_SDFGI, sdfgi);
-@@ -4650,6 +4730,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4792,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -87678,7 +88339,7 @@ index 028f18de6bc..13183aed31b 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +4998,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5060,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -87702,7 +88363,7 @@ index 028f18de6bc..13183aed31b 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,6 +5329,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,6 +5391,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -87778,7 +88439,7 @@ index 028f18de6bc..13183aed31b 100644
  RenderForwardClustered::RenderForwardClustered() {
  	singleton = this;
  
-@@ -5297,6 +5462,34 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5524,34 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -87813,7 +88474,41 @@ index 028f18de6bc..13183aed31b 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5460,4 +5653,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5390,7 +5645,6 @@ RenderForwardClustered::RenderForwardClustered() {
+ 	fsr2_effect = memnew(RendererRD::FSR2Effect);
+ 	ss_effects = memnew(RendererRD::SSEffects);
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+-	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+ 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
+ #endif
+ }
+@@ -5411,16 +5665,21 @@ RenderForwardClustered::~RenderForwardClustered() {
+ 		fsr2_effect = nullptr;
+ 	}
+ 
+-#ifdef METAL_MFXTEMPORAL_ENABLED
+-	if (mfx_temporal_effect) {
+-		memdelete(mfx_temporal_effect);
+-		mfx_temporal_effect = nullptr;
++	if (maba_effect) {
++		memdelete(maba_effect);
++		maba_effect = nullptr;
+ 	}
+ 
+ 	if (motion_vectors_store) {
+ 		memdelete(motion_vectors_store);
+ 		motion_vectors_store = nullptr;
+ 	}
++
++#ifdef METAL_MFXTEMPORAL_ENABLED
++	if (mfx_temporal_effect) {
++		memdelete(mfx_temporal_effect);
++		mfx_temporal_effect = nullptr;
++	}
+ #endif
+ 
+ 	RD::get_singleton()->free_rid(shadow_sampler);
+@@ -5460,4 +5719,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -87823,10 +88518,18 @@ index 028f18de6bc..13183aed31b 100644
 +	}
  }
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-index aff29be18d2..ec28951413a 100644
+index aff29be18d2..b9afe98f88b 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-@@ -60,6 +60,9 @@ namespace RendererSceneRenderImplementation {
+@@ -34,6 +34,7 @@
+ #include "servers/rendering/multi_uma_buffer.h"
+ #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
+ #include "servers/rendering/renderer_rd/effects/fsr2.h"
++#include "servers/rendering/renderer_rd/effects/maba.h"
+ #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
+ #include "servers/rendering/renderer_rd/effects/ss_effects.h"
+ #include "servers/rendering/renderer_rd/effects/taa.h"
+@@ -60,6 +61,9 @@ namespace RendererSceneRenderImplementation {
  class RenderForwardClustered : public RendererSceneRenderRD {
  	friend SceneShaderForwardClustered;
  
@@ -87836,7 +88539,25 @@ index aff29be18d2..ec28951413a 100644
  	enum {
  		SCENE_UNIFORM_SET = 0,
  		RENDER_PASS_UNIFORM_SET = 1,
-@@ -176,7 +179,7 @@ private:
+@@ -96,6 +100,7 @@ public:
+ 	private:
+ 		RenderSceneBuffersRD *render_buffers = nullptr;
+ 		RendererRD::FSR2Context *fsr2_context = nullptr;
++		RendererRD::MABAEffect::Context *maba_context = nullptr;
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+ 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
+ #endif
+@@ -146,6 +151,9 @@ public:
+ 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
+ 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
+ 
++		void ensure_maba(RendererRD::MABAEffect *p_effect);
++		RendererRD::MABAEffect::Context *get_maba_context() const { return maba_context; }
++
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+ 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
+ 		RendererRD::MFXTemporalContext *get_mfx_temporal_context() const { return mfx_temporal_context; }
+@@ -176,7 +184,7 @@ private:
  	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
  
  	void _update_render_base_uniform_set();
@@ -87845,7 +88566,7 @@ index aff29be18d2..ec28951413a 100644
  	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false);
  
  	struct BestFitNormal {
-@@ -422,6 +425,12 @@ private:
+@@ -422,6 +430,12 @@ private:
  
  		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
  		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
@@ -87858,7 +88579,7 @@ index aff29be18d2..ec28951413a 100644
  
  		LightmapCaptureData *lightmap_captures = nullptr;
  		uint32_t max_lightmap_captures;
-@@ -495,6 +504,7 @@ private:
+@@ -495,6 +509,7 @@ private:
  	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false);
  
  	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
@@ -87866,7 +88587,15 @@ index aff29be18d2..ec28951413a 100644
  
  	struct GeometryInstanceData;
  	class GeometryInstanceForwardClustered;
-@@ -824,7 +834,7 @@ protected:
+@@ -763,6 +778,7 @@ private:
+ 
+ 	RendererRD::TAA *taa = nullptr;
+ 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
++	RendererRD::MABAEffect *maba_effect = nullptr;
+ 	RendererRD::SSEffects *ss_effects = nullptr;
+ 
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+@@ -824,7 +840,7 @@ protected:
  
  	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
  	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
@@ -88127,7 +88856,7 @@ index 506190968ab..4fa4514405d 100644
  	virtual bool is_xr_enabled() const override { return RendererCompositor::is_xr_enabled(); }
  
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
-index 38540f43961..554c9432b89 100644
+index 38540f43961..ca8a9e4287d 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 @@ -442,9 +442,20 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
@@ -88153,16 +88882,18 @@ index 38540f43961..554c9432b89 100644
  			}
  		}
  	}
-@@ -470,6 +481,9 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
+@@ -470,7 +481,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
  	bool can_use_storage = _render_buffers_can_be_storage();
  
  	RSE::ViewportScaling3DMode scale_mode = rb->get_scaling_3d_mode();
+-	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 +	// Temporal upscalers write the upscaled texture from RenderForwardClustered,
 +	// in the same pre-tonemap slot as FSR2; they are not spatial upscalers and
 +	// must never be routed through `spatial_upscaler`.
- 	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
++	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA);
  	SpatialUpscaler *spatial_upscaler = nullptr;
  	if (can_use_effects) {
+ 		if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
 @@ -539,7 +553,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
  
  			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
@@ -88580,6 +89311,294 @@ index 39382a086e8..e3525367c2a 100644
  	side = side * 2.0 - 1.0;
  	vec3 normal = vec3(uv * 2.0 - 1.0, 0.0);
  	normal.z = 0.5 - 0.5 * ((normal.x * normal.x) + (normal.y * normal.y));
+diff --git a/servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl b/servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl
+new file mode 100644
+index 00000000000..e43561bec19
+--- /dev/null
++++ b/servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl
+@@ -0,0 +1,73 @@
++/* clang-format off */
++#[vertex]
++
++#version 450
++
++#VERSION_DEFINES
++
++void main() {
++	// Full-screen triangle, no vertex buffer.
++	vec2 vertex_base;
++	if (gl_VertexIndex == 0) {
++		vertex_base = vec2(-1.0, -1.0);
++	} else if (gl_VertexIndex == 1) {
++		vertex_base = vec2(-1.0, 3.0);
++	} else {
++		vertex_base = vec2(3.0, -1.0);
++	}
++	gl_Position = vec4(vertex_base, 0.0, 1.0);
++}
++
++/* clang-format on */
++
++/* clang-format off */
++#[fragment]
++
++#version 450
++
++#VERSION_DEFINES
++
++// MABA Upscaler 3 present pass (decompress + clamped 5-tap sharpen), ported to Godot's
++// RenderingDevice. Copyright 2026 MABA Studios (owner: Muhammad Affan Bin Adnan),
++// Apache License 2.0. See thirdparty/maba_upscaler/ for the license and notice.
++//
++// The resolve pass stores the shown image in the same compressed space as the history
++// (c / (1 + luma(c))). This pass undoes that, sharpens with a 5-tap kernel clamped to the
++// local range so it cannot ring, and writes the result to the engine's upscaled texture,
++// which the regular tonemapper then processes.
++
++layout(set = 0, binding = 0) uniform sampler2D shown_texture;
++
++layout(location = 0) out highp vec4 frag_color;
++
++layout(push_constant, std430) uniform Params {
++	float sharpness; // 0 = plain copy; 0.06 is the reference default.
++	float pad[3];
++}
++params;
++
++highp float luma_of(highp vec3 c) {
++	return dot(c, vec3(0.2126, 0.7152, 0.0722));
++}
++
++highp vec3 decompress(highp vec3 c) {
++	highp float l = min(luma_of(c), 0.995);
++	return c / max(1.0 - l, 0.005);
++}
++
++void main() {
++	ivec2 ip = ivec2(gl_FragCoord.xy);
++	ivec2 lim = ivec2(textureSize(shown_texture, 0)) - 1;
++
++	highp vec3 c = decompress(texelFetch(shown_texture, clamp(ip, ivec2(0), lim), 0).rgb);
++	highp vec3 n = decompress(texelFetch(shown_texture, clamp(ip + ivec2(0, 1), ivec2(0), lim), 0).rgb);
++	highp vec3 s = decompress(texelFetch(shown_texture, clamp(ip - ivec2(0, 1), ivec2(0), lim), 0).rgb);
++	highp vec3 e = decompress(texelFetch(shown_texture, clamp(ip + ivec2(1, 0), ivec2(0), lim), 0).rgb);
++	highp vec3 w = decompress(texelFetch(shown_texture, clamp(ip - ivec2(1, 0), ivec2(0), lim), 0).rgb);
++
++	highp vec3 mn = min(min(min(n, s), min(e, w)), c);
++	highp vec3 mx = max(max(max(n, s), max(e, w)), c);
++	frag_color = vec4(clamp(c + params.sharpness * (4.0 * c - n - s - e - w), mn, mx), 1.0);
++}
++
++/* clang-format on */
+diff --git a/servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl b/servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl
+new file mode 100644
+index 00000000000..48a88527bda
+--- /dev/null
++++ b/servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl
+@@ -0,0 +1,203 @@
++/* clang-format off */
++#[vertex]
++
++#version 450
++
++#VERSION_DEFINES
++
++void main() {
++	// Full-screen triangle, no vertex buffer.
++	vec2 vertex_base;
++	if (gl_VertexIndex == 0) {
++		vertex_base = vec2(-1.0, -1.0);
++	} else if (gl_VertexIndex == 1) {
++		vertex_base = vec2(-1.0, 3.0);
++	} else {
++		vertex_base = vec2(3.0, -1.0);
++	}
++	gl_Position = vec4(vertex_base, 0.0, 1.0);
++}
++
++/* clang-format on */
++
++/* clang-format off */
++#[fragment]
++
++#version 450
++
++#VERSION_DEFINES
++
++// MABA Upscaler 3 temporal super-resolution resolve, ported to Godot's RenderingDevice.
++// Copyright 2026 MABA Studios (owner: Muhammad Affan Bin Adnan), Apache License 2.0.
++// See thirdparty/maba_upscaler/ for the license and notice.
++//
++// Every output pixel reads the 2x2 jittered internal texels around it, weights them by
++// their distance with a narrow (accumulated) and a wide (fallback) kernel, reprojects the
++// output-resolution history with the engine motion vectors, rejects it on disocclusion,
++// clamps it to the local YCoCg range and blends it as a weighted running average.
++//
++// Godot runs this before tonemapping in linear HDR. The colour is compressed with
++// c / (1 + luma(c)) so bright pixels can't dominate the clamp and the RGBA16F history
++// stays in [0, 1); maba_tsr_present.glsl undoes that and sharpens.
++
++#define MABA_TSR_R 3.0
++#define MABA_TSR_RW 0.5
++#define MABA_TSR_PRIOR 0.5
++#define MABA_TSR_WMAX 12.0
++#define MABA_TSR_MOTION_K 8.0
++#define MABA_TSR_DEPTH_MOTION 0.15
++
++layout(set = 0, binding = 0) uniform sampler2D color_texture; // Internal resolution, jittered, linear HDR.
++layout(set = 0, binding = 1) uniform sampler2D depth_texture; // Internal resolution, reversed-Z (1 = near).
++layout(set = 0, binding = 2) uniform sampler2D velocity_texture; // Internal resolution, UV units, prev - current.
++layout(set = 0, binding = 3) uniform sampler2D history_texture; // Output resolution, rgb compressed, a = weight / WMAX.
++layout(set = 0, binding = 4) uniform sampler2D prev_depth_texture; // Output resolution, linear view distance.
++
++layout(location = 0) out highp vec4 out_history;
++layout(location = 1) out highp vec4 out_shown;
++layout(location = 2) out highp float out_depth;
++
++layout(push_constant, std430) uniform Params {
++	vec2 jitter; // This frame's jitter in internal texels, content moved BY +jitter.
++	float reset; // 1 = ignore history.
++	float depth_tolerance;
++	float z_near;
++	float z_far;
++	float clip_gamma;
++	float orthogonal;
++	vec2 internal_size;
++	vec2 target_size;
++}
++params;
++
++highp float luma_of(highp vec3 c) {
++	return dot(c, vec3(0.2126, 0.7152, 0.0722));
++}
++
++highp vec3 compress(highp vec3 c) {
++	c = max(c, vec3(0.0));
++	return c / (1.0 + luma_of(c));
++}
++
++highp vec3 to_ycocg(highp vec3 c) {
++	return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b,
++			0.5 * c.r - 0.5 * c.b,
++			-0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
++}
++
++highp vec3 from_ycocg(highp vec3 c) {
++	return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
++}
++
++// View-space distance from Godot's reversed-Z depth.
++highp float linear_depth(highp float d) {
++	if (params.orthogonal > 0.5) {
++		return params.z_far - d * (params.z_far - params.z_near);
++	}
++	return params.z_near * params.z_far / (params.z_near + d * (params.z_far - params.z_near));
++}
++
++void main() {
++	ivec2 isize = ivec2(params.internal_size);
++	ivec2 osize = ivec2(params.target_size);
++	ivec2 ilim = isize - 1;
++
++	highp vec2 uv = gl_FragCoord.xy * (1.0 / params.target_size);
++	// Where this output pixel sits in the JITTERED internal image (content moved BY +jitter).
++	highp vec2 lp = uv * params.internal_size + params.jitter;
++	ivec2 c0 = ivec2(floor(lp)); // Internal texel containing it.
++	ivec2 cb = ivec2(floor(lp - 0.5)); // Lower-left texel of the 2x2 block around it.
++
++	highp vec3 acc_n = vec3(0.0);
++	highp vec3 acc_w = vec3(0.0);
++	highp float ws_n = 0.0;
++	highp float ws_w = 0.0;
++	highp vec3 m1 = vec3(0.0);
++	highp vec3 m2 = vec3(0.0);
++	highp vec3 mn = vec3(1e9);
++	highp vec3 mx = vec3(-1e9);
++
++	for (int dy = 0; dy <= 1; dy++) {
++		for (int dx = 0; dx <= 1; dx++) {
++			ivec2 o = cb + ivec2(dx, dy);
++			highp vec3 c = compress(texelFetch(color_texture, clamp(o, ivec2(0), ilim), 0).rgb);
++			highp vec2 d = vec2(o) + 0.5 - lp;
++			highp float d2 = dot(d, d);
++			highp float wn = max(1.0 - MABA_TSR_R * d2, 0.0);
++			highp float ww = max(1.0 - MABA_TSR_RW * d2, 0.0);
++			wn *= wn;
++			ww *= ww;
++			acc_n += c * wn;
++			ws_n += wn;
++			acc_w += c * ww;
++			ws_w += ww;
++			highp vec3 y = to_ycocg(c);
++			m1 += y;
++			m2 += y * y;
++			mn = min(mn, y);
++			mx = max(mx, y);
++		}
++	}
++
++	const highp float tiny = 1e-4;
++	highp vec3 cur_n = acc_n / max(ws_n, tiny);
++	highp vec3 cur_w = acc_w / max(ws_w, tiny);
++
++	highp float w_no_hist = min(ws_n, MABA_TSR_WMAX);
++	highp vec3 shown_no_hist = mix(cur_w, cur_n, w_no_hist / (w_no_hist + MABA_TSR_PRIOR));
++
++	ivec2 n = clamp(c0, ivec2(0), ilim);
++	highp float depth = texelFetch(depth_texture, n, 0).r;
++	out_depth = clamp(linear_depth(max(depth, 1e-6)), 0.0, 60000.0);
++
++	if (params.reset > 0.5) {
++		out_history = vec4(cur_n, w_no_hist / MABA_TSR_WMAX);
++		out_shown = vec4(shown_no_hist, 1.0);
++		return;
++	}
++
++	// Godot motion vectors: previous UV - current UV (jitter already removed).
++	highp vec2 velocity = texelFetch(velocity_texture, n, 0).rg;
++	highp vec2 puv = uv + velocity;
++	if (any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) {
++		out_history = vec4(cur_n, w_no_hist / MABA_TSR_WMAX);
++		out_shown = vec4(shown_no_hist, 1.0);
++		return;
++	}
++	highp float disp = length(velocity * params.internal_size);
++
++	// Disocclusion, only where the pixel really moves: thin geometry changes depth between
++	// jitter phases, and rejecting it there would throw away the super-resolution samples.
++	if (disp > MABA_TSR_DEPTH_MOTION) {
++		highp float cur_lin = linear_depth(max(depth, 1e-6));
++		highp float prev_lin = texelFetch(prev_depth_texture, clamp(ivec2(puv * params.target_size), ivec2(0), osize - 1), 0).r;
++		if (abs(prev_lin - cur_lin) > params.depth_tolerance * cur_lin) {
++			out_history = vec4(cur_n, w_no_hist / MABA_TSR_WMAX);
++			out_shown = vec4(shown_no_hist, 1.0);
++			return;
++		}
++	}
++
++	highp vec3 mean = m1 * 0.25;
++	highp vec3 sigma = sqrt(max(m2 * 0.25 - mean * mean, vec3(0.0)));
++	highp vec3 lo = max(mean - params.clip_gamma * sigma, mn);
++	highp vec3 hi = min(mean + params.clip_gamma * sigma, mx);
++
++	// History at an output-pixel position (pixel centres at +0.5), bilinear.
++	highp vec2 hpos = clamp(puv * params.target_size, vec2(0.5), params.target_size - 0.5);
++	highp vec4 hs = textureLod(history_texture, hpos / params.target_size, 0.0);
++	highp vec3 hist = clamp(to_ycocg(hs.rgb), lo, hi);
++
++	// Weighted running average: a frame counts in proportion to how close its samples were.
++	// There is deliberately no minimum share for the new frame, and fast motion trusts the
++	// history less.
++	highp float wh = hs.a * MABA_TSR_WMAX / (1.0 + MABA_TSR_MOTION_K * disp);
++	highp float a = ws_n / (wh + ws_n + tiny);
++	highp vec3 hist_new = clamp(from_ycocg(mix(hist, to_ycocg(cur_n), a)), 0.0, 1.0);
++	highp float w_new = min(wh + ws_n, MABA_TSR_WMAX);
++
++	out_history = vec4(hist_new, w_new / MABA_TSR_WMAX);
++	out_shown = vec4(mix(cur_w, hist_new, w_new / (w_new + MABA_TSR_PRIOR)), 1.0);
++}
++
++/* clang-format on */
 diff --git a/servers/rendering/renderer_rd/shaders/effects/motion_vectors.glsl b/servers/rendering/renderer_rd/shaders/effects/motion_vectors.glsl
 index 64e2108dc9a..064584cd6ba 100644
 --- a/servers/rendering/renderer_rd/shaders/effects/motion_vectors.glsl
@@ -90493,10 +91512,25 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..5515fc7ebfb 100644
+index 60374910e21..49cc6c08a78 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -168,6 +168,28 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +156,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+ 			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+ 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+ 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+-				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
++				WARN_PRINT_ONCE("MetalFX, FSR and MABA upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
+ 			}
+ 
+-			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
++			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
+ 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+ 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+-				WARN_PRINT_ONCE("MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
++				WARN_PRINT_ONCE("MABA, MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
+ 			}
+ 
  			RenderingServerEnums::ViewportMSAA msaa_3d = p_viewport->msaa_3d;
  
  #ifdef RD_ENABLED
@@ -90525,6 +91559,34 @@ index 60374910e21..5515fc7ebfb 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
+@@ -230,7 +252,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+ 			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
+ 				// Temporal upscalers can't be used with TAA.
+ 				// Turn it off and prefer using the temporal upscaler.
+-				WARN_PRINT_ONCE("FSR 2 or MetalFX Temporal is not compatible with TAA. Disabling TAA internally.");
++				WARN_PRINT_ONCE("FSR 2, MABA or MetalFX Temporal is not compatible with TAA. Disabling TAA internally.");
+ 				use_taa = false;
+ 			}
+ 
+@@ -253,6 +275,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+ 				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
+ 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
+ 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
++				case RSE::VIEWPORT_SCALING_3D_MODE_MABA:
+ 					target_width = p_viewport->size.width;
+ 					target_height = p_viewport->size.height;
+ 					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
+@@ -1059,6 +1082,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+ 			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
+ 			return;
+ 		}
++		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA) {
++			WARN_PRINT_ONCE_ED("MABA 3D scaling is only available when using the Forward+ renderer.");
++			return;
++		}
+ 		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
+ 			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
+ 			return;
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
 index eceb8b7ab67..c617c728b48 100644
 --- a/servers/rendering/rendering_device.cpp
@@ -92141,10 +93203,18 @@ index 3c0215f14ea..a587552186e 100644
  	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
  	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
-index 319e83c72b3..a636a81c74e 100644
+index 319e83c72b3..c4d0383bf8a 100644
 --- a/servers/rendering/rendering_server.cpp
 +++ b/servers/rendering/rendering_server.cpp
-@@ -3675,7 +3675,13 @@ void RenderingServer::init() {
+@@ -2934,6 +2934,7 @@ void RenderingServer::_bind_methods() {
+ 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL);
+ 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
+ 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
++	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MABA);
+ 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
+ 
+ 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
+@@ -3675,7 +3676,13 @@ void RenderingServer::init() {
  	// import the texture formats that the host platform needs.
  	// See `const bool can_s3tc_bptc` in the resource importer.
  	GLOBAL_DEF_RST("rendering/textures/vram_compression/import_s3tc_bptc", false);
@@ -92158,8 +93228,12 @@ index 319e83c72b3..a636a81c74e 100644
  	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
  	GLOBAL_DEF("rendering/textures/vram_compression/cache_gpu_compressor", true);
  
-@@ -3781,8 +3787,8 @@ void RenderingServer::init() {
- 			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2" };
+@@ -3778,11 +3785,11 @@ void RenderingServer::init() {
+ 		String mode_hints;
+ 		String mode_hints_metal;
+ 		{
+-			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2" };
++			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "MABA 3 (Temporal - Fast):6" };
  			mode_hints = String(",").join(mode_hints_arr);
  
 -			mode_hints_arr.push_back("MetalFX (Spatial - Fast):3");
@@ -92212,6 +93286,27 @@ index 82eebf5e8db..3fb4e18bf98 100644
  
  #ifndef XR_DISABLED
  	if (xr_server != nullptr) {
+diff --git a/servers/rendering/rendering_server_enums.h b/servers/rendering/rendering_server_enums.h
+index eaa833a45bf..f0d9a69c5d9 100644
+--- a/servers/rendering/rendering_server_enums.h
++++ b/servers/rendering/rendering_server_enums.h
+@@ -474,6 +474,7 @@ enum ViewportScaling3DMode {
+ 	VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL,
+ 	VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL,
+ 	VIEWPORT_SCALING_3D_MODE_NEAREST,
++	VIEWPORT_SCALING_3D_MODE_MABA,
+ 	VIEWPORT_SCALING_3D_MODE_MAX,
+ 	VIEWPORT_SCALING_3D_MODE_OFF = 255, // for internal use only
+ };
+@@ -488,7 +489,7 @@ enum ViewportScaling3DType {
+ inline ViewportScaling3DType scaling_3d_mode_type(ViewportScaling3DMode p_mode) {
+ 	if (p_mode == VIEWPORT_SCALING_3D_MODE_NEAREST || p_mode == VIEWPORT_SCALING_3D_MODE_BILINEAR || p_mode == VIEWPORT_SCALING_3D_MODE_FSR || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
+ 		return VIEWPORT_SCALING_3D_TYPE_SPATIAL;
+-	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
++	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || p_mode == VIEWPORT_SCALING_3D_MODE_MABA) {
+ 		return VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
+ 	}
+ 	return VIEWPORT_SCALING_3D_TYPE_NONE;
 diff --git a/servers/rendering/rendering_shader_container.cpp b/servers/rendering/rendering_shader_container.cpp
 index d6457a96163..64f28d5abce 100644
 --- a/servers/rendering/rendering_shader_container.cpp

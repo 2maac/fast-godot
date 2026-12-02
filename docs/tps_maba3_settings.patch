@@ -1,0 +1,55 @@
+--- a/menu/settings.gd
++++ b/menu/settings.gd
+@@ -80,6 +80,8 @@
+ 		Viewport.SCALING_3D_MODE_BILINEAR,
+ 		Viewport.SCALING_3D_MODE_FSR,
+ 		Viewport.SCALING_3D_MODE_FSR2,
++		# Fast Godot's engine-integrated MABA 3 temporal upscaler (mode 6).
++		Viewport.SCALING_3D_MODE_MABA,
+ 	]
+ 	if metalfx_supported:
+ 		modes.append(Viewport.SCALING_3D_MODE_METALFX_SPATIAL)
+--- a/menu/menu.gd
++++ b/menu/menu.gd
+@@ -61,6 +61,7 @@
+ @onready var scale_filter_fsr1: Button = scale_filter_menu.get_node(^"FSR1")
+ @onready var scale_filter_metalfx_spatial: Button = scale_filter_menu.get_node(^"MetalFXSpatial")
+ @onready var scale_filter_fsr2: Button = scale_filter_menu.get_node(^"FSR2")
++@onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
+ @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
+ 
+ @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
+@@ -291,6 +292,8 @@
+ 		scale_filter_fsr1.button_pressed = true
+ 	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_FSR2:
+ 		scale_filter_fsr2.button_pressed = true
++	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_MABA:
++		scale_filter_maba3.button_pressed = true
+ 	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_METALFX_SPATIAL:
+ 		scale_filter_metalfx_spatial.button_pressed = true
+ 	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_METALFX_TEMPORAL:
+@@ -428,6 +431,8 @@
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_FSR)
+ 	elif scale_filter_fsr2.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_FSR2)
++	elif scale_filter_maba3.button_pressed:
++		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_MABA)
+ 	elif scale_filter_metalfx_spatial.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_SPATIAL)
+ 	elif scale_filter_metalfx_temporal.button_pressed:
+--- a/menu/menu.tscn
++++ b/menu/menu.tscn
+@@ -492,6 +492,13 @@
+ toggle_mode = true
+ text = "AMD FSR 2.2"
+ 
++[node name="MABA3" type="Button" parent="UI/Settings/ScaleFilter" unique_id=1892374651]
++modulate = Color(0.55, 0.9, 1, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "MABA 3 (Temporal)"
++
+ [node name="MetalFXTemporal" type="Button" parent="UI/Settings/ScaleFilter" unique_id=380603983]
+ modulate = Color(1, 0.627451, 0.25098, 1)
+ layout_mode = 2

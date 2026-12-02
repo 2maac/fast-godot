@@ -1,13 +1,32 @@
 # Fast Godot WebGPU handoff — 4.8-rc1 port
 
+> **2026-12-02 (MABA 3 temporal upscaler):** a new first-class 3D scaling mode
+> **`MABA 3 (Temporal - Fast)` = 6** was added (append-only after `NEAREST`;
+> `SCALING_3D_MODE_MAX` = 7): the MABA Upscaler 3 temporal super-resolution resolve
+> (Apache-2.0, Copyright 2026 MABA Studios) is ported into the RD renderer as
+> `RendererRD::MABAEffect` + `shaders/effects/maba_tsr_{resolve,present}.glsl`, running in
+> the same pre-tonemap slot as FSR 2 and using the engine's temporal jitter and
+> **real per-pixel motion vectors** (the existing `MotionVectorsStore` fills camera-derived
+> motion for static pixels before the motion pass; previously it was MetalFX-temporal
+> only). Works on native Vulkan/Metal and the WebGPU backend; **no WebGPU driver change
+> was needed**. Native and WebGPU output is 74.8 dB PSNR apart at scale 0.59 (0.000 % of
+> pixels > 2/255) with 0 GPU-validation/SPIR-V→WGSL errors and 59-60 fps. Frame Generation
+> was deliberately **not** ported (camera-only reprojection + present-loop pacing).
+> Contract, constants, limits and the full A/B numbers: [`docs/MABA_UPSCALER.md`](MABA_UPSCALER.md);
+> deterministic scene: `demos/maba_parity/`. The patch bundle was regenerated and
+> round-trip verified from a pristine `7c97c29779` checkout (`0005` 6,074,479 B / 169 layer
+> paths, `0006` 15,147,616 B / 1,220 layer paths; 1,810 changed files / 1,814 layer paths,
+> 0 uncovered).
+
 > **2026-12-02: BOTH pmndrs upscalers have been REMOVED (temporal mode 7, then
 > spatial mode 6).** At the owner's request the pmndrs upscaler port is gone from
 > the stack: the `PmndrsTemporal` and `PmndrsSpatial` effects, all their WGSL and
 > SPIR-V modules, the `PMNDRS_TEMPORAL` (7) and `PMNDRS_SPATIAL` (6) enum values,
 > the `rendering/pmndrs_temporal/*` settings, the FSR2-slot and spatial-upscaler
 > seams, the `tools/pmndrs_wgsl_to_spirv` generator, and the TPS demo's "pmndrs
-> Temporal"/"pmndrs Spatial" Settings buttons. Scaling modes 0-5 remain (bilinear,
-> nearest, FSR 1, FSR 2, MetalFX) and `SCALING_3D_MODE_MAX` is 6. Every section
+> Temporal"/"pmndrs Spatial" Settings buttons. Scaling modes 0-5 remained (bilinear,
+> nearest, FSR 1, FSR 2, MetalFX) and `SCALING_3D_MODE_MAX` was 6; **later on 2026-12-02
+> the MABA 3 temporal upscaler was added as mode 6** (see the block above). Every section
 > below that mentions pmndrs, mode 6/mode 7, "milestone 1/2b" or the pmndrs port
 > docs is **history, not current state**; those port docs were deleted. See the two
 > removal sections below.
@@ -54,12 +73,14 @@
 - **Web:** Forward+ on WebGPU only, HTML5 Fast export; the published TPS site is
   the unbaked `threads=yes` export with LightmapGI/VoxelGI/SDFGI selectable in
   the demo.
-- **Carried fixes:** positional shadows (multi-light spot/omni + OmniLight3D),
+- **Carried fixes:** the MABA 3 temporal upscaler (mode 6, native + WebGPU), positional
+  shadows (multi-light spot/omni + OmniLight3D),
   shadow-atlas scissor, LightmapGI shadow comparison sampler, MSAA/depth sampler
   bindings + TAA velocity format, Safari Forward+, forced depth prepass for
   SDFGI/VoxelGI, and the SDFGI/VoxelGI parity work (`GI_PARITY.md`).
-- **Upscalers:** bilinear, nearest, FSR 1, FSR 2 (MetalFX is native-Metal only).
-  `SCALING_3D_MODE_MAX` is 6.
+- **Upscalers:** bilinear, nearest, FSR 1, FSR 2, the MABA 3 temporal upscaler (mode 6,
+  native + WebGPU; see `MABA_UPSCALER.md`) and MetalFX (native-Metal only).
+  `SCALING_3D_MODE_MAX` is 7.
 - **Docs layout:** this file is the current state; dated build/port history is in
   `archive/HISTORY.md`; superseded perf/port research is in `archive/`.
   Current artifact hashes are in the Environment snapshot rows below.
@@ -289,9 +310,11 @@ current export configuration.
 | **this file** | current state (stack rebased to **Godot 4.8-rc1**): toolchain, build/export, Forward+ (incl. MSAA/TAA/SDFGI), the **WebGPU positional shadow fix (2026-12-02: spot/omni/multi-light shadows and OmniLight3D shadows)**, the WebGPU shadow-atlas scissor fix (2026-12-01), the LightmapGI shadow-comparison-sampler fix + template-packaging fix (2026-11-28 18:31), **Safari Forward+ support (2026-11-29)** (templates since rebuilt with the current stack), **web/mobile shader-bake renderer mismatch + export guard (2026-11-29)**, web occlusion culling, HTML5 threads (fixed, opt-in), browser verification, MSAA/ring fixes, encryption, open work. **Both pmndrs upscalers (mode 6 spatial, mode 7 temporal) were removed 2026-12-02** (removal summaries at the top of this file; the port history is in `archive/HISTORY.md`) |
 | `PATCH_STACK.md` (same folder) | what every patch layer contains; apply/regenerate commands |
 | `GI_PARITY.md` (same folder) | SDFGI/VoxelGI parity contract, internal-buffer A/B harness, validation rules |
+| `MABA_UPSCALER.md` (same folder) | MABA 3 temporal upscaler (scaling mode 6): engine contract, constants, limits, native/WebGPU verification numbers, repro recipe |
+| `../demos/maba_parity/` | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear vs a 2× SSAA reference) |
 | `WEBGPU_GI_PIPELINE_AUDIT.md` (same folder) | SDFGI/VoxelGI pipeline audit notes (built-in buffers, resource usage) |
 | `archive/README.md` + `archive/HISTORY.md` | archived: dated build/port history (the old handoff log), plus the superseded perf research, raw-WGSL port notes and 4.7 driver-migration history |
-| `tps_*.patch`, `*.png` (same folder) | TPS demo-side patches (GI enable, settings/shadow toggle, pointer lock, pmndrs removals) and reference screenshots |
+| `tps_*.patch`, `*.png` (same folder) | TPS demo-side patches (GI enable, settings/shadow toggle, pointer lock, pmndrs removals, **MABA 3 Settings entry** — `tps_maba3_settings.patch`) and reference screenshots |
 
 ## What this repository is
 
@@ -339,24 +362,24 @@ subsection under Build / toolchain. The old release asset and its tag were
 and can no longer provision a fresh toolchain (exports from machines that
 already have a toolchain are unaffected).
 
-## Environment snapshot (verified on this machine; artifact rows refreshed 2026-12-02 12:42 for the pmndrs-removal build)
+## Environment snapshot (verified on this machine; artifact rows refreshed 2026-12-02 13:47 for the MABA-3 build)
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the demo/docs commits sit above the engine stack, and the 2026-12-02 parity / positional-shadow / pmndrs-removal work is carried by the regenerated bundle as uncommitted working-tree changes in `/tmp/godot48-rc1`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch is `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-02 final): `0001` **506,374 B**, `0002` 203,698 B, `0003` **52,689 B**, `0004` **952,086 B**, `0005` **6,022,524 B**, `0006` 15,133,768 B, `0007` **3,543,676 B**, `0099` **78,585 B**; **1,797 changed files** are covered by **1,806 layer paths** (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **164**, `0006` 1,217, `0007` 251, `0099` 30), with 9 layer paths unmodified in the applied tree and 0 uncovered. The final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the demo/docs commits sit above the engine stack, and the 2026-12-02 parity / positional-shadow / pmndrs-removal work is carried by the regenerated bundle as uncommitted working-tree changes in `/tmp/godot48-rc1`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch is `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-02 final, MABA 3 included): `0001` **506,374 B**, `0002` 203,698 B, `0003` **52,689 B**, `0004` **952,086 B**, `0005` **6,074,479 B**, `0006` 15,147,616 B, `0007` **3,543,676 B**, `0099` **78,585 B**; **1,810 changed files** are covered by **1,814 layer paths** (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **169**, `0006` 1,220, `0007` 251, `0099` 30), with 4 layer paths unmodified in the applied tree and 0 uncovered. The final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
-| build worktree | **`/tmp/godot48-rc1`** — the pristine stack build tree holding the final shipping stack: built 2026-12-01 from the `patches/` bundle, then extended with the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-removal work — detached at upstream `7c97c297793`; whole stack applied as working-tree changes: **1,797 changed files**, covered by the **1,806**-path `patches/layers/*.files` union (9 layer paths unmodified) with **0 uncovered**; no untracked files. It built the 2026-12-02 editor, both web templates and published site; re-create with a fresh `7c97c29779` checkout + `tools/apply.sh` if `/tmp` is wiped |
+| build worktree | **`/tmp/godot48-rc1`** — the pristine stack build tree holding the final shipping stack: built 2026-12-01 from the `patches/` bundle, then extended with the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-removal work — detached at upstream `7c97c297793`; whole stack applied as working-tree changes: **1,810 changed files**, covered by the **1,814**-path `patches/layers/*.files` union (4 layer paths unmodified) with **0 uncovered**; no untracked files. It built the 2026-12-02 editor, both web templates and published site; re-create with a fresh `7c97c29779` checkout + `tools/apply.sh` if `/tmp` is wiped |
 | patch round-trip (2026-12-02) | the final bundle (GI parity + positional shadows, pmndrs spatial+temporal removed) was round-trip verified with `/tmp/fg-verify/roundtrip.sh --from-scratch`: applying all 8 layers to a pristine `7c97c29779` checkout and re-diffing each layer reproduces every `patches/*.patch` **byte-identically**. Earlier dated re-verifications (rc1 rebase, Safari fix, requirement gate, bake-renderer guard, Forward Mobile removal, perf stack, milestone-2b) are historical and live in `archive/HISTORY.md` |
-| layer completeness (2026-12-02) | all **1,797** changed files in `/tmp/godot48-rc1` are covered by the **1,806**-path union of `patches/layers/*.files` (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **164**, `0006` 1,217, `0007` 251, `0099` 30) with 0 uncovered |
+| layer completeness (2026-12-02) | all **1,810** changed files in `/tmp/godot48-rc1` are covered by the **1,814**-path union of `patches/layers/*.files` (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **169**, `0006` 1,220, `0007` 251, `0099` 30) with 0 uncovered |
 | other worktrees | **the previous build/verification trees were pruned with `/tmp` on 2026-12-01** (`/tmp/godot48` history, `/tmp/ref472`, `/tmp/applytest*`, `/tmp/node-test`, `/tmp/chrome-test`, the old site backups). `/tmp` now holds what this cycle needs: **`/tmp/godot48-rc1`** (pristine stack build tree), **`/tmp/godot48-shadow`** and **`/tmp/godot48-temporal`** (the two concurrent engine-fix worktrees), **`/tmp/fg-verify/`** (verification harness: `cdp.mjs` Chrome DevTools driver, `serve_coop.py` COOP/COEP static server, `w1-refresh.sh` rebuild script, logs and screenshots under `/tmp/fg-verify/out`, `bin/flock` lock shim) and **`/tmp/site-pre-refresh`** (pre-refresh site for rollback); the owner-review build adds **`/tmp/tps-review-demo`** (demo copy with the mode-7 Settings button) and **`/tmp/site-review7`** (the mode-7 review export, served on :8321) |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
 | toolchain (single SDK) | `~/fast_godot_toolchain`, **19 GB** (engine source + 5.8 GB SCons cache + Grit profile trees): Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current (final) stack (**re-synced from `/tmp/godot48-rc1` inside the build lock before every build/export**; last sync 2026-12-02 09:00 for the GI-parity artifact refresh). It is the single source Grit builds editor and web templates from, so concurrent agents each rsync their variant in inside the lock and a build only reflects the stack synced in that window. Also `scons-cache`, `engine/source/out/grit-profiles/*` (seeded per profile on export) and `tint-cli-cache`. **Host dependency of the final stack:** Grit per-project web builds need `glslangValidator` on PATH (`/opt/homebrew/bin/glslangValidator`; `GLSLANG=` honoured) for the new `drivers/webgpu/wgsl_precompile.py` step. Heavy work serialises on `/tmp/fast-godot-build.lock` (macOS has no `flock(1)`; shim `/tmp/fg-verify/bin/flock`) |
-| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 12:39** from the final stack in `/tmp/godot48-rc1` (GI parity + positional shadows, no pmndrs upscalers) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,207,664 B**, sha256 **`45bf8a0d…`**; raw `bin/` output is 111,857,864 B sha256 `fc664d93…`. `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 12:39 (**58,379,839 B**, sha256 `d8dba0b4…`). Current shipping build; earlier builds are history |
-| installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 12:39 build** (`Contents/MacOS/Godot` 111,207,664 B, sha256 `45bf8a0d…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 12:39, GI-enabled + threads=yes + positional-shadow fix, no pmndrs upscalers).
-| web template | **Rebuilt 2026-12-02 12:36/12:38 from the final stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **13,971,263 B**, zip sha256 **`a6f9c380…`** (`godot.wasm` 49,951,267 B sha256 `34e2b59d…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **13,948,057 B**, zip sha256 **`0b7eb2dd…`** (`godot.wasm` 49,457,429 B sha256 `55a44fa1…`). Both string-checked: no `pmndrs` symbols remain.
-| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-02 12:39, GI parity + positional shadows, no pmndrs upscalers)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable, `rendering/driver/depth_prepass/enable=false` and no "pmndrs" Settings buttons: `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,744,355 B** sha256 **`d3b1d843…`**, `index.pck` **596,857,040 B** sha256 **`a9e41f28…`**. Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[BENCH] SUMMARY fps=60.0` for the default filter and for FSR 1, 0 GPU validation / 0 shader errors, Settings lists only Bilinear / AMD FSR 1.0 / AMD FSR 2.2, and no "pmndrs" string in the wasm, PCK or installed editor. `/tmp/site-pre-refresh-20261202` holds an older pre-fix copy for rollback |
-| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **refreshed 2026-12-02 12:42** (**82,607 B**): header "state at 2026-12-02 12:39: pmndrs upscalers (modes 6+7) removed" with the editor raw/staged/zip sha256, both template zips + inner wasm, the published site html/wasm/pck, the 1,797-path/1,806-union stack stamp and the verification summary; the earlier 2026-12-02 cycles follow as history. Not part of `patches/` |
+| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 13:41** from the final stack in `/tmp/godot48-rc1` (GI parity + positional shadows + the MABA 3 temporal upscaler, no pmndrs upscalers) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,224,112 B**, sha256 **`3824c528…`**; raw `bin/` output is 111,874,408 B sha256 `55011442…`. `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 13:41 (**58,386,473 B**, sha256 `8746f9ed…`). Current shipping build; earlier builds are history |
+| installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 13:41 build** (`Contents/MacOS/Godot` 111,224,112 B, sha256 `3824c528…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 13:47, GI-enabled + threads=yes + positional-shadow fix + the MABA 3 scaling mode and its TPS Settings entry, no pmndrs upscalers).
+| web template | **Rebuilt 2026-12-02 13:43/13:45 from the final stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **13,982,703 B**, zip sha256 **`f2a23d37…`** (`godot.wasm` 49,985,278 B sha256 `20f59f92…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **13,960,904 B**, zip sha256 **`64292267…`** (`godot.wasm` 49,490,463 B sha256 `d75b518e…`). Both string-checked: no `pmndrs` symbols remain; they are the first templates built with the MABA 3 temporal upscaler.
+| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-02 13:47, GI parity + positional shadows + the MABA 3 temporal upscaler with a TPS Settings entry, no pmndrs upscalers)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable, `rendering/driver/depth_prepass/enable=false` and no "pmndrs" Settings buttons: `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,780,313 B** sha256 **`2ec8bd26…`**, `index.pck` **596,857,280 B** sha256 **`10f2fec0…`**. The PCK contains the "MABA 3 (Temporal)" Settings entry (`docs/tps_maba3_settings.patch`; Settings → Resolution Scale Filter, scale below Native). Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[BENCH] phases=0.375:6` (MABA) and `phases=0.375:0` (bilinear) both hold the 60 fps VSync cap with 0 GPU-validation / 0 SPIR-V→WGSL errors after warm-up; native Metal on the same TPS level measures 114.8 fps (MABA) vs 134.5 fps (bilinear) uncapped at 0.375 scale, so the effect costs ~1.3 ms/frame. `~/site/maba_parity/` also holds the deterministic upscaler A/B demo export (`demos/maba_parity`, threads=no, URL options `?mode=6&scale=0.59`). `/tmp/site-pre-refresh-20261202` holds an older pre-fix copy for rollback |
+| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **not refreshed for the 13:41/13:47 MABA-3 cycle** (it still carries the 2026-12-02 12:42 pmndrs-removal record); the hashes in the rows above are the current artifacts. Not part of `patches/` |
 | source release | **removed 2026-11-26** (was tag `4.8-beta5-source` = `35e42f7d` + `fast-godot-4.8-beta5-src.zip`). New builds bootstrap from Godot's repo + the current patch **branch** (`4.8-rc1`; all tags are gone since 2026-11-28); editors built before the removal can no longer provision a fresh toolchain |
 
 ## 4.8 layer map
@@ -462,8 +485,12 @@ already have a toolchain are unaffected).
    `requirements.cfg` manifest into `res://.godot/shader_cache/` with the max
    per-stage counts over all baked variants, and the clustered renderer enforces
    the manifest's sampled-texture requirement (other maxima are recorded).
-   `0005` is now **5,957,901 B** and its layer list is **162** paths.
-6. `0006-thirdparty-vendored` — Tint + SPIRV-Tools.
+   `0005` is now **5,957,901 B** and its layer list is **162** paths. **MABA 3 temporal
+   upscaler (2026-12-02):** `effects/maba.{h,cpp}` + `shaders/effects/maba_tsr_{resolve,
+   present}.glsl` (new scaling mode 6, native + WebGPU) — the `0005` layer list is now
+   **169** paths / **6,074,479 B**.
+6. `0006-thirdparty-vendored` — Tint + SPIRV-Tools + the MABA Upscaler 3
+   license/notice under `thirdparty/maba_upscaler/` (1,220 layer paths).
 7. `0007-tools-fixtures-docs` — tools/, toolchain, test_project, docs; the
    2026-11-28 fix keeps threaded and `.nothreads.` template spellings separate
    in `grit_build.py` (a `threads=no` export could silently package a stale
@@ -1563,6 +1590,18 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
 
 ## Practical notes
 
+- **MABA 3 temporal upscaler (2026-12-02)**: the live TPS demo project has a
+  **Settings → Resolution Scale Filter → "MABA 3 (Temporal)"** entry (demo-side patch
+  `docs/tps_maba3_settings.patch`), so the mode can be evaluated in the browser like
+  FSR 1/2 (scale below Native, then Apply). Select it manually with project setting
+  `rendering/scaling_3d/mode = 6` (label "MABA 3 (Temporal - Fast)") plus
+  `rendering/scaling_3d/scale` (0.5 / 0.59 / 0.67 / 0.77; 1.0 = temporal AA), or per
+  viewport with `Viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_MABA`. The present
+  sharpness reuses `rendering/scaling_3d/fsr_sharpness` (`clamp(sharpness * 0.3, 0, 0.4)`,
+  so the default 0.2 gives the reference's measured 0.06). History resets on render-buffer
+  reconfiguration and on camera cuts (translation > 20 m, rotation > 60°, FOV change >
+  30 %, ortho switch); multiview/XR falls back to no upscaling. Frame Generation is not
+  ported. Details: `MABA_UPSCALER.md`; A/B scene: `demos/maba_parity/`.
 - **Web pointer lock (2026-11-29)**: on the threaded web build, capture requested from GDScript can land outside the user gesture and be rejected. The TPS demo now installs a DOM-level helper (`window.__tpsMouseCapture`) that calls `canvas.requestPointerLock()` from the real `mousedown`/`keydown` event; set `want=true` while gameplay wants the lock and `false` in menus. Test with **headed** Chrome/Safari — headless Chrome does not support pointer lock at all, and `--enable-unsafe-webgpu` is unsupported on Chrome 158 (drop it).
 - **Hitch diagnostics (2026-11-29)**: `[PERF] fps` reports `frame_max`/`avg`/
   `hitch>20ms`/`hitch>40ms`; set `rendering/webgpu/hitch_log_ms=40` in the

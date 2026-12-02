@@ -1,4 +1,7 @@
 thirdparty/README.md
+thirdparty/maba_upscaler/LICENSE
+thirdparty/maba_upscaler/NOTICE
+thirdparty/maba_upscaler/README.md
 thirdparty/spirv-tools/LICENSE
 thirdparty/spirv-tools/generated/build-version.inc
 thirdparty/spirv-tools/generated/core_tables_body.inc

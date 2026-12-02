@@ -39,6 +39,11 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 60 fps in Chrome/Dawn, with MSAA 4x and TAA also verified
 ([screenshot](docs/webgpu_forward_plus_tps.png)).
 
+3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
+since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
+(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU — see
+[`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
+
 ## Quick start
 
 ```sh
@@ -88,4 +93,6 @@ detached checkout).
 | [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) | what every patch layer contains and how to apply/regenerate |
 | [`docs/GI_PARITY.md`](docs/GI_PARITY.md) | SDFGI/VoxelGI parity contract + internal-buffer A/B harness |
 | [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) | SDFGI/VoxelGI pipeline audit notes |
+| [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) | MABA 3 temporal upscaler (scaling mode 6), native + WebGPU contract, verification |
+| [`demos/maba_parity/`](demos/maba_parity/README.md) | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear) |
 | [`docs/archive/`](docs/archive/README.md) | archived history: dated port log, superseded perf research, raw-WGSL port notes, 4.7 driver migration |
