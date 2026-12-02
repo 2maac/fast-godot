@@ -1,13 +1,23 @@
 # SDFGI / VoxelGI native-vs-WebGPU parity (deep-debug harness)
 
-Status: **2026-12-02, parity round 3** — SDFGI *production* and *consumption* now match
-native on the fixed comparison scene, including the direct-light volume, light
-anisotropy and octahedral lightprobe atlas. Three more root causes were found and
-fixed this round (see §4.1): the WebGPU geometry-facing voxelisation lost bits because
-it used a racy read-modify-write instead of atomics; descriptor arrays of textures were
-flattened to element 0; and readback/uniform-buffer paths were incomplete. The remaining
-known differences are SDFGI *occlusion* (still disabled on WebGPU) and VoxelGI, plus the
-demo-level LightmapGI fallback that can be removed once the TPS demo is re-verified.
+Status: **2026-12-02, parity rounds 1-9 — SDFGI and VoxelGI are ported faithfully;
+no SDFGI feature is disabled on WebGPU.**
+
+* **SDFGI**: SDF production is bit-identical (voxelisation/JFA/distance store); the
+  direct-light volume, light anisotropy, octahedral lightprobe atlas and occlusion
+  volume match native numerically; the rendered comparison frame is pixel-equivalent
+  (§§4.1-4.3). A deterministic fixed-camera A/B on the real TPS level agrees on cascade
+  origins and solid cells, with light/aniso/probe values within 1 % (§4.6).
+* **VoxelGI**: single-instance, multi-instance and the high-quality (45-degree cone
+  trace) paths are verified with identical baked-texture hashes and pixel-equivalent
+  frames (§§4.2, 4.5, 4.6).
+* **Durability**: the engine/driver changes are in the regenerated, round-trip verified
+  patch bundle (`patches/0004`, `0005`; see `docs/PATCH_STACK.md`).
+* **Demo-level `LightmapGI` fallback removed** (it existed only because of the SDFGI
+  divergence; deleted in round 9). The one documented limitation left is runtime
+  `VoxelGI.bake()` on WebGPU, which needs synchronous mesh-surface readback that
+  WebGPU cannot provide; pre-baked `VoxelGIData` resources are the supported workflow
+  and are what the comparison scene ships.
 
 ## Why this exists
 
