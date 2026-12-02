@@ -17,9 +17,9 @@
 > round-trip verified from a pristine `7c97c29779` checkout (`0005` 6,074,479 B / 169 layer
 > paths, `0006` 15,147,616 B / 1,220 layer paths; 1,810 changed files / 1,814 layer paths,
 > 0 uncovered).
-> The regenerated bundle is **committed and pushed** on the `4.8-rc1` branch (tip
-> `a99f1cc3871`, 2026-12-02), so fresh toolchain installs fetch the MABA-3 stack from the
-> branch archive.
+> The regenerated bundle is **committed and pushed** on the `4.8-rc1` branch (engine-stack
+> commit `a99f1cc3871`, 2026-12-02; docs commits sit above it), so fresh toolchain installs
+> fetch the MABA-3 stack from the branch archive.
 
 > **2026-12-02: BOTH pmndrs upscalers have been REMOVED (temporal mode 7, then
 > spatial mode 6).** At the owner's request the pmndrs upscaler port is gone from
