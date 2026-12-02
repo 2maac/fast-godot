@@ -12,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 952,086 B, `0005` 6,143,963 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 952,086 B, `0005` 6,143,735 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -699,6 +699,10 @@ differences).
 
 ## 2026-12-02: MABA 3 dynamic resolution ported as an engine feature (monitor-agnostic governor)
 
+> The poll/median control loop described in this section was replaced by the direct per-frame
+> controller on 2026-12-03 (see the later section "direct per-frame dynamic-resolution controller").
+
+
 The upstream MABA Upscaler 3 dynamic-resolution controller (`Maba3Controller` /
 `MabaDynamic`, Apache-2.0, Copyright 2026 MABA Studios) is now part of the engine as an
 **engine-level, monitor-agnostic bidirectional performance governor**: it adapts the MABA internal
@@ -814,6 +818,38 @@ now measures it at startup and feeds it to the engine.
   shim) gives `refresh=6.06ms` / `cap=6.06ms(display)`.
 - Bundle: `0003` 52,689 -> **58,216 B**, layer paths 18 -> 19; 1,814 changed files / 1,818-path
   union / 0 uncovered; all 8 patches round-trip byte-identically.
+
+## 2026-12-03: direct per-frame dynamic-resolution controller (replaces the poll/median loop)
+
+The automatic dynamic-resolution loop used a 10-frame median "poll" plus step tables (down after N
+over-polls, up-probe after M at-cap polls). It worked but reacted in ~20–30 frames and needed the
+probe/revert bookkeeping. It is now a **direct per-frame controller**:
+
+- every presented interval is an FPS reading — no polling window and no sample buffer. It feeds a
+  one-pole estimate (weight 0.12, ≈8-frame time constant) only because raw 165 Hz presented
+  intervals jitter by ~±10 % frame to frame (their average is exact); acting on single raw frames
+  chatters the scale every frame (measured: >1200 rung changes per 10 s on a light scene).
+- the scale moves **one 1 % rung per frame**: estimate below the cap (`fps < cap / 1.02`) → −1 %,
+  above it (`fps > cap / 0.98`) → +1 %, inside the 2 % band → hold. Floor/ceiling clamp the move.
+  So 1.00 → 0.30 is 70 frames (~0.42 s at 165 Hz, ~1.2 s at 60 Hz) instead of tens of seconds.
+- the 3D-render-buffer reconfiguration cost is measured (`_dr_apply_rung`) and subtracted from the
+  next FPS reading, so a 1 % move cannot masquerade as another missed frame and cascade.
+- VSync never presents faster than the cap, so the "FPS above VSync" side is mostly a hold; the
+  loop still walks up when the measured FPS is above the band (e.g. a scene that got lighter).
+- calibration: 20-sample median probes (was 30), 40-sample floor probe (was 60), max 7 iterations
+  (was 8), and a fast path straight to the floor when the refresh cap is measured and the floor
+  *median* is >10 % over it (no pointless probes when every rung is over budget). The refresh
+  target path (native refresh query / web rAF probe) and the behavioural fallback are unchanged.
+
+**Verified** (native Metal, M5, 165 Hz, TPS demo, `--bench-dr=1 --bench-drmin=0.30`):
+5120x2880 fullscreen → fast path to **0.30**, holds at ~79 fps (5K output-bound), 0 GPU-validation
+errors; 2560x1440 windowed → **0.30**, holds at ~153 fps with ~35 rung changes over the run;
+1920x1080 windowed with window/compositor hitches keeping the FPS ~146 < 165 → walks 0.70→0.30 at
+≈1 %/frame (~0.3 s) and holds; 1280x720 light scene → calibration 0.97, holds 0.91–0.98 at
+**164.9 fps of 165 (99.9 %)**. Web (headless Chrome 158, measured 60 Hz cap): `dscale=0.98`, 33 rung
+changes over the run, 0 GPU-validation / 0 SPIR-V→WGSL errors. Bundle: `0005`
+6,143,963 -> **6,143,735 B**; all 8 patches round-trip byte-identically.
+
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 

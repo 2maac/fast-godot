@@ -108,10 +108,15 @@ while the target is held, keeping the best image quality that still meets it. Th
 interval: it is taken from the display refresh rate when the platform reports it (exact, and the only
 way to tell "over budget" apart from "holding VSync" when the presented interval is stable), with a
 behavioural floor probe as the fallback on platforms that cannot report it (the web display server).
-A fast continuous control loop (median of the last 10 presented frames, ≈60 ms at 165 Hz) then drops
-the scale while the rate is below the target and climbs it while the target is held. The step logic
-is based on the upstream `Maba3Controller` / `MabaDynamic` (Apache-2.0, Copyright 2026 MABA Studios),
-reworked into an engine-level bidirectional governor. It is **off by default**.
+The controller is **direct and per-frame**: every presented interval is an FPS reading (no polling
+window, no sample buffer) and the scale moves **one 1 % rung per frame** in the direction that
+reading asks for — down while the FPS is below the VSync cap, up while it is above it. The raw
+intervals of a 165 Hz display jitter by ~±10 % frame to frame (their average is exact), so the
+reading passes through a one-pole estimate (≈8-frame time constant) and a small hold band around the
+cap; the cost of the render-buffer reconfiguration itself is measured and subtracted from the next
+reading so a scale move cannot masquerade as a missed frame. The step logic is based on the upstream
+`Maba3Controller` / `MabaDynamic` (Apache-2.0, Copyright 2026 MABA Studios), reworked into an
+engine-level bidirectional governor. It is **off by default**.
 
 **Settings / API**
 
@@ -155,16 +160,20 @@ reworked into an engine-level bidirectional governor. It is **off by default**.
     **mean of 60** presented intervals (the true average presented rate — the VSync interval only
     when the floor scale actually holds VSync), then a bounded binary search with median probes for
     the highest rung that holds it.
-  - Both paths run the same **continuous control loop on the median of the last 10 presented
-    intervals** (≈60 ms at 165 Hz; the median ignores single hitches):
-    - below the cap (`poll > cap * 1.02` for 3 consecutive polls) → **down one 1 % rung** (never
-      below `min_scale`) — it keeps dropping while the presented rate is below VSync;
-    - holding the cap (`poll <= cap * 1.02` for 6 consecutive polls) → **up-probe one 1 % rung**
-      (never above the ceiling); if the next poll keeps the cap the rung is kept and climbing
-      continues, if it breaks the rung is reverted and an up-probe back-off (0.5 s → 4 s) is
-      applied. That gives the best image quality that still holds VSync;
-    - when the rate is bounded by something other than the internal scale (output resolution/post/
-      CPU), the loop walks down to `min_scale` and holds there.
+  - Both paths then run the same **direct per-frame controller**: every presented interval updates
+    a one-pole FPS estimate (weight 0.12, ≈8-frame time constant; no polling window and no sample
+    buffer — it exists only to reject the ±10 % frame-to-frame jitter of the display link) and the
+    render scale moves **one 1 % rung per frame**:
+    - estimate below the cap (`fps < cap / 1.02`) → **−1 %** (down to `min_scale`), every frame
+      while the FPS is below VSync;
+    - estimate above the cap (`fps > cap / 0.98`) → **+1 %** (up to the ceiling), every frame while
+      the FPS is above VSync;
+    - in between (VSync held within measurement jitter) → hold; the 2 % band absorbs the residual
+      jitter so the scale does not chatter.
+    The render-buffer reconfiguration time is measured and subtracted from the next FPS reading, so
+    a 1 % move cannot look like another missed frame and cascade. When the rate is bounded by
+    something other than the internal scale (5K/1440p MABA output passes, post/CPU) the FPS stays
+    below VSync and the controller walks to `min_scale` and holds there.
 * **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
   −20) … 1.00 (rung 51), 1 % steps.
 * **MABA interaction.** Each step reconfigures the 3D render buffers (new internal size), but the
@@ -173,7 +182,7 @@ reworked into an engine-level bidirectional governor. It is **off by default**.
   temporal accumulation is **not** reset by a step (verified `first_frame=0` on every step).
   Dynamic resolution requires the MABA temporal scaling mode (`Viewport.scaling_3d_mode = 6`); on
   any other mode it logs one warning and stays inert.
-* **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/cap(display|measured)/poll/over/good/upbackoff/state/refresh`
+* **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/cap(display|measured)/frame/fps_ms/under/state/refresh`
   (a line on every rung change and every ~60 frames).
 
 **TPS demo.** Settings screen rows:
@@ -216,11 +225,11 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 
 | scenario | result |
 |---|---|
-| 5120x2880 fullscreen TPS, over budget at the floor | refresh target 6.06 ms; the floor probe mean is 13.0 ms (the 5K MABA resolve/present passes are the bottleneck, not the internal scale). The 7 median probes all fail and the controller holds the **0.30 floor** at ~77 fps — before the measured target the behavioural floor mean (13.0 ms) would have been the cap and the loop would have up-probed above the floor. 0 GPU-validation errors |
-| 2560x1440 windowed TPS, over budget at the floor | refresh target 6.06 ms; the floor probe mean (6.85 ms) is over it and the search converges to rung −20: the loop holds **0.30** at ~151 fps (before the fix the behavioural cap was 6.44 ms and the loop held ~0.39 at ~157 fps) |
-| 1920x1080 windowed TPS | refresh target 6.06 ms; the search finds rung 15 (0.64) and the loop up-probes to ~0.65, holding the 165 Hz cap (median poll 6.13 ms) |
-| 1280x720 windowed, GI/shadows off (light) | refresh target 6.06 ms; the search finds rung 29 (0.78) and the loop up-probes to ~0.81–0.82, holding the 165 Hz cap (median poll ≈6.06–6.1 ms) |
-| fast polling | control acts every 10 presented frames (median poll, ~60 ms at 165 Hz): 3 consecutive over polls → −1 % rung, 6 consecutive at-cap polls → +1 % up-probe (revert + 0.5–4 s back-off when it breaks) |
+| 5120x2880 fullscreen TPS, over budget at the floor | measured cap 6.06 ms; the floor median is >10 % over it, so calibration takes the fast path straight to **0.30**. The per-frame controller holds **0.30** at ~79 fps (the 5K MABA output passes are the bottleneck, not the internal scale), 0 GPU-validation errors |
+| 2560x1440 windowed TPS, over budget at the floor | fast path → **0.30**, holds at ~153 fps with only ~35 rung changes over the whole run (no chatter) |
+| 1920x1080 windowed TPS, measured FPS below VSync | the window/compositor hitches keep the measured FPS (~146) below 165, so the per-frame rule walks the scale from 0.70 down to **0.30** at ≈1 %/frame (~0.3 s) and holds — the contract "FPS below VSync → keep scaling down" |
+| 1280x720 windowed, GI/shadows off (light) | calibration reaches 0.97; FPS **164.9 of 165 (99.9 %)**, scale holds 0.91–0.98 with the 1 %/frame rule around the 2 % hold band |
+| stepping rate | **one 1 % rung per frame** while the FPS estimate is below (or above) the cap; 1.00→0.30 is 70 frames (~0.42 s at 165 Hz, ~1.2 s at 60 Hz); the render-buffer reconfiguration cost is subtracted from the next reading |
 | floor / explicit target | VSync OFF + explicit unreachable target floors at 0.30 and holds; explicit 60 fps target stays at the ceiling; VSync OFF + auto is inert |
 | any | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA warns once and stays inert; disabled → no `[DR]` lines/behaviour change |
 
@@ -229,8 +238,8 @@ display server now reports the measured refresh rate (`[DR] … refresh=16.67ms`
 `cap=16.67ms(display)`) — `platform/web/js/engine/engine.js` samples the requestAnimationFrame
 cadence at startup (browsers, WebGPU included, expose no refresh-rate API) and
 `DisplayServerWeb::screen_get_refresh_rate()` returns it. With the demo preset at 0.375 and
-`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1` the controller calibrates to the measured cap,
-up-probes to the ceiling and holds it (`[BENCH] SUMMARY … dscale=1.00`, 60 fps) with
+`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1` the per-frame controller calibrates to the
+measured cap and holds `dscale=0.98` (~60 fps, 33 rung changes over the run — no chatter) with
 **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**. A synthetic monotonically-quantised 165 Hz rAF
 cadence gives `refresh=6.06ms` / `cap=6.06ms(display)` (the governor then correctly treats the real
 60 Hz frame rate as over budget and holds the floor); the estimator is covered by a 14-case unit
