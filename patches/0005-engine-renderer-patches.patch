@@ -91868,10 +91868,10 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..830d96abb43 100644
+index 60374910e21..43f2bbb031f 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -133,6 +133,517 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
+@@ -133,6 +133,488 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
  	return result;
  }
  
@@ -91905,41 +91905,29 @@ index 60374910e21..830d96abb43 100644
 +// Consecutive over-budget frames before one step down (upstream rhythm, explicit FPS).
 +static const int DR_DOWN_FRAMES = 20;
 +
-+// Automatic target (target_fps == 0, VSync enabled): one-shot VSync cap calibration.
++// Automatic target: VSync cap calibration + continuous closed-loop control.
 +// The presented frame interval at the floor scale IS the VSync cap of whatever monitor
-+// and refresh rate is in use, so no display-refresh API is needed. A binary search then
-+// finds the highest render scale that still holds that cap, and the governor holds it.
++// and refresh rate is in use, so no display-refresh API is needed.
 +static const int DR_MEASURE_SKIP_FRAMES = 3; // frames skipped after a scale change (reconfigure)
-+static const int DR_MEASURE_SAMPLES = 30; // frame intervals per mean measurement
-+// A calibrated rung "holds the cap" when its mean interval is within this of the cap.
-+// Kept tight so the search does not settle on a slightly-higher-quality rung while the
-+// presented rate is still below the cap.
-+static const float DR_CAL_ACCEPT_RATIO = 1.015f;
-+// Binary search is only worth it when the floor is meaningfully faster than the ceiling.
-+static const float DR_FLOOR_IMPROVE_RATIO = 0.90f;
-+// Downward refinement: keep a lower rung only when it improves the presented interval by
-+// more than this (i.e. the extra resolution was costing presented frames).
-+static const float DR_REFINE_IMPROVE_RATIO = 0.99f;
-+// HOLD re-calibration triggers (load increased / pacing changed). Missed-VSync presents
-+// count in the mean, so a rung that only *sometimes* hits the cap is not accepted.
-+static const float DR_HOLD_OVER_RATIO = 1.10f;
-+static const int DR_HOLD_OVER_FRAMES = 180;
-+static const float DR_HOLD_UNDER_RATIO = 0.90f;
-+static const int DR_HOLD_UNDER_FRAMES = 120;
-+// Minimum spacing between HOLD-triggered calibrations, plus an exponential backoff for
-+// calibrations that did not improve the rung (a loaded machine must not thrash).
-+static const uint64_t DR_CAL_MIN_INTERVAL_USEC = 2500000;
-+static const uint64_t DR_RECAL_BACKOFF_START_USEC = 10000000;
-+static const uint64_t DR_RECAL_BACKOFF_MAX_USEC = 120000000;
-+// Binary search guard: never take more than this many probes.
++static const int DR_CAL_PROBE_SAMPLES = 30; // intervals per binary-search measurement (median)
++static const int DR_CAL_FLOOR_SAMPLES = 60; // intervals for the floor probe (mean -> the cap)
++static const float DR_CAL_ACCEPT_RATIO = 1.02f; // a rung holds the cap within this
 +static const int DR_CAL_MAX_ITERATIONS = 8;
++// Control loop: one poll = the last 10 presented intervals; one rung per action.
++static const int DR_POLL_FRAMES = 10;
++static const int DR_POLL_SKIP_FRAMES = 2;
++static const int DR_POLL_DOWN_POLLS = 3; // over-cap polls before a down-step
++static const int DR_POLL_UP_POLLS = 6; // within-cap polls before an up-probe
++static const float DR_CONTROL_UNDER_RATIO = 0.90f; // far below the cap: pacing changed
++static const int DR_CONTROL_UNDER_POLLS = 60;
++static const uint64_t DR_UP_BACKOFF_START_USEC = 500000;
++static const uint64_t DR_UP_BACKOFF_MAX_USEC = 4000000;
 +
 +enum DrState {
 +	DR_STATE_UNCALIBRATED = 0,
 +	DR_STATE_CALIBRATE_PROBE,
 +	DR_STATE_CALIBRATE_SEARCH,
-+	DR_STATE_CALIBRATE_REFINE,
-+	DR_STATE_HOLD,
++	DR_STATE_CONTROL,
 +	DR_STATE_FPS, // explicit FPS limit (downscale-only target mode)
 +	DR_STATE_NO_TARGET, // no VSync pacing and no FPS limit: nothing to target
 +};
@@ -91948,10 +91936,9 @@ index 60374910e21..830d96abb43 100644
 +	switch (p_state) {
 +		case DR_STATE_CALIBRATE_PROBE:
 +		case DR_STATE_CALIBRATE_SEARCH:
-+		case DR_STATE_CALIBRATE_REFINE:
 +			return "calibrate";
-+		case DR_STATE_HOLD:
-+			return "hold";
++		case DR_STATE_CONTROL:
++			return "control";
 +		case DR_STATE_FPS:
 +			return "fps";
 +		case DR_STATE_NO_TARGET:
@@ -91980,15 +91967,33 @@ index 60374910e21..830d96abb43 100644
 +	return CLAMP(p_rung, p_lo, p_hi);
 +}
 +
-+// Mean of the measurement window. The mean (not the median) is used on purpose: a single
-+// missed-VSync present doubles one interval, and the mean must reflect that, otherwise a
-+// rung that only sometimes hits VSync would look like it holds the cap.
++// Mean of the samples. Used for the floor-probe cap: the average presented interval is
++// the true rate even when the distribution is jittery/bimodal (e.g. a browser's rAF
++// cadence), which is exactly what the cap needs to represent.
 +static float _dr_mean(const float *p_values, int p_count) {
 +	double sum = 0.0;
 +	for (int i = 0; i < p_count; i++) {
 +		sum += double(p_values[i]);
 +	}
 +	return float(sum / double(p_count));
++}
++
++// Median of the samples (average of the two middle values for an even count). Used for
++// the binary-search probes and the control poll: a single missed-VSync present doubles
++// one interval, and a mean would let that one hitch masquerade as a sustained drop. The
++// sort is in place; the caller resets the sample count afterwards, so ordering does not
++// matter.
++static float _dr_median(float *p_values, int p_count) {
++	for (int i = 1; i < p_count; i++) {
++		const float value = p_values[i];
++		int j = i - 1;
++		while (j >= 0 && p_values[j] > value) {
++			p_values[j + 1] = p_values[j];
++			j--;
++		}
++		p_values[j + 1] = value;
++	}
++	return (p_values[(p_count - 1) / 2] + p_values[p_count / 2]) * 0.5f;
 +}
 +
 +void RendererViewport::_dr_update_range(Viewport *p_viewport) {
@@ -92020,15 +92025,17 @@ index 60374910e21..830d96abb43 100644
 +	}
 +}
 +
-+void RendererViewport::_dr_begin_measurement(Viewport *p_viewport, int p_probe_rung) {
++void RendererViewport::_dr_begin_measurement(Viewport *p_viewport, int p_probe_rung, int p_samples, bool p_use_mean) {
 +	p_viewport->dr_cal_probe_rung = p_probe_rung;
++	p_viewport->dr_meas_required = p_samples;
++	p_viewport->dr_meas_use_mean = p_use_mean;
 +	p_viewport->dr_meas_skip_frames = DR_MEASURE_SKIP_FRAMES;
 +	p_viewport->dr_meas_count = 0;
 +}
 +
-+void RendererViewport::_dr_set_rung_and_measure(Viewport *p_viewport, int p_rung) {
++void RendererViewport::_dr_set_rung_and_measure(Viewport *p_viewport, int p_rung, int p_samples, bool p_use_mean) {
 +	_dr_set_rung(p_viewport, p_rung);
-+	_dr_begin_measurement(p_viewport, p_viewport->dr_rung);
++	_dr_begin_measurement(p_viewport, p_viewport->dr_rung, p_samples, p_use_mean);
 +}
 +
 +bool RendererViewport::_dr_measure_step(Viewport *p_viewport, float p_frame_ms) {
@@ -92038,18 +92045,19 @@ index 60374910e21..830d96abb43 100644
 +	}
 +	p_viewport->dr_meas_samples[p_viewport->dr_meas_count] = p_frame_ms;
 +	p_viewport->dr_meas_count++;
-+	if (p_viewport->dr_meas_count < DR_MEASURE_SAMPLES) {
++	if (p_viewport->dr_meas_count < p_viewport->dr_meas_required) {
 +		return false;
 +	}
-+	p_viewport->dr_meas_mean_ms = _dr_mean(p_viewport->dr_meas_samples, p_viewport->dr_meas_count);
++	p_viewport->dr_meas_median_ms = p_viewport->dr_meas_use_mean
++			? _dr_mean(p_viewport->dr_meas_samples, p_viewport->dr_meas_count)
++			: _dr_median(p_viewport->dr_meas_samples, p_viewport->dr_meas_count);
 +	p_viewport->dr_meas_count = 0;
 +	return true;
 +}
 +
-+void RendererViewport::_dr_start_calibration(Viewport *p_viewport, bool p_from_under_cap) {
++void RendererViewport::_dr_start_calibration(Viewport *p_viewport) {
 +	_dr_update_range(p_viewport);
 +	p_viewport->dr_state = DR_STATE_CALIBRATE_PROBE;
-+	p_viewport->dr_cal_from_under_cap = p_from_under_cap;
 +	p_viewport->dr_cap_ms = 0.0f;
 +	// Always (re)start at the ladder ceiling (max_scale, 1.0 by default) and apply it
 +	// immediately, so the first rendered frame of this calibration is at the ceiling.
@@ -92062,163 +92070,56 @@ index 60374910e21..830d96abb43 100644
 +	p_viewport->dr_cal_high = p_viewport->dr_rung;
 +	p_viewport->dr_cal_phase = 0;
 +	p_viewport->dr_cal_iterations = 0;
++	p_viewport->dr_cal_probes = 0;
 +	p_viewport->dr_cal_mean_a = 0.0f;
 +	p_viewport->dr_cal_mean_floor = 0.0f;
-+	p_viewport->dr_cal_chosen_mean_ms = 0.0f;
-+	p_viewport->dr_cal_best_mean_ms = 0.0f;
-+	p_viewport->dr_cal_probes = 0;
-+	p_viewport->dr_cal_refine_steps = 0;
-+	p_viewport->dr_cal_refine_prev_rung = p_viewport->dr_rung;
-+	p_viewport->dr_cal_refine_prev_mean_ms = 0.0f;
 +	p_viewport->dr_over_frames = 0;
-+	p_viewport->dr_under_frames = 0;
-+	p_viewport->dr_pre_cal_avg_ms = p_viewport->dr_avg_ms;
-+	p_viewport->dr_last_cal_usec = OS::get_singleton()->get_ticks_usec();
 +	p_viewport->dr_avg_ms = 0.0f;
 +	p_viewport->dr_has_last = false;
 +	// Make the very next debug line show the ceiling start state.
 +	p_viewport->dr_debug_frames = 60;
 +	// Measure the ceiling rung first.
-+	_dr_begin_measurement(p_viewport, p_viewport->dr_rung);
-+}
-+
-+void RendererViewport::_dr_enter_hold(Viewport *p_viewport) {
-+	// Did the calibration actually improve on the rung it started from? If not, back the
-+	// HOLD-triggered recalibration off exponentially so a loaded machine cannot thrash.
-+	const bool improved = p_viewport->dr_rung < p_viewport->dr_cal_start_rung;
-+	if (improved || p_viewport->dr_cal_from_under_cap) {
-+		p_viewport->dr_recal_backoff_usec = DR_RECAL_BACKOFF_START_USEC;
-+	} else if (p_viewport->dr_recal_backoff_usec <= 0) {
-+		p_viewport->dr_recal_backoff_usec = DR_RECAL_BACKOFF_START_USEC;
-+	} else {
-+		p_viewport->dr_recal_backoff_usec = MIN(p_viewport->dr_recal_backoff_usec * 2, DR_RECAL_BACKOFF_MAX_USEC);
-+	}
-+	p_viewport->dr_cal_from_under_cap = false;
-+
-+	p_viewport->dr_state = DR_STATE_HOLD;
-+	p_viewport->dr_over_frames = 0;
-+	p_viewport->dr_under_frames = 0;
-+	if (p_viewport->dr_cap_ms > 0.0f) {
-+		// Baseline the smoothed frame time on the cap so the calibration frames cannot
-+		// immediately look like a missed cap and restart the calibration.
-+		p_viewport->dr_avg_ms = p_viewport->dr_cap_ms;
-+	}
-+	if ((bool)GLOBAL_GET("rendering/scaling_3d/dynamic_resolution/debug")) {
-+		print_line(vformat("[DR] calibrate: mean_A=%.2fms mean_floor=%.2fms -> rung=%d scale=%.2f cap=%.2fms chosen=%.2fms best=%.2fms probes=%d refine=%d backoff=%.1fs",
-+				p_viewport->dr_cal_mean_a, p_viewport->dr_cal_mean_floor,
-+				p_viewport->dr_rung, p_viewport->scaling_3d_scale, p_viewport->dr_cap_ms,
-+				p_viewport->dr_cal_chosen_mean_ms, p_viewport->dr_cal_best_mean_ms,
-+				p_viewport->dr_cal_probes, p_viewport->dr_cal_refine_steps,
-+				double(p_viewport->dr_recal_backoff_usec) / 1000000.0));
-+	}
++	_dr_begin_measurement(p_viewport, p_viewport->dr_rung, DR_CAL_PROBE_SAMPLES, true);
 +}
 +
 +void RendererViewport::_dr_binary_search_next(Viewport *p_viewport) {
 +	if (p_viewport->dr_cal_high - p_viewport->dr_cal_low > 1 && p_viewport->dr_cal_iterations < DR_CAL_MAX_ITERATIONS) {
 +		const int mid = (p_viewport->dr_cal_low + p_viewport->dr_cal_high) / 2;
-+		_dr_set_rung_and_measure(p_viewport, mid);
++		_dr_set_rung_and_measure(p_viewport, mid, DR_CAL_PROBE_SAMPLES);
 +		return;
 +	}
-+	// Converged: refine downwards from the highest rung known to keep the cap.
++	// Converged: start the continuous control loop at the highest rung that holds the cap.
 +	_dr_set_rung(p_viewport, p_viewport->dr_cal_low);
-+	_dr_start_refinement(p_viewport);
-+}
-+
-+void RendererViewport::_dr_start_refinement(Viewport *p_viewport) {
-+	// Walk one rung down at a time and keep a step only while it improves the presented
-+	// interval by more than 1% (the extra resolution was costing presented frames). When
-+	// it stops improving, restore the last accepted rung and hold there. This makes the
-+	// steady state the lowest workable rung: it stops as soon as VSync is reached, and
-+	// otherwise walks to the configured floor.
-+	p_viewport->dr_cal_refine_steps = 0;
-+	p_viewport->dr_cal_refine_prev_rung = p_viewport->dr_rung;
-+	p_viewport->dr_cal_refine_prev_mean_ms = p_viewport->dr_cal_chosen_mean_ms;
-+	if (p_viewport->dr_rung > p_viewport->dr_rung_lo) {
-+		p_viewport->dr_state = DR_STATE_CALIBRATE_REFINE;
-+		p_viewport->dr_rung--;
-+		_dr_apply_rung(p_viewport);
-+		_dr_begin_measurement(p_viewport, p_viewport->dr_rung);
-+	} else {
-+		_dr_enter_hold(p_viewport);
-+	}
++	_dr_enter_control(p_viewport);
 +}
 +
 +void RendererViewport::_dr_calibration_measurement_done(Viewport *p_viewport) {
-+	if (p_viewport->dr_state == DR_STATE_CALIBRATE_REFINE) {
-+		// Downward refinement: keep the lower rung only when it improves the presented rate.
-+		p_viewport->dr_cal_refine_steps++;
-+		const float mean = p_viewport->dr_meas_mean_ms;
-+		if (p_viewport->dr_cal_best_mean_ms <= 0.0f || mean < p_viewport->dr_cal_best_mean_ms) {
-+			p_viewport->dr_cal_best_mean_ms = mean;
-+		}
-+		if (mean <= p_viewport->dr_cal_refine_prev_mean_ms * DR_REFINE_IMPROVE_RATIO) {
-+			// A real improvement: accept this rung and keep walking down.
-+			p_viewport->dr_cal_refine_prev_rung = p_viewport->dr_rung;
-+			p_viewport->dr_cal_refine_prev_mean_ms = mean;
-+			if (p_viewport->dr_rung > p_viewport->dr_rung_lo) {
-+				p_viewport->dr_rung--;
-+				_dr_apply_rung(p_viewport);
-+				_dr_begin_measurement(p_viewport, p_viewport->dr_rung);
-+			} else {
-+				p_viewport->dr_cal_chosen_mean_ms = mean;
-+				_dr_enter_hold(p_viewport);
-+			}
-+		} else {
-+			// No meaningful improvement: restore the last accepted rung and hold there.
-+			p_viewport->dr_rung = p_viewport->dr_cal_refine_prev_rung;
-+			_dr_apply_rung(p_viewport);
-+			p_viewport->dr_cal_chosen_mean_ms = p_viewport->dr_cal_refine_prev_mean_ms;
-+			_dr_enter_hold(p_viewport);
-+		}
-+		return;
-+	}
-+
 +	if (p_viewport->dr_state == DR_STATE_CALIBRATE_PROBE) {
 +		if (p_viewport->dr_cal_phase == 0) {
 +			// Measured the ceiling rung A.
-+			p_viewport->dr_cal_mean_a = p_viewport->dr_meas_mean_ms;
-+			p_viewport->dr_cal_best_mean_ms = p_viewport->dr_meas_mean_ms;
++			p_viewport->dr_cal_mean_a = p_viewport->dr_meas_median_ms;
 +			if (p_viewport->dr_cal_start_rung <= p_viewport->dr_rung_lo) {
 +				// A is already the floor: the floor is the only calibration point.
-+				p_viewport->dr_cal_mean_floor = p_viewport->dr_meas_mean_ms;
-+				p_viewport->dr_cal_chosen_mean_ms = p_viewport->dr_meas_mean_ms;
-+				p_viewport->dr_cap_ms = MAX(p_viewport->dr_pre_cal_avg_ms, p_viewport->dr_meas_mean_ms);
-+				_dr_enter_hold(p_viewport);
++				p_viewport->dr_cal_mean_floor = p_viewport->dr_meas_median_ms;
++				p_viewport->dr_cap_ms = p_viewport->dr_meas_median_ms;
++				_dr_enter_control(p_viewport);
 +				return;
 +			}
-+			// Floor probe: this is the best this scene can do on this machine.
++			// Floor probe (mean of 60): the best this scene can do on this machine.
 +			p_viewport->dr_cal_phase = 1;
-+			_dr_set_rung_and_measure(p_viewport, p_viewport->dr_rung_lo);
++			_dr_set_rung_and_measure(p_viewport, p_viewport->dr_rung_lo, DR_CAL_FLOOR_SAMPLES, true);
 +			return;
 +		}
 +
-+		// Measured the floor.
-+		p_viewport->dr_cal_mean_floor = p_viewport->dr_meas_mean_ms;
-+		if (p_viewport->dr_cal_best_mean_ms <= 0.0f || p_viewport->dr_meas_mean_ms < p_viewport->dr_cal_best_mean_ms) {
-+			p_viewport->dr_cal_best_mean_ms = p_viewport->dr_meas_mean_ms;
-+		}
-+		const float mean_a = p_viewport->dr_cal_mean_a;
-+		const float mean_floor = p_viewport->dr_cal_mean_floor;
-+		if (mean_floor >= mean_a * DR_FLOOR_IMPROVE_RATIO) {
-+			// The floor is not meaningfully faster than the ceiling: the ceiling already
-+			// holds this machine's cap. Restore it and hold with a cap that covers the
-+			// sustained pre-calibration average as well, so the HOLD missed-cap test
-+			// cannot immediately retrigger the calibration.
-+			p_viewport->dr_cap_ms = MAX(MAX(p_viewport->dr_pre_cal_avg_ms, mean_floor), mean_a);
-+			p_viewport->dr_cal_chosen_mean_ms = mean_a;
-+			_dr_set_rung(p_viewport, p_viewport->dr_cal_start_rung);
-+			_dr_enter_hold(p_viewport);
-+			return;
-+		}
-+
-+		// The floor is meaningfully faster: binary search the highest rung that still
-+		// holds the cap.
-+		p_viewport->dr_cap_ms = mean_floor;
-+		p_viewport->dr_cal_chosen_mean_ms = mean_floor; // low = floor is known good
-+		p_viewport->dr_cal_low = p_viewport->dr_rung_lo;
++		// Measured the floor: that mean IS the VSync cap.
++		p_viewport->dr_cal_mean_floor = p_viewport->dr_meas_median_ms;
++		p_viewport->dr_cap_ms = p_viewport->dr_cal_mean_floor;
++		// Binary search the highest rung in [floor, ceiling] that holds the cap.
++		p_viewport->dr_cal_low = p_viewport->dr_rung_lo; // the floor is known good
 +		p_viewport->dr_cal_high = p_viewport->dr_cal_start_rung;
 +		p_viewport->dr_state = DR_STATE_CALIBRATE_SEARCH;
 +		p_viewport->dr_cal_iterations = 0;
++		p_viewport->dr_cal_probes = 0;
 +		_dr_binary_search_next(p_viewport);
 +		return;
 +	}
@@ -92226,17 +92127,117 @@ index 60374910e21..830d96abb43 100644
 +	// CALIBRATE_SEARCH: the rung probed by the last measurement window was mid.
 +	p_viewport->dr_cal_iterations++;
 +	p_viewport->dr_cal_probes++;
-+	if (p_viewport->dr_cal_best_mean_ms <= 0.0f || p_viewport->dr_meas_mean_ms < p_viewport->dr_cal_best_mean_ms) {
-+		p_viewport->dr_cal_best_mean_ms = p_viewport->dr_meas_mean_ms;
-+	}
 +	const int probe = p_viewport->dr_cal_probe_rung;
-+	if (p_viewport->dr_meas_mean_ms <= p_viewport->dr_cap_ms * DR_CAL_ACCEPT_RATIO) {
++	if (p_viewport->dr_meas_median_ms <= p_viewport->dr_cap_ms * DR_CAL_ACCEPT_RATIO) {
 +		p_viewport->dr_cal_low = probe;
-+		p_viewport->dr_cal_chosen_mean_ms = p_viewport->dr_meas_mean_ms;
 +	} else {
 +		p_viewport->dr_cal_high = probe;
 +	}
 +	_dr_binary_search_next(p_viewport);
++}
++
++void RendererViewport::_dr_enter_control(Viewport *p_viewport) {
++	p_viewport->dr_state = DR_STATE_CONTROL;
++	p_viewport->dr_poll_count = 0;
++	p_viewport->dr_poll_median_ms = 0.0f;
++	p_viewport->dr_poll_skip_frames = DR_MEASURE_SKIP_FRAMES;
++	p_viewport->dr_over_polls = 0;
++	p_viewport->dr_good_polls = 0;
++	p_viewport->dr_under_polls = 0;
++	p_viewport->dr_up_probe_pending = false;
++	p_viewport->dr_up_probe_from_rung = p_viewport->dr_rung;
++	p_viewport->dr_up_backoff_usec = 0;
++	p_viewport->dr_up_backoff_until_usec = 0;
++
++	if ((bool)GLOBAL_GET("rendering/scaling_3d/dynamic_resolution/debug")) {
++		print_line(vformat("[DR] calibrate: mean_A=%.2fms mean_floor=%.2fms(mean) -> rung=%d scale=%.2f cap=%.2fms probes=%d",
++				p_viewport->dr_cal_mean_a, p_viewport->dr_cal_mean_floor,
++				p_viewport->dr_rung, p_viewport->scaling_3d_scale, p_viewport->dr_cap_ms,
++				p_viewport->dr_cal_probes));
++	}
++}
++
++void RendererViewport::_dr_control_step(Viewport *p_viewport, float p_frame_ms, uint64_t p_now) {
++	if (p_viewport->dr_poll_skip_frames > 0) {
++		p_viewport->dr_poll_skip_frames--;
++		return;
++	}
++	p_viewport->dr_poll_ring[p_viewport->dr_poll_count] = p_frame_ms;
++	p_viewport->dr_poll_count++;
++	if (p_viewport->dr_poll_count < DR_POLL_FRAMES) {
++		return;
++	}
++	p_viewport->dr_poll_count = 0;
++	p_viewport->dr_poll_median_ms = _dr_median(p_viewport->dr_poll_ring, DR_POLL_FRAMES);
++
++	const float accept_ms = p_viewport->dr_cap_ms * DR_CAL_ACCEPT_RATIO;
++
++	// An up-probe is on trial: the next poll decides whether the higher rung keeps the cap.
++	if (p_viewport->dr_up_probe_pending) {
++		if (p_viewport->dr_poll_median_ms <= accept_ms) {
++			// The higher rung keeps the cap: keep it, clear the backoff and continue.
++			p_viewport->dr_up_probe_pending = false;
++			p_viewport->dr_up_backoff_usec = 0;
++			p_viewport->dr_up_backoff_until_usec = 0;
++			p_viewport->dr_over_polls = 0;
++			p_viewport->dr_good_polls = 0;
++		} else {
++			// It broke the cap: revert one rung and back off the next up-probe.
++			p_viewport->dr_rung = p_viewport->dr_up_probe_from_rung;
++			_dr_apply_rung(p_viewport);
++			p_viewport->dr_up_probe_pending = false;
++			p_viewport->dr_up_backoff_usec = p_viewport->dr_up_backoff_usec <= 0 ? DR_UP_BACKOFF_START_USEC : MIN(p_viewport->dr_up_backoff_usec * 2, DR_UP_BACKOFF_MAX_USEC);
++			p_viewport->dr_up_backoff_until_usec = p_now + p_viewport->dr_up_backoff_usec;
++			p_viewport->dr_over_polls = 0;
++			p_viewport->dr_good_polls = 0;
++			p_viewport->dr_poll_skip_frames = DR_POLL_SKIP_FRAMES;
++		}
++		return;
++	}
++
++	if (p_viewport->dr_poll_median_ms > accept_ms) {
++		// Presented rate is below the cap: step down one rung (never below the floor).
++		p_viewport->dr_good_polls = 0;
++		p_viewport->dr_under_polls = 0;
++		p_viewport->dr_over_polls++;
++		if (p_viewport->dr_over_polls >= DR_POLL_DOWN_POLLS) {
++			p_viewport->dr_over_polls = 0;
++			if (p_viewport->dr_rung > p_viewport->dr_rung_lo) {
++				p_viewport->dr_rung--;
++				_dr_apply_rung(p_viewport);
++				// A downscale resets the up-probe backoff.
++				p_viewport->dr_up_backoff_usec = 0;
++				p_viewport->dr_up_backoff_until_usec = 0;
++				p_viewport->dr_poll_skip_frames = DR_POLL_SKIP_FRAMES;
++			}
++		}
++	} else if (p_viewport->dr_poll_median_ms < p_viewport->dr_cap_ms * DR_CONTROL_UNDER_RATIO) {
++		// Far below the cap: the pacing changed (VSync off / refresh change) -> re-learn.
++		p_viewport->dr_over_polls = 0;
++		p_viewport->dr_good_polls = 0;
++		p_viewport->dr_under_polls++;
++		if (p_viewport->dr_under_polls >= DR_CONTROL_UNDER_POLLS) {
++			_dr_start_calibration(p_viewport);
++		}
++	} else {
++		// The cap is held: probe one rung up for better image quality.
++		p_viewport->dr_over_polls = 0;
++		p_viewport->dr_under_polls = 0;
++		if (p_viewport->dr_rung >= p_viewport->dr_rung_hi || p_now < p_viewport->dr_up_backoff_until_usec) {
++			// At the ceiling there is nothing to probe; respect the up-probe backoff.
++			p_viewport->dr_good_polls = 0;
++		} else {
++			p_viewport->dr_good_polls++;
++			if (p_viewport->dr_good_polls >= DR_POLL_UP_POLLS) {
++				p_viewport->dr_good_polls = 0;
++				p_viewport->dr_up_probe_from_rung = p_viewport->dr_rung;
++				p_viewport->dr_rung++;
++				_dr_apply_rung(p_viewport);
++				p_viewport->dr_up_probe_pending = true;
++				p_viewport->dr_poll_skip_frames = DR_POLL_SKIP_FRAMES;
++			}
++		}
++	}
 +}
 +
 +void RendererViewport::_dr_debug_print(Viewport *p_viewport, bool p_force) {
@@ -92249,11 +92250,13 @@ index 60374910e21..830d96abb43 100644
 +	}
 +	p_viewport->dr_debug_frames = 0;
 +	p_viewport->dr_last_debug_usec = OS::get_singleton()->get_ticks_usec();
-+	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f hi=%.2f avg=%.2fms cap=%.2fms state=%s over=%d backoff=%.1fs",
++	const int over = p_viewport->dr_state == DR_STATE_CONTROL ? p_viewport->dr_over_polls : p_viewport->dr_over_frames;
++	const int good = p_viewport->dr_state == DR_STATE_CONTROL ? p_viewport->dr_good_polls : 0;
++	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f cap=%.2fms poll=%.2fms over=%d good=%d upbackoff=%.1fs state=%s",
 +			(int)p_viewport->self.get_id(), p_viewport->scaling_3d_scale, p_viewport->dr_rung,
-+			_dr_rung_scale(p_viewport->dr_rung_hi), _dr_rung_scale(p_viewport->dr_rung_lo), _dr_rung_scale(p_viewport->dr_rung_hi),
-+			p_viewport->dr_avg_ms, p_viewport->dr_cap_ms, _dr_state_name(p_viewport->dr_state),
-+			p_viewport->dr_over_frames, double(p_viewport->dr_recal_backoff_usec) / 1000000.0));
++			_dr_rung_scale(p_viewport->dr_rung_hi), _dr_rung_scale(p_viewport->dr_rung_lo),
++			p_viewport->dr_cap_ms, p_viewport->dr_poll_median_ms, over, good,
++			double(p_viewport->dr_up_backoff_usec) / 1000000.0, _dr_state_name(p_viewport->dr_state)));
 +}
 +
 +void RendererViewport::_dr_update(Viewport *p_viewport) {
@@ -92286,7 +92289,7 @@ index 60374910e21..830d96abb43 100644
 +	const int old_state = p_viewport->dr_state;
 +
 +	// Target mode: an explicit FPS limit (project setting, or Engine.max_fps) takes
-+	// precedence; otherwise the automatic target calibrates and holds the VSync cap.
++	// precedence; otherwise the automatic target calibrates and controls the VSync cap.
 +	int target_fps = p_viewport->dynamic_resolution_target_fps;
 +	int engine_max_fps = Engine::get_singleton() != nullptr ? Engine::get_singleton()->get_max_fps() : 0;
 +	if (target_fps <= 0 && engine_max_fps > 0) {
@@ -92294,12 +92297,11 @@ index 60374910e21..830d96abb43 100644
 +	}
 +
 +	if (target_fps > 0) {
-+		// Explicit FPS target: downscale-only, exactly as before.
++		// Explicit FPS target: downscale-only, unchanged.
 +		if (p_viewport->dr_state != DR_STATE_FPS) {
 +			p_viewport->dr_state = DR_STATE_FPS;
 +			p_viewport->dr_cap_ms = 0.0f;
 +			p_viewport->dr_over_frames = 0;
-+			p_viewport->dr_under_frames = 0;
 +		}
 +		const float target_ms = 1000.0f / float(CLAMP(target_fps, 20, 1000));
 +		if (p_viewport->dr_avg_ms > target_ms * DR_OVER_RATIO) {
@@ -92335,49 +92337,18 @@ index 60374910e21..830d96abb43 100644
 +			p_viewport->dr_state = DR_STATE_NO_TARGET;
 +			p_viewport->dr_cap_ms = 0.0f;
 +			p_viewport->dr_over_frames = 0;
-+			p_viewport->dr_under_frames = 0;
 +		}
 +		_dr_debug_print(p_viewport, p_viewport->dr_state != old_state);
 +		return;
 +	}
 +
-+	if (p_viewport->dr_state != DR_STATE_CALIBRATE_PROBE && p_viewport->dr_state != DR_STATE_CALIBRATE_SEARCH && p_viewport->dr_state != DR_STATE_CALIBRATE_REFINE && p_viewport->dr_state != DR_STATE_HOLD) {
-+		// Coming from an explicit/no-target/uncalibrated state: calibrate from here.
++	if (p_viewport->dr_state != DR_STATE_CALIBRATE_PROBE && p_viewport->dr_state != DR_STATE_CALIBRATE_SEARCH && p_viewport->dr_state != DR_STATE_CONTROL) {
++		// Coming from an explicit/no-target/uncalibrated state: calibrate from the ceiling.
 +		_dr_start_calibration(p_viewport);
 +	}
 +
-+	if (p_viewport->dr_state == DR_STATE_HOLD) {
-+		// Hold the calibrated cap: silent and stable unless it is measurably missed or the
-+		// pacing changed by a wide margin. Re-calibrations are rate limited so a loaded
-+		// machine cannot thrash between calibrations.
-+		if (p_viewport->dr_cap_ms > 0.0f) {
-+			const uint64_t min_spacing = MAX(DR_CAL_MIN_INTERVAL_USEC, p_viewport->dr_recal_backoff_usec);
-+			const bool can_recalibrate = p_viewport->dr_last_cal_usec == 0 || (now - p_viewport->dr_last_cal_usec) >= min_spacing;
-+			if (p_viewport->dr_avg_ms > p_viewport->dr_cap_ms * DR_HOLD_OVER_RATIO) {
-+				p_viewport->dr_under_frames = 0;
-+				p_viewport->dr_over_frames++;
-+				if (p_viewport->dr_over_frames >= DR_HOLD_OVER_FRAMES) {
-+					p_viewport->dr_over_frames = 0;
-+					if (can_recalibrate) {
-+						_dr_start_calibration(p_viewport);
-+					}
-+				}
-+			} else if (p_viewport->dr_avg_ms < p_viewport->dr_cap_ms * DR_HOLD_UNDER_RATIO) {
-+				p_viewport->dr_over_frames = 0;
-+				p_viewport->dr_under_frames++;
-+				if (p_viewport->dr_under_frames >= DR_HOLD_UNDER_FRAMES) {
-+					p_viewport->dr_under_frames = 0;
-+					if (can_recalibrate) {
-+						// Pacing changed (e.g. VSync off / refresh change): re-learn and
-+						// reset the backoff.
-+						_dr_start_calibration(p_viewport, true);
-+					}
-+				}
-+			} else {
-+				p_viewport->dr_over_frames = 0;
-+				p_viewport->dr_under_frames = 0;
-+			}
-+		}
++	if (p_viewport->dr_state == DR_STATE_CONTROL) {
++		_dr_control_step(p_viewport, frame_ms, now);
 +	} else if (_dr_measure_step(p_viewport, frame_ms)) {
 +		// A calibration measurement window completed.
 +		_dr_calibration_measurement_done(p_viewport);
@@ -92389,7 +92360,7 @@ index 60374910e21..830d96abb43 100644
  void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  	if (p_viewport->render_buffers.is_valid()) {
  		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
-@@ -156,18 +667,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +638,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
  				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
@@ -92433,7 +92404,7 @@ index 60374910e21..830d96abb43 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
-@@ -230,7 +763,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -230,7 +734,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
  				// Temporal upscalers can't be used with TAA.
  				// Turn it off and prefer using the temporal upscaler.
@@ -92442,7 +92413,7 @@ index 60374910e21..830d96abb43 100644
  				use_taa = false;
  			}
  
-@@ -253,6 +786,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -253,6 +757,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -92450,7 +92421,7 @@ index 60374910e21..830d96abb43 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -314,6 +848,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -314,6 +819,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  
  void RendererViewport::_draw_3d(Viewport *p_viewport) {
  #ifndef _3D_DISABLED
@@ -92459,7 +92430,7 @@ index 60374910e21..830d96abb43 100644
  	RENDER_TIMESTAMP("> Render 3D Scene");
  
  	if (p_viewport->use_occlusion_culling) {
-@@ -1059,6 +1595,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1059,6 +1566,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -92470,7 +92441,7 @@ index 60374910e21..830d96abb43 100644
  		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
-@@ -1082,6 +1622,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1082,6 +1593,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  	}
  
  	_configure_3d_render_buffers(viewport);
@@ -92482,7 +92453,7 @@ index 60374910e21..830d96abb43 100644
  }
  
  void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
-@@ -1108,10 +1653,67 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
+@@ -1108,10 +1624,67 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
  	_configure_3d_render_buffers(viewport);
  }
  
@@ -92550,7 +92521,7 @@ index 60374910e21..830d96abb43 100644
  	// Clamp to reasonable values that are actually useful.
  	// Values above 2.0 don't serve a practical purpose since the viewport
  	// isn't displayed with mipmaps.
-@@ -1141,6 +1743,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
+@@ -1141,6 +1714,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
  		RSG::texture_storage->render_target_set_size(p_viewport->render_target, p_width, p_height, p_view_count);
  		_configure_3d_render_buffers(p_viewport);
  
@@ -92562,7 +92533,7 @@ index 60374910e21..830d96abb43 100644
  		p_viewport->occlusion_buffer_dirty = true;
  	}
  }
-@@ -1244,6 +1851,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
+@@ -1244,6 +1822,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
  	return viewport->update_mode;
  }
  
@@ -92579,10 +92550,10 @@ index 60374910e21..830d96abb43 100644
  	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL_V(viewport, RID());
 diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
-index 2c70de5eb89..6d0b7feb063 100644
+index 2c70de5eb89..a78245def3b 100644
 --- a/servers/rendering/renderer_viewport.h
 +++ b/servers/rendering/renderer_viewport.h
-@@ -57,6 +57,61 @@ public:
+@@ -57,6 +57,67 @@ public:
  
  		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  		float scaling_3d_scale = 1.0;
@@ -92603,35 +92574,41 @@ index 2c70de5eb89..6d0b7feb063 100644
 +		// While dynamic resolution is enabled the ladder ceiling is always
 +		// dynamic_resolution_max_scale (default 1.0, native) and the governor always starts
 +		// at that ceiling; the viewport's Resolution Scale is ignored (owner request).
-+		// Automatic target: one-shot VSync cap calibration (+ binary search for the highest
-+		// rung that still holds the cap), then HOLD. Monitor agnostic: the presented frame
-+		// interval at floor scale IS the cap, so no refresh-rate API is needed.
++		// Automatic target: calibrate the VSync cap once (floor probe + binary search) and
++		// then run a continuous closed-loop controller: one-rung down-steps while the
++		// presented rate is below the cap and one-rung up-probes while the cap is held, so
++		// the scale settles just below the point where VSync breaks. Monitor agnostic: the
++		// presented frame interval at floor scale IS the cap, no refresh-rate API is needed.
 +		float dr_cap_ms = 0.0f; // 0 = cap unknown / not calibrated
-+		int dr_state = 0; // DR_STATE_* (uncalibrated/calibrate/hold/fps/no-target)
++		int dr_state = 0; // DR_STATE_* (uncalibrated/calibrate/control/fps/no-target)
 +		int dr_cal_start_rung = 51; // rung A at calibration start (the ceiling)
 +		int dr_cal_low = -20; // binary search: known-good (holds the cap)
 +		int dr_cal_high = 51; // binary search: known-failing
 +		int dr_cal_phase = 0; // 0 = measure A, 1 = measure floor, 2 = binary search
 +		int dr_cal_iterations = 0;
 +		int dr_cal_probe_rung = 51; // rung the current measurement window is taken at
-+		float dr_cal_mean_a = 0.0f; // mean presented interval at the ceiling rung
-+		float dr_cal_mean_floor = 0.0f; // mean presented interval at the floor rung
-+		float dr_cal_chosen_mean_ms = 0.0f; // mean presented interval at the chosen rung
-+		float dr_cal_best_mean_ms = 0.0f; // best (smallest) mean measured during calibration
++		float dr_cal_mean_a = 0.0f; // median presented interval at the ceiling rung
++		float dr_cal_mean_floor = 0.0f; // median presented interval at the floor rung (the cap)
 +		int dr_cal_probes = 0; // binary-search probes
-+		int dr_cal_refine_steps = 0; // downward refinement steps
-+		int dr_cal_refine_prev_rung = 51; // last accepted rung while refining
-+		float dr_cal_refine_prev_mean_ms = 0.0f; // mean at dr_cal_refine_prev_rung
-+		float dr_meas_mean_ms = 0.0f; // latest mean measurement of the window
-+		float dr_pre_cal_avg_ms = 0.0f; // sustained EMA when the calibration started
-+		uint64_t dr_last_cal_usec = 0; // last calibration start (rate limit)
-+		uint64_t dr_recal_backoff_usec = 0; // exponential backoff between calibrations
-+		bool dr_cal_from_under_cap = false; // under-cap re-learn: reset the backoff
++		float dr_meas_median_ms = 0.0f; // latest measurement of the window (mean or median)
++		bool dr_meas_use_mean = false; // floor/A probes use the mean; binary-search probes the median
++		int dr_meas_required = 30; // samples in the current measurement window (30 or 60)
 +		int dr_meas_skip_frames = 0;
 +		int dr_meas_count = 0;
-+		float dr_meas_samples[30];
-+		int dr_over_frames = 0; // HOLD: consecutive frames > cap * 1.10
-+		int dr_under_frames = 0; // HOLD: consecutive frames < cap * 0.90
++		float dr_meas_samples[60];
++		// Continuous control loop (automatic target).
++		float dr_poll_ring[10]; // ring buffer of the last 10 presented intervals
++		int dr_poll_count = 0;
++		float dr_poll_median_ms = 0.0f; // median of the last completed poll
++		int dr_poll_skip_frames = 0; // frames skipped after a control step
++		int dr_over_polls = 0; // consecutive polls over cap * 1.02 (down trigger)
++		int dr_good_polls = 0; // consecutive polls within cap (up trigger)
++		int dr_under_polls = 0; // consecutive polls far below cap (recalibrate trigger)
++		bool dr_up_probe_pending = false; // an up step is on trial
++		int dr_up_probe_from_rung = 51; // rung to revert to if the up-probe fails
++		uint64_t dr_up_backoff_usec = 0; // up-probe backoff after a failed probe
++		uint64_t dr_up_backoff_until_usec = 0;
++		int dr_over_frames = 0; // explicit FPS mode: consecutive over-budget frames
 +		uint64_t dr_last_usec = 0;
 +		bool dr_has_last = false;
 +		int dr_rung = 51;
@@ -92644,27 +92621,27 @@ index 2c70de5eb89..6d0b7feb063 100644
  		float fsr_sharpness = 0.2f;
  		float texture_mipmap_bias = 0.0f;
  		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
-@@ -208,6 +263,19 @@ private:
+@@ -208,6 +269,19 @@ private:
  	bool _viewport_requires_motion_vectors(Viewport *p_viewport);
  	void _viewport_set_force_motion_vectors(Viewport *p_viewport, bool p_force_motion_vectors);
  	void _configure_3d_render_buffers(Viewport *p_viewport);
 +	void _dr_update_range(Viewport *p_viewport);
 +	void _dr_apply_rung(Viewport *p_viewport);
 +	void _dr_set_rung(Viewport *p_viewport, int p_rung);
-+	void _dr_set_rung_and_measure(Viewport *p_viewport, int p_rung);
-+	void _dr_begin_measurement(Viewport *p_viewport, int p_probe_rung);
++	void _dr_set_rung_and_measure(Viewport *p_viewport, int p_rung, int p_samples, bool p_use_mean = false);
++	void _dr_begin_measurement(Viewport *p_viewport, int p_probe_rung, int p_samples, bool p_use_mean = false);
 +	bool _dr_measure_step(Viewport *p_viewport, float p_frame_ms);
-+	void _dr_start_calibration(Viewport *p_viewport, bool p_from_under_cap = false);
++	void _dr_start_calibration(Viewport *p_viewport);
 +	void _dr_calibration_measurement_done(Viewport *p_viewport);
 +	void _dr_binary_search_next(Viewport *p_viewport);
-+	void _dr_start_refinement(Viewport *p_viewport);
-+	void _dr_enter_hold(Viewport *p_viewport);
++	void _dr_enter_control(Viewport *p_viewport);
++	void _dr_control_step(Viewport *p_viewport, float p_frame_ms, uint64_t p_now);
 +	void _dr_debug_print(Viewport *p_viewport, bool p_force);
 +	void _dr_update(Viewport *p_viewport);
  	void _draw_3d(Viewport *p_viewport);
  	void _draw_viewport(Viewport *p_viewport);
  	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
-@@ -238,6 +306,11 @@ public:
+@@ -238,6 +312,11 @@ public:
  	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
  	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
  

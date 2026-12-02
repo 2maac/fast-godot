@@ -122,44 +122,41 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
 | `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
 | `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()` | read the **current adapted** render scale (the `scaling_3d_scale` property keeps the user's anchor value) |
 
-**Behaviour** (monitor agnostic)
+**Behaviour** (monitor agnostic, bidirectional)
 
 * **Ceiling = `dynamic_resolution_max_scale` (default 1.00 / native) and the start is always the
   ceiling.** Enabling dynamic resolution immediately puts the viewport at 1.00 and the governor only
-  scales **down** towards `min_scale`. The user's Resolution Scale preset (`Viewport.scaling_3d_scale`)
-  is **ignored while dynamic resolution is enabled** (the demo greys out the Resolution Scale buttons
-  and shows Native as the effective starting point); the preset applies again once it is disabled.
-* **Explicit target (FPS limit > 0).** The target is the FPS limit. The smoothed frame time
-  (0.1 EMA) above `target * 1.02` for **20** consecutive frames steps the scale down one rung; otherwise
-  it holds. No step-up, no probing.
-* **Auto (FPS limit 0, VSync enabled).** There is no monitor/refresh-rate query at all. The governor
-  **calibrates the VSync cap behaviourally**: a short floor probe measures the achievable presented
-  interval (mean of 30 intervals), then a bounded binary search (≤8 probes) finds the **highest
-  internal scale whose measured mean still holds that interval (accept tolerance 1.5 %), then a
-  **downward refinement walk**: one rung at a time while the presented rate still improves by more
-  than 1 %; it stops at the first rung that no longer improves and **holds there** — that plateau
-  *is* the monitor's VSync rate, whatever it is (60/120/144/165 Hz), and on the web it is simply the
-  browser's rAF pacing. If the rate keeps improving all the way down, the governor reaches
-  `min_scale` and holds there. When the floor is not meaningfully better than the anchor
-  (<10 % improvement) the machine is already at the cap: the anchor is restored, the accepted cap is
-  raised to the sustained average (so the governor does not fight a noisy cap), and it holds. In steady
-  state it is silent (no scale changes). Re-calibrations are rate-limited and exponentially backed
-  off (10 s → 20 s → 40 s → 80 s → 120 s) when a calibration finds no better point, so a machine near
-  the VSync cliff cannot flicker; the under-cap re-learn (presented rate 10 % below the cap for 120
-  frames) resets the backoff.
-* **Auto (FPS limit 0, VSync disabled).** There is no pacing to target, so it holds the anchor and
-  stays inert (an active `Engine.max_fps` is used as an explicit target instead).
+  moves the internal scale between `min_scale` and the ceiling. The user's Resolution Scale preset
+  (`Viewport.scaling_3d_scale`) is **ignored while dynamic resolution is enabled** (the demo greys out
+  the Resolution Scale buttons and shows Native as the effective starting point); the preset applies
+  again once it is disabled.
+* **Explicit target (FPS limit > 0).** The target is the FPS limit. The median frame time above
+  `target * 1.02` for 20 consecutive frames steps the scale down one rung; otherwise it holds.
+* **Auto (FPS limit 0, VSync enabled).** No monitor/refresh-rate query. It calibrates the VSync cap
+  behaviourally (floor probe: **mean of 60** presented intervals = the true average presented
+  interval, i.e. the VSync interval whenever VSync is reachable, then a bounded binary search with
+  median probes for the highest rung that holds it), and then runs a **continuous control loop on the
+  median of the last 10 presented intervals** (≈60 ms at 165 Hz — far faster than the old 2.5 s
+  recalibration rhythm; the median ignores single hitches, the cap mean keeps a jittery/bimodal
+  browser interval from being under-read):
+  - below the cap (`poll > cap * 1.02` for 3 consecutive polls) → **down one 1 % rung** (never below
+    `min_scale`) — it keeps dropping while the presented rate is below VSync;
+  - holding the cap (`poll <= cap * 1.02` for 6 consecutive polls) → **up-probe one 1 % rung** (never
+    above the ceiling); if the next poll keeps the cap the rung is kept and climbing continues, if it
+    breaks the rung is reverted and an up-probe back-off (0.5 s → 4 s) is applied. That gives the best
+    image quality that still holds VSync;
+  - when the rate is bounded by something other than the internal scale (output resolution/post/CPU),
+    the loop walks down to `min_scale` and holds there.
 * **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
-  −20) … 1.00 (rung 51). At the floor it stops.
+  −20) … 1.00 (rung 51), 1 % steps.
 * **MABA interaction.** Each step reconfigures the 3D render buffers (new internal size), but the
   MABA temporal history lives at output resolution: `MABAEffect` reclaims its context across the
   scale-only reconfigure (`_ensure_targets` keeps the history when the target size is unchanged) so
   temporal accumulation is **not** reset by a step (verified `first_frame=0` on every step).
   Dynamic resolution requires the MABA temporal scaling mode (`Viewport.scaling_3d_mode = 6`); on
   any other mode it logs one warning and stays inert.
-* **Debug** (`.../debug=true`):
-  `[DR] vp=… scale=… rung=… state=search|hold cap=…ms anchor=… lo=… hi=… avg=…ms` (a line on every
-  rung change and every ~60 frames).
+* **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/cap/poll/over/good/upbackoff/state`
+  (a line on every rung change and every ~60 frames).
 
 **TPS demo.** Settings screen rows:
 
@@ -197,43 +194,26 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 `--bench-dr=1 --bench-drtarget=<fps> --bench-drmin=<floor> --bench-drdebug=1` (web:
 `?bench=1&phases=1.0:6&dr=1&drtarget=…`).
 
-**Measured** (native Metal, M5, VSync 165 Hz, TPS demo + MABA parity scene; `--bench-dr=1 --bench-drmin=0.30`):
+**Measured** (native Metal, M5, VSync 165 Hz, MABA parity scene + TPS demo; `--bench-dr=1 --bench-drmin=0.30`):
 
 | scenario | result |
 |---|---|
-| 2560x1440 MABA 1.0, VSync on, auto | floor probe shows the scene is already VSync-bound (`mean_A ≈ floor ≈ 6.06 ms`) → restores the anchor 1.00 and **holds** at the cap (one calibration, no re-calibration for the rest of the run) |
-| 1280x720 MABA 0.375, VSync on, auto | floor probe finds no improvement → restores the anchor 0.38, holds (164.9 fps measured in the TPS bench) |
-| 1280x720 MABA 1.0 near the VSync cliff (the load-sensitive repro) | **1 calibration** in a 20 s run (`mean_A=5.95 / mean_floor=6.46 → cap=6.46 ms backoff=10 s`), then a stable hold with no scale changes; the backoff prevents re-calibration storms |
-| demo preset 0.375 (or 0.5) saved, dynamic enabled | the first `[DR]` line is already `scale=1.00 rung=51 ceil=1.00`; calibration probes down from 1.00 and never above it; the preset is ignored while enabled and applies again after disabling |
-| 5120x2816 (genuinely over the cap, larger window) | binary search + refinement: converges to the rung that actually achieves the cap (e.g. `rung=-5 scale=0.45`, chosen mean 6.01 ms vs floor 6.06 ms, 165 fps) and holds there — not the highest rung within 5 % as before |
-| 3840x2160 MABA 1.0 (4K output-bound), VSync on, auto | calibration + refinement walk down to **0.31 (near `min_scale`)** with the best presented rate (`cap=9.04 ms`, ~111 fps): the 4K output-resolution passes (post/tonemap/upscale) bound the rate below 165 Hz, so the internal render scale is reduced as far as it helps and the rest cannot be recovered by dynamic resolution |
-| explicit target 60 fps at a light scene | no calibration; `state=fps`, holds the anchor immediately (target met) |
-| VSync OFF + auto | inert: `state=no-target`, anchor held (there is no pacing to target) |
-| VSync OFF + explicit unreachable target | `state=fps`, floors at 0.30 and stops |
+| 1280x720, auto (climb-while-locked) | calibration lands at **0.99**, the control loop up-probes to **1.00** and holds there at the ~6.06–6.27 ms cap (~165 fps); hitches no longer ratchet the scale down (poll medians stay within the over-threshold) |
+| 5120x2816, auto (genuine over-budget) | cap from the 60-frame floor mean, binary search starts around 0.73, the control loop settles around **0.71–0.73** with occasional up-probe/revert — it holds the cap instead of walking to the floor (the cap mean reads slightly high on a busy machine, so it holds a rung or two higher) |
+| 2560x1440, auto (already at cap) | holds the ceiling (calibration 0.99 → up-probe 1.00), no down-ratchet |
+| fast polling | control acts every 10 presented frames (median poll, ~60 ms at 165 Hz): 3 consecutive over polls → −1 % rung, 6 consecutive at-cap polls → +1 % up-probe (revert + 0.5–4 s back-off when it breaks) |
+| floor / explicit target | VSync OFF + explicit unreachable target floors at 0.30 and holds; explicit 60 fps target stays at the ceiling; VSync OFF + auto is inert |
 | any | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA warns once and stays inert; disabled → no `[DR]` lines/behaviour change |
-
-The auto (VSync) mode is **monitor agnostic**: it never queries/estimates the display refresh rate. On
-enable (and on resize, target/range/anchor changes, or when the learned cap is missed for a while) it
-runs one calibration: a short floor probe to learn the achievable presented interval, a bounded binary
-search for the highest internal scale that still holds it (accept tolerance 1.5 %), then a downward
-refinement walk while the presented rate keeps improving (>1 % per step), and it **holds** at the best
-presented-rate point. A floor dip of a fraction of a second is visible once per calibration; afterwards
-the scale is stable, and re-calibrations are exponentially backed off (10 s → 120 s) when no better
-point exists, so there is no probing/flicker loop. Note that this cannot raise fps beyond the
-non-dynamic-resolution bottlenecks (output-resolution/post-processing or CPU): when those bound the
-frame time, the governor will run to `min_scale` and hold there — the presented rate then stays below
-the monitor's VSync even at the lowest internal scale, which is expected.
 
 WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site): the browser's rAF is VSync-locked,
 so the same monitor-agnostic calibration applies — with the demo preset at 0.375 the first `[DR]` line
-is still `scale=1.00`, calibration holds the 16.60 ms VSync cap (`state=hold backoff=10.0s`,
-`[BENCH] SUMMARY … dscale=1.00`), with **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**. At a
-3840x2160 canvas the walk is visible: `mean_A=19.08 ms / floor=16.62 ms -> rung=35 scale=0.84
-chosen=16.83 ms` then hold — the highest workable scale for the browser's 60 Hz rAF cap (a real
-165 Hz browser calibrates to its 6.06 ms interval instead). An explicit unreachable target (240 fps
-with an uncapped rAF) still steps down cleanly to the 0.30 floor (`state=fps`). The web build's
-on-screen debug overlay shows the live `Render Scale` / `Dynamic Res` lines and the bench stats
-include `dscale=…`.
+is still `scale=1.00`, the 60-frame floor **mean** gives the ~16.7 ms rAF/VSync cap, the binary search
+lands at 0.99, and the control loop up-probes to the ceiling and holds there
+(`[BENCH] SUMMARY … dscale=1.00`) at both 1280x720 and 2560x1440 canvases, with
+**0 `GPUValidationError` / 0 SPIR-V→WGSL errors** (a real 165 Hz browser calibrates to its ~6.06 ms
+interval instead). An explicit unreachable target (240 fps with an uncapped rAF) still steps down cleanly to
+the 0.30 floor (`state=fps`). The web build's on-screen debug overlay shows the live `Render Scale` /
+`Dynamic Res` lines and the bench stats include `dscale=…`.
 
 ### History reset
 
