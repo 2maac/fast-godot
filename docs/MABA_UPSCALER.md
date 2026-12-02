@@ -104,20 +104,21 @@ reference project's measured default (their UI 0.5 × 0.12). Raising sharpness t
 The engine implements the upstream MABA **dynamic-resolution governor** as a first-class
 `Viewport` feature: the MABA internal render scale adapts in **1 % steps** on the 0.30..1.00 ladder to
 the target frame time — it steps **down** while the presented rate misses the target and **up-probes**
-while the target is held, keeping the best image quality that still meets it. The VSync target is
-learned behaviourally (no monitor/refresh query): in auto mode a floor probe measures the achievable
-presented interval and a fast continuous control loop (median of the last 10 presented frames,
-≈60 ms at 165 Hz) then drops the scale while the rate is below that cap and climbs it while the cap
-is held. The step logic is based on the upstream `Maba3Controller` / `MabaDynamic` (Apache-2.0,
-Copyright 2026 MABA Studios), reworked into an engine-level bidirectional governor. It is **off by
-default**.
+while the target is held, keeping the best image quality that still meets it. The target is the VSync
+interval: it is taken from the display refresh rate when the platform reports it (exact, and the only
+way to tell "over budget" apart from "holding VSync" when the presented interval is stable), with a
+behavioural floor probe as the fallback on platforms that cannot report it (the web display server).
+A fast continuous control loop (median of the last 10 presented frames, ≈60 ms at 165 Hz) then drops
+the scale while the rate is below the target and climbs it while the target is held. The step logic
+is based on the upstream `Maba3Controller` / `MabaDynamic` (Apache-2.0, Copyright 2026 MABA Studios),
+reworked into an engine-level bidirectional governor. It is **off by default**.
 
 **Settings / API**
 
 | surface | value |
 |---|---|
 | `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
-| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = calibrate the VSync cap behaviourally and hold it bidirectionally (monitor agnostic; an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
+| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = target the display refresh / VSync cap (measured directly where the platform reports it, calibrated behaviourally otherwise) and hold it bidirectionally (an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
 | `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the floor, reachable down to the ladder floor **0.30** (values below 0.30 clamp) |
 | `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` — the **ceiling**; the governor always starts here (1.00 = native) and moves the scale between this and `min_scale` |
 | `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
@@ -125,7 +126,7 @@ default**.
 | `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
 | `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()` | read the **current adapted** render scale (the `scaling_3d_scale` property keeps the user's anchor value) |
 
-**Behaviour** (monitor agnostic, bidirectional)
+**Behaviour** (bidirectional, VSync-targeted)
 
 * **Ceiling = `dynamic_resolution_max_scale` (default 1.00 / native) and the start is always the
   ceiling.** Enabling dynamic resolution immediately puts the viewport at 1.00 and the governor only
@@ -135,20 +136,30 @@ default**.
   again once it is disabled.
 * **Explicit target (FPS limit > 0).** The target is the FPS limit. The median frame time above
   `target * 1.02` for 20 consecutive frames steps the scale down one rung; otherwise it holds.
-* **Auto (FPS limit 0, VSync enabled).** No monitor/refresh-rate query. It calibrates the VSync cap
-  behaviourally (floor probe: **mean of 60** presented intervals = the true average presented
-  interval, i.e. the VSync interval whenever VSync is reachable, then a bounded binary search with
-  median probes for the highest rung that holds it), and then runs a **continuous control loop on the
-  median of the last 10 presented intervals** (≈60 ms at 165 Hz; the median ignores single
-  hitches, the cap mean keeps a jittery/bimodal browser interval from being under-read):
-  - below the cap (`poll > cap * 1.02` for 3 consecutive polls) → **down one 1 % rung** (never below
-    `min_scale`) — it keeps dropping while the presented rate is below VSync;
-  - holding the cap (`poll <= cap * 1.02` for 6 consecutive polls) → **up-probe one 1 % rung** (never
-    above the ceiling); if the next poll keeps the cap the rung is kept and climbing continues, if it
-    breaks the rung is reverted and an up-probe back-off (0.5 s → 4 s) is applied. That gives the best
-    image quality that still holds VSync;
-  - when the rate is bounded by something other than the internal scale (output resolution/post/CPU),
-    the loop walks down to `min_scale` and holds there.
+* **Auto (FPS limit 0, VSync enabled).** The target is the VSync interval:
+  - **Measured refresh target** (macOS/Windows/Linux): the display refresh rate is queried every
+    30 frames and its period is the cap directly. It is validated against the floor probe (the
+    presented interval can never be faster than VSync, so a report that contradicts the floor
+    measurement is ignored), and a change of more than ~5 % (window moved to another screen/refresh
+    mode) re-calibrates. This is what makes the over-budget case work: when even the floor scale is
+    over budget (e.g. a 5K output whose MABA resolve/present passes alone exceed the budget), the
+    floor-probe mean is the **bottleneck interval**, not the VSync interval, and using it would stop
+    the downscale above `min_scale` while the presented rate is still below VSync. With the measured
+    target the loop keeps stepping down to `min_scale` and holds there.
+  - **Behavioural fallback** (the web display server cannot report a refresh rate): floor probe =
+    **mean of 60** presented intervals (the true average presented rate — the VSync interval only
+    when the floor scale actually holds VSync), then a bounded binary search with median probes for
+    the highest rung that holds it.
+  - Both paths run the same **continuous control loop on the median of the last 10 presented
+    intervals** (≈60 ms at 165 Hz; the median ignores single hitches):
+    - below the cap (`poll > cap * 1.02` for 3 consecutive polls) → **down one 1 % rung** (never
+      below `min_scale`) — it keeps dropping while the presented rate is below VSync;
+    - holding the cap (`poll <= cap * 1.02` for 6 consecutive polls) → **up-probe one 1 % rung**
+      (never above the ceiling); if the next poll keeps the cap the rung is kept and climbing
+      continues, if it breaks the rung is reverted and an up-probe back-off (0.5 s → 4 s) is
+      applied. That gives the best image quality that still holds VSync;
+    - when the rate is bounded by something other than the internal scale (output resolution/post/
+      CPU), the loop walks down to `min_scale` and holds there.
 * **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
   −20) … 1.00 (rung 51), 1 % steps.
 * **MABA interaction.** Each step reconfigures the 3D render buffers (new internal size), but the
@@ -157,7 +168,7 @@ default**.
   temporal accumulation is **not** reset by a step (verified `first_frame=0` on every step).
   Dynamic resolution requires the MABA temporal scaling mode (`Viewport.scaling_3d_mode = 6`); on
   any other mode it logs one warning and stays inert.
-* **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/cap/poll/over/good/upbackoff/state`
+* **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/cap(display|measured)/poll/over/good/upbackoff/state/refresh`
   (a line on every rung change and every ~60 frames).
 
 **TPS demo.** Settings screen rows:
@@ -200,22 +211,27 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 
 | scenario | result |
 |---|---|
-| 1280x720, auto (climb-while-locked) | calibration lands at **0.99**, the control loop up-probes to **1.00** and holds there at the ~6.06–6.27 ms cap (~165 fps); hitches no longer ratchet the scale down (poll medians stay within the over-threshold) |
-| 5120x2816, auto (genuine over-budget) | cap from the 60-frame floor mean, binary search starts around 0.73, the control loop settles around **0.71–0.73** with occasional up-probe/revert — it holds the cap instead of walking to the floor (the cap mean reads slightly high on a busy machine, so it holds a rung or two higher) |
-| 2560x1440, auto (already at cap) | holds the ceiling (calibration 0.99 → up-probe 1.00), no down-ratchet |
+| 5120x2880 fullscreen TPS, over budget at the floor | refresh target 6.06 ms; the floor probe mean is 13.0 ms (the 5K MABA resolve/present passes are the bottleneck, not the internal scale). The 7 median probes all fail and the controller holds the **0.30 floor** at ~77 fps — before the measured target the behavioural floor mean (13.0 ms) would have been the cap and the loop would have up-probed above the floor. 0 GPU-validation errors |
+| 2560x1440 windowed TPS, over budget at the floor | refresh target 6.06 ms; the floor probe mean (6.85 ms) is over it and the search converges to rung −20: the loop holds **0.30** at ~151 fps (before the fix the behavioural cap was 6.44 ms and the loop held ~0.39 at ~157 fps) |
+| 1920x1080 windowed TPS | refresh target 6.06 ms; the search finds rung 15 (0.64) and the loop up-probes to ~0.65, holding the 165 Hz cap (median poll 6.13 ms) |
+| 1280x720 windowed, GI/shadows off (light) | refresh target 6.06 ms; the search finds rung 29 (0.78) and the loop up-probes to ~0.81–0.82, holding the 165 Hz cap (median poll ≈6.06–6.1 ms) |
 | fast polling | control acts every 10 presented frames (median poll, ~60 ms at 165 Hz): 3 consecutive over polls → −1 % rung, 6 consecutive at-cap polls → +1 % up-probe (revert + 0.5–4 s back-off when it breaks) |
 | floor / explicit target | VSync OFF + explicit unreachable target floors at 0.30 and holds; explicit 60 fps target stays at the ceiling; VSync OFF + auto is inert |
 | any | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA warns once and stays inert; disabled → no `[DR]` lines/behaviour change |
 
-WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site): the browser's rAF is VSync-locked,
-so the same monitor-agnostic calibration applies — with the demo preset at 0.375 the first `[DR]` line
-is still `scale=1.00`, the 60-frame floor **mean** gives the ~16.7 ms rAF/VSync cap, the binary search
-lands at 0.99, and the control loop up-probes to the ceiling and holds there
-(`[BENCH] SUMMARY … dscale=1.00`) at both 1280x720 and 2560x1440 canvases, with
-**0 `GPUValidationError` / 0 SPIR-V→WGSL errors** (a real 165 Hz browser calibrates to its ~6.06 ms
-interval instead). An explicit unreachable target (240 fps with an uncapped rAF) still steps down cleanly to
-the 0.30 floor (`state=fps`). The web build's on-screen debug overlay shows the live `Render Scale` /
-`Dynamic Res` lines and the bench stats include `dscale=…`.
+WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site, 2026-12-02 23:0x build): the web
+display server cannot report a refresh rate (`[DR] … refresh=0.00ms`), so the browser runs the
+behavioural fallback — the rAF pacing is the observable target. With the demo preset at 0.375 and
+`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1`, the first `[DR]` line is `scale=1.00`, the
+60-frame floor **mean** gives the 16.67 ms rAF/VSync cap, the binary search lands at 0.99, and the
+control loop up-probes to the ceiling and holds there (`[BENCH] SUMMARY … dscale=1.00`, ~60 fps) with
+**0 `GPUValidationError` / 0 SPIR-V→WGSL errors**. An explicit unreachable target (240 fps with an
+uncapped rAF) still steps down cleanly to the 0.30 floor (`state=fps`). The web build's on-screen
+debug overlay shows the live `Render Scale` / `Dynamic Res` lines and the bench stats include
+`dscale=…`. **Known web limitation:** without a refresh-rate API the behavioural cap can read the
+bottleneck interval when even the floor scale is over budget (high-refresh display in an over-budget
+scene), so the "holds above `min_scale`" case can still occur on the web build; the measured-refresh
+target fixes it on native macOS/Windows/Linux.
 
 ### History reset
 
@@ -239,7 +255,7 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, behavioural VSync-cap calibration, 10-frame median control loop, `[DR]` debug) |
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, measured display-refresh / behavioural VSync target, 10-frame median control loop, `[DR]` debug) |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 

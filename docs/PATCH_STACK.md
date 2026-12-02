@@ -12,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,138,928 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,813 changed files covered by the 1,817-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,143,963 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,813 changed files covered by the 1,817-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -740,6 +740,47 @@ Resolution Scale presets disabled while dynamic resolution is on, the on-screen 
 the current adapted render scale with the other stats, bench `dscale=` stats, bench hooks and project
 defaults). Round-trip and native/WebGPU verification results are recorded in
 `WEBGPU_HANDOFF.md` and `MABA_UPSCALER.md` for the 2026-12-02 artifact cycle.
+
+## 2026-12-02: dynamic-resolution target = measured display refresh (over-budget fix)
+
+Auto-mode dynamic resolution used the **floor-probe mean** as the VSync cap: it calibrated by
+measuring 60 presented intervals at the `min_scale` floor and treated that mean as the target. That
+is only the VSync interval when the floor scale actually holds VSync. When the frame is bounded by
+something other than the internal scale — e.g. the MABA resolve/present passes at a 5K or 1440p
+output — the floor mean is the **bottleneck interval**, so the loop settled below VSync while the
+scale stayed above `min_scale` (measured on the TPS demo at 2560x1440: cap 6.44 ms instead of
+6.06 ms, scale held ~0.39 at ~157 fps on a 165 Hz display instead of walking to the 0.30 floor; the
+same mechanism could keep 5K above the floor).
+
+Fix (all `0005`, `servers/rendering/renderer_viewport.{h,cpp}`):
+
+- the auto target is the **display refresh period** (`DisplayServer::screen_get_refresh_rate()` for
+  the viewport's screen), queried every 30 frames; the floor probe still runs and the report is
+  validated against it (a presented interval can never be faster than VSync, so a report that
+  contradicts the floor measurement is ignored and the behavioural mean is used — this also covers
+  the web display server, which returns the failure constant);
+- a change of more than ~5 % in the reported period re-calibrates, so moving the window to another
+  screen/refresh mode re-learns;
+- unchanged: 1 % ladder 0.30..1.00, ceiling start, mean floor probe + median binary-search probes to
+  pick the starting rung, 10-frame median control poll (3 over polls → down; 6 at-cap polls →
+  up-probe with revert/back-off). `[DR]` debug lines now print `cap=…(display|measured)` and
+  `refresh=…`.
+
+Verified (native Metal, M5, 165 Hz, TPS demo, `--bench-phases=0.375:6 --bench-dr=1
+--bench-drmin=0.30`):
+
+- **5120x2880 fullscreen:** cap 6.06 ms (display), floor-probe mean 13.0 ms — every median probe
+  fails and the controller **holds `min_scale` 0.30** at ~77 fps (the 5K output passes are the
+  bottleneck), 0 GPU-validation errors;
+- **2560x1440 windowed:** cap 6.06 ms (display), floor mean 6.85 ms — the search converges to rung
+  −20 and the loop **holds 0.30** at ~151 fps (pre-fix it held ~0.39 at ~157 fps);
+- **1920x1080 windowed:** the search finds rung 15 (0.64), the loop up-probes to ~0.65 and holds the
+  165 Hz cap (median poll 6.13 ms);
+- **1280x720 windowed with GI/shadows off:** the search finds rung 29 (0.78), the loop climbs to
+  ~0.81–0.82 and holds the cap.
+- Web keeps the behavioural fallback (the web display server has no refresh API); see
+  `MABA_UPSCALER.md`. Bundle/artifact sizes and hashes are in the environment snapshot in
+  `WEBGPU_HANDOFF.md`.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 
