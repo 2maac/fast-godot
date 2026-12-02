@@ -1808,7 +1808,7 @@ index 65f9e9772cf..9920994d55c 100644
  	}
  };
 diff --git a/doc/classes/ProjectSettings.xml b/doc/classes/ProjectSettings.xml
-index 297077ddc86..71ba28ca08f 100644
+index 297077ddc86..841db8238c9 100644
 --- a/doc/classes/ProjectSettings.xml
 +++ b/doc/classes/ProjectSettings.xml
 @@ -3460,12 +3460,27 @@
@@ -1816,13 +1816,13 @@ index 297077ddc86..71ba28ca08f 100644
  			[b]Note:[/b] Changing this property requires a restart to take effect.
  		</member>
 +		<member name="rendering/scaling_3d/dynamic_resolution/debug" type="bool" setter="" getter="" default="false">
-+			If [code]true[/code], prints a [code][DR][/code] line with the effective render scale, controller rung, anchor Resolution Scale, ladder range (lo/hi), measured frame time, calibrated VSync cap and calibration/hold state roughly once per second while dynamic resolution is active. The calibration result is printed as well. This is an engine-level debug facility and has no runtime cost when disabled.
++			If [code]true[/code], prints a [code][DR][/code] line with the effective render scale, controller rung, ladder ceiling (ceil), ladder range (lo/hi), measured frame time, calibrated VSync cap and calibration/hold state roughly once per second while dynamic resolution is active. The calibration result is printed as well. This is an engine-level debug facility and has no runtime cost when disabled.
 +		</member>
 +		<member name="rendering/scaling_3d/dynamic_resolution/enabled" type="bool" setter="" getter="" default="false">
-+			Enables engine-level dynamic resolution for 3D viewports using the MABA 3 temporal upscaler ([constant Viewport.SCALING_3D_MODE_MABA]). This is a downscale-only performance governor: the render scale starts from the viewport's Resolution Scale (the anchor ceiling) and is lowered step by step down to [member rendering/scaling_3d/dynamic_resolution/min_scale] when the target is not reached. With an explicit target FPS that target is used; with [code]0[/code] the governor holds VSync by searching for the lowest render scale at which lowering the internal resolution no longer raises the presented frame rate (monitor agnostic, no display refresh-rate API). The scaling mode is never overridden: for other scaling modes the setting is inactive. See also [member Viewport.dynamic_resolution_enabled].
++			Enables engine-level dynamic resolution for 3D viewports using the MABA 3 temporal upscaler ([constant Viewport.SCALING_3D_MODE_MABA]). This is a downscale-only performance governor: the ceiling is [member rendering/scaling_3d/dynamic_resolution/max_scale] (default [code]1.0[/code], native), the governor always starts at that ceiling and the render scale is lowered step by step down to [member rendering/scaling_3d/dynamic_resolution/min_scale] when the target is not reached. While enabled, the viewport's Resolution Scale ([member Viewport.scaling_3d_scale]) is ignored. With an explicit target FPS that target is used; with [code]0[/code] the governor holds VSync by searching for the lowest render scale at which lowering the internal resolution no longer raises the presented frame rate (monitor agnostic, no display refresh-rate API). The scaling mode is never overridden: for other scaling modes the setting is inactive. See also [member Viewport.dynamic_resolution_enabled].
 +		</member>
 +		<member name="rendering/scaling_3d/dynamic_resolution/max_scale" type="float" setter="" getter="" default="1.0">
-+			The highest 3D render scale dynamic resolution may use, as a cap on the viewport's Resolution Scale anchor ceiling. Must be between [code]0.1[/code] and [code]1.0[/code]. See also [member Viewport.dynamic_resolution_max_scale].
++			The ceiling of the dynamic-resolution ladder: the governor always starts at this scale and only scales down from it. Must be between [code]0.1[/code] and [code]1.0[/code]; the default [code]1.0[/code] means native resolution. See also [member Viewport.dynamic_resolution_max_scale].
 +		</member>
 +		<member name="rendering/scaling_3d/dynamic_resolution/min_scale" type="float" setter="" getter="" default="0.35">
 +			The lowest 3D render scale dynamic resolution may step down to. Must be between [code]0.1[/code] and [code]1.0[/code]; the ladder runs from [code]0.30[/code] to [code]1.00[/code], so lower values are clamped to [code]0.30[/code]. See also [member Viewport.dynamic_resolution_min_scale].
@@ -1842,7 +1842,7 @@ index 297077ddc86..71ba28ca08f 100644
  		<member name="rendering/scaling_3d/mode.ios" type="int" setter="" getter="">
  			iOS override for [member rendering/scaling_3d/mode]. This allows selecting the MetalFX spatial and MetalFX temporal scaling modes, which are exclusive to platforms where the Metal rendering driver is used.
 diff --git a/doc/classes/RenderingServer.xml b/doc/classes/RenderingServer.xml
-index f373a64a7a3..c9965162d0e 100644
+index f373a64a7a3..d037287b709 100644
 --- a/doc/classes/RenderingServer.xml
 +++ b/doc/classes/RenderingServer.xml
 @@ -4200,6 +4200,13 @@
@@ -1853,7 +1853,7 @@ index f373a64a7a3..c9965162d0e 100644
 +			<return type="float" />
 +			<param index="0" name="viewport" type="RID" />
 +			<description>
-+				Returns the effective 3D render scale the renderer is currently using for the viewport. When engine-level dynamic resolution is enabled this is the adapted (downscaled) value, which is always equal to or lower than the user-set [method viewport_set_scaling_3d_scale] anchor; otherwise it is the configured scale.
++				Returns the effective 3D render scale the renderer is currently using for the viewport. When engine-level dynamic resolution is enabled this is the adapted (downscaled) value: the governor always starts at the configured maximum scale ([code]1.0[/code] by default) and only steps down; otherwise it is the configured scale.
 +			</description>
 +		</method>
  		<method name="viewport_get_render_target" qualifiers="const">
@@ -1868,7 +1868,7 @@ index f373a64a7a3..c9965162d0e 100644
 +			<param index="0" name="viewport" type="RID" />
 +			<param index="1" name="enabled" type="bool" />
 +			<description>
-+				Enables or disables engine-level dynamic resolution for the viewport. When enabled and the viewport uses [constant Viewport.SCALING_3D_MODE_MABA], the 3D render scale is lowered step by step while the measured frame time exceeds the target frame time, down to the configured minimum scale, and is held when frames are within budget (downscale-only, no step-up). For other scaling modes the setting has no effect.
++				Enables or disables engine-level dynamic resolution for the viewport. When enabled and the viewport uses [constant Viewport.SCALING_3D_MODE_MABA], the governor starts at the configured maximum scale ([code]1.0[/code] by default), lowers the 3D render scale step by step while the measured frame time exceeds the target frame time, down to the configured minimum scale, and holds the scale when frames are within budget (downscale-only, no step-up). While enabled, [method viewport_set_scaling_3d_scale] is ignored. For other scaling modes the setting has no effect.
 +			</description>
 +		</method>
 +		<method name="viewport_set_dynamic_resolution_scale_range">
@@ -1877,7 +1877,7 @@ index f373a64a7a3..c9965162d0e 100644
 +			<param index="1" name="min_scale" type="float" />
 +			<param index="2" name="max_scale" type="float" />
 +			<description>
-+				Sets the render-scale range dynamic resolution may use for the viewport: [param min_scale] is the floor it can step down to and [param max_scale] caps the user-set scale (anchor) ceiling. Both values are clamped to the [code]0.1[/code] to [code]1.0[/code] range; the supported ladder floor is [code]0.30[/code]. See [method viewport_set_dynamic_resolution_enabled].
++				Sets the render-scale range dynamic resolution may use for the viewport: [param min_scale] is the floor it can step down to and [param max_scale] is the ceiling it starts at. Both values are clamped to the [code]0.1[/code] to [code]1.0[/code] range; the supported ladder floor is [code]0.30[/code]. See [method viewport_set_dynamic_resolution_enabled].
 +			</description>
 +		</method>
 +		<method name="viewport_set_dynamic_resolution_target_fps">
@@ -1891,7 +1891,15 @@ index f373a64a7a3..c9965162d0e 100644
  		<method name="viewport_set_environment_mode">
  			<return type="void" />
  			<param index="0" name="viewport" type="RID" />
-@@ -5435,7 +5467,11 @@
+@@ -4438,6 +4470,7 @@
+ 			<description>
+ 				Scales the 3D render buffer based on the viewport size uses an image filter specified in [enum ViewportScaling3DMode] to scale the output image to the full viewport size. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [enum ViewportMSAA] for multi-sample antialiasing, which is significantly cheaper but only smoothens the edges of polygons.
+ 				When using FSR upscaling, AMD recommends exposing the following values as preset options to users "Ultra Quality: 0.77", "Quality: 0.67", "Balanced: 0.59", "Performance: 0.5" instead of exposing the entire scale.
++				[b]Note:[/b] While engine-level dynamic resolution is enabled for the viewport, this method is ignored: the governor owns the render scale. See [method viewport_set_dynamic_resolution_enabled].
+ 			</description>
+ 		</method>
+ 		<method name="viewport_set_scenario">
+@@ -5435,7 +5468,11 @@
  			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
  			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
  		</constant>
@@ -1905,7 +1913,7 @@ index f373a64a7a3..c9965162d0e 100644
  		</constant>
  		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">
 diff --git a/doc/classes/Viewport.xml b/doc/classes/Viewport.xml
-index 57618f2eeb1..7d74f9be039 100644
+index 57618f2eeb1..b150de1c81c 100644
 --- a/doc/classes/Viewport.xml
 +++ b/doc/classes/Viewport.xml
 @@ -66,6 +66,12 @@
@@ -1915,7 +1923,7 @@ index 57618f2eeb1..7d74f9be039 100644
 +		<method name="get_dynamic_resolution_scale" qualifiers="const">
 +			<return type="float" />
 +			<description>
-+				Returns the 3D render scale the renderer is currently using. When [member dynamic_resolution_enabled] is [code]true[/code] this is the adapted scale, which is always equal to or lower than the user-set [member scaling_3d_scale] (the anchor ceiling); otherwise it is [member scaling_3d_scale].
++				Returns the 3D render scale the renderer is currently using. When [member dynamic_resolution_enabled] is [code]true[/code] this is the adapted scale: the governor always starts at [member dynamic_resolution_max_scale] (native, [code]1.0[/code] by default) and only steps down, so the value is always between [member dynamic_resolution_min_scale] and [member dynamic_resolution_max_scale]. Otherwise it is [member scaling_3d_scale].
 +			</description>
 +		</method>
  		<method name="get_embedded_subwindows" qualifiers="const">
@@ -1926,13 +1934,13 @@ index 57618f2eeb1..7d74f9be039 100644
  			Disable 3D rendering (but keep 2D rendering).
  		</member>
 +		<member name="dynamic_resolution_enabled" type="bool" setter="set_dynamic_resolution_enabled" getter="is_dynamic_resolution_enabled" default="false">
-+			If [code]true[/code], the viewport runs the engine-level dynamic-resolution governor for the MABA Upscaler 3 ([constant SCALING_3D_MODE_MABA]). It is a [b]downscale-only[/b] performance governor: the user-set [member scaling_3d_scale] is the anchor (ceiling) and the scale is lowered one step at a time down to [member dynamic_resolution_min_scale] when the frames are not reaching the target. With an explicit [member dynamic_resolution_target_fps] the target is that frame rate. With [code]0[/code] (automatic) the governor holds VSync: it searches for the lowest render scale at which lowering the internal resolution no longer raises the presented frame rate, then holds there. This is monitor agnostic and needs no display refresh-rate API. When the target is reached the scale is held: there is no step-up or quality probing, and it only steps down again if the target starts being missed. Setting [member scaling_3d_scale] while this is enabled moves the anchor ceiling.
-+			[b]Note:[/b] The renderer changes the effective scale internally while adapting; use [method get_dynamic_resolution_scale] to read it and [member scaling_3d_scale] to read/set the anchor.
++			If [code]true[/code], the viewport runs the engine-level dynamic-resolution governor for the MABA Upscaler 3 ([constant SCALING_3D_MODE_MABA]). It is a [b]downscale-only[/b] performance governor: the ceiling is always [member dynamic_resolution_max_scale] (native, [code]1.0[/code] by default), the governor always starts at that ceiling, and the scale is lowered one step at a time down to [member dynamic_resolution_min_scale] when the frames are not reaching the target. With an explicit [member dynamic_resolution_target_fps] the target is that frame rate. With [code]0[/code] (automatic) the governor holds VSync: it searches for the lowest render scale at which lowering the internal resolution no longer raises the presented frame rate, then holds there. This is monitor agnostic and needs no display refresh-rate API. When the target is reached the scale is held: there is no step-up or quality probing, and it only steps down again if the target starts being missed. While this is enabled, [member scaling_3d_scale] is ignored (the governor owns the render scale); it takes effect again when dynamic resolution is disabled.
++			[b]Note:[/b] The renderer changes the effective scale internally while adapting; use [method get_dynamic_resolution_scale] to read it.
 +			[b]Note:[/b] This only has an effect when [member scaling_3d_mode] is [constant SCALING_3D_MODE_MABA]; for any other scaling mode the setting is inactive (the scaling mode is never overridden).
 +			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_resolution/enabled] project setting.
 +		</member>
 +		<member name="dynamic_resolution_max_scale" type="float" setter="set_dynamic_resolution_max_scale" getter="get_dynamic_resolution_max_scale" default="1.0">
-+			The highest 3D render scale dynamic resolution may use, as a cap on the anchor ([member scaling_3d_scale]) ceiling. Must be between [code]0.1[/code] and [code]1.0[/code]. Only used when [member dynamic_resolution_enabled] is [code]true[/code].
++			The ceiling of the dynamic-resolution ladder: the governor always starts at this scale and only scales down from it. Must be between [code]0.1[/code] and [code]1.0[/code]; the default [code]1.0[/code] means native resolution. Only used when [member dynamic_resolution_enabled] is [code]true[/code].
 +			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_resolution/max_scale] project setting.
 +		</member>
 +		<member name="dynamic_resolution_min_scale" type="float" setter="set_dynamic_resolution_min_scale" getter="get_dynamic_resolution_min_scale" default="0.35">
@@ -1951,7 +1959,7 @@ index 57618f2eeb1..7d74f9be039 100644
  		</member>
  		<member name="scaling_3d_scale" type="float" setter="set_scaling_3d_scale" getter="get_scaling_3d_scale" default="1.0">
 -			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
-+			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. When [member dynamic_resolution_enabled] is [code]true[/code], this value is the anchor (ceiling) the governor starts from; setting it moves the ceiling, and the effective scale can be read with [method get_dynamic_resolution_scale]. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
++			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. When [member dynamic_resolution_enabled] is [code]true[/code] this value is ignored: the governor always starts at [member dynamic_resolution_max_scale] and only scales down, and the effective scale can be read with [method get_dynamic_resolution_scale]. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
  			When using FSR upscaling, AMD recommends exposing the following values as preset options to users "Ultra Quality: 0.77", "Quality: 0.67", "Balanced: 0.59", "Performance: 0.5" instead of exposing the entire scale.
  			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/scale] project setting.
  		</member>
@@ -91860,10 +91868,10 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..c41ae67aee4 100644
+index 60374910e21..0b031fcec93 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -133,6 +133,448 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
+@@ -133,6 +133,442 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
  	return result;
  }
  
@@ -91877,17 +91885,19 @@ index 60374910e21..c41ae67aee4 100644
 +// See thirdparty/maba_upscaler/ for the license and notice.
 +//
 +// Unlike the upstream auto-quality controller this governor is downscale-only: the
-+// user's Resolution Scale is the anchor (ceiling), frames over budget step the render
-+// scale down one rung at a time, and frames within budget never step up or probe. Once
-+// VSync/the target is reached the scale silently holds; missing it again (e.g. a heavier
-+// scene) steps down further until the configured floor is reached.
++// ceiling is dynamic_resolution_max_scale (default 1.0, native) and the governor always
++// starts at that ceiling; the viewport's Resolution Scale is ignored while it is enabled.
++// Frames over budget step the render scale down one rung at a time and frames within
++// budget never step up or probe. Once VSync/the target is reached the scale silently
++// holds; missing it again (e.g. a heavier scene) steps down further until the configured
++// floor is reached.
 +// The upstream quality-shader variant distinction is not ported: the engine ships a
 +// single MABA 3 shader, so a rung only maps to a render scale.
 +// ---------------------------------------------------------------------------
 +
 +// The whole ladder: scale 0.30 (rung -20) .. 1.00 = native (rung 51). Upstream's
-+// START_RUNG (10) is not used as a seed: the rung is seeded from the viewport's anchor
-+// Resolution Scale instead, so enabling the governor never changes the scale by itself.
++// START_RUNG (10) is not used as a seed: the rung is always seeded at the ladder ceiling
++// (dynamic_resolution_max_scale, 1.0 by default) and the governor only ever steps down.
 +static const int DR_RUNG_FLOOR = -20;
 +static const int DR_RUNG_CEIL = 51;
 +// A frame this much over the explicit FPS budget counts towards stepping down.
@@ -91903,7 +91913,7 @@ index 60374910e21..c41ae67aee4 100644
 +static const int DR_MEASURE_SAMPLES = 30; // frame intervals per mean measurement
 +// A calibrated rung "holds the cap" when its mean interval is within this of the cap.
 +static const float DR_CAL_ACCEPT_RATIO = 1.05f;
-+// Binary search is only worth it when the floor is meaningfully faster than the anchor.
++// Binary search is only worth it when the floor is meaningfully faster than the ceiling.
 +static const float DR_FLOOR_IMPROVE_RATIO = 0.90f;
 +// HOLD re-calibration triggers (load increased / pacing changed). Missed-VSync presents
 +// count in the mean, so a rung that only *sometimes* hits the cap is not accepted.
@@ -91975,13 +91985,13 @@ index 60374910e21..c41ae67aee4 100644
 +}
 +
 +void RendererViewport::_dr_update_range(Viewport *p_viewport) {
-+	// The ceiling is the user's anchor Resolution Scale (bounded by the max_scale
-+	// setting); the floor is the min_scale setting. The ladder floor is 30%.
++	// The ceiling is the max_scale setting (default 1.0 = native; the viewport's
++	// Resolution Scale is ignored while dynamic resolution is enabled); the floor is the
++	// min_scale setting. The ladder floor is 30%.
 +	int lo = CLAMP(_dr_scale_to_rung(p_viewport->dynamic_resolution_min_scale), DR_RUNG_FLOOR, DR_RUNG_CEIL);
-+	int hi = MIN(_dr_scale_to_rung(p_viewport->dr_anchor_scale), _dr_scale_to_rung(p_viewport->dynamic_resolution_max_scale));
-+	hi = CLAMP(hi, DR_RUNG_FLOOR, DR_RUNG_CEIL);
++	int hi = CLAMP(_dr_scale_to_rung(p_viewport->dynamic_resolution_max_scale), DR_RUNG_FLOOR, DR_RUNG_CEIL);
 +	if (hi < lo) {
-+		// Inverted user configuration (anchor below the floor): collapse to the ceiling.
++		// Inverted configuration (max_scale below the floor): collapse to the ceiling.
 +		lo = hi;
 +	}
 +	p_viewport->dr_rung_lo = lo;
@@ -92030,10 +92040,17 @@ index 60374910e21..c41ae67aee4 100644
 +}
 +
 +void RendererViewport::_dr_start_calibration(Viewport *p_viewport, bool p_from_under_cap) {
++	_dr_update_range(p_viewport);
 +	p_viewport->dr_state = DR_STATE_CALIBRATE_PROBE;
 +	p_viewport->dr_cal_from_under_cap = p_from_under_cap;
 +	p_viewport->dr_cap_ms = 0.0f;
-+	p_viewport->dr_auto_rung_anchor = p_viewport->dr_rung;
++	// Always (re)start at the ladder ceiling (max_scale, 1.0 by default) and apply it
++	// immediately, so the first rendered frame of this calibration is at the ceiling.
++	p_viewport->dr_rung = p_viewport->dr_rung_hi;
++	if (p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA) {
++		_dr_apply_rung(p_viewport);
++	}
++	p_viewport->dr_cal_start_rung = p_viewport->dr_rung;
 +	p_viewport->dr_cal_low = p_viewport->dr_rung_lo;
 +	p_viewport->dr_cal_high = p_viewport->dr_rung;
 +	p_viewport->dr_cal_phase = 0;
@@ -92046,14 +92063,16 @@ index 60374910e21..c41ae67aee4 100644
 +	p_viewport->dr_last_cal_usec = OS::get_singleton()->get_ticks_usec();
 +	p_viewport->dr_avg_ms = 0.0f;
 +	p_viewport->dr_has_last = false;
-+	// Measure the current (anchor) rung first.
++	// Make the very next debug line show the ceiling start state.
++	p_viewport->dr_debug_frames = 60;
++	// Measure the ceiling rung first.
 +	_dr_begin_measurement(p_viewport, p_viewport->dr_rung);
 +}
 +
 +void RendererViewport::_dr_enter_hold(Viewport *p_viewport) {
 +	// Did the calibration actually improve on the rung it started from? If not, back the
 +	// HOLD-triggered recalibration off exponentially so a loaded machine cannot thrash.
-+	const bool improved = p_viewport->dr_rung < p_viewport->dr_auto_rung_anchor;
++	const bool improved = p_viewport->dr_rung < p_viewport->dr_cal_start_rung;
 +	if (improved || p_viewport->dr_cal_from_under_cap) {
 +		p_viewport->dr_recal_backoff_usec = DR_RECAL_BACKOFF_START_USEC;
 +	} else if (p_viewport->dr_recal_backoff_usec <= 0) {
@@ -92093,9 +92112,9 @@ index 60374910e21..c41ae67aee4 100644
 +void RendererViewport::_dr_calibration_measurement_done(Viewport *p_viewport) {
 +	if (p_viewport->dr_state == DR_STATE_CALIBRATE_PROBE) {
 +		if (p_viewport->dr_cal_phase == 0) {
-+			// Measured the anchor rung A.
++			// Measured the ceiling rung A.
 +			p_viewport->dr_cal_mean_a = p_viewport->dr_meas_mean_ms;
-+			if (p_viewport->dr_auto_rung_anchor <= p_viewport->dr_rung_lo) {
++			if (p_viewport->dr_cal_start_rung <= p_viewport->dr_rung_lo) {
 +				// A is already the floor: the floor is the only calibration point.
 +				p_viewport->dr_cal_mean_floor = p_viewport->dr_meas_mean_ms;
 +				p_viewport->dr_cap_ms = MAX(p_viewport->dr_pre_cal_avg_ms, p_viewport->dr_meas_mean_ms);
@@ -92113,12 +92132,12 @@ index 60374910e21..c41ae67aee4 100644
 +		const float mean_a = p_viewport->dr_cal_mean_a;
 +		const float mean_floor = p_viewport->dr_cal_mean_floor;
 +		if (mean_floor >= mean_a * DR_FLOOR_IMPROVE_RATIO) {
-+			// The floor is not meaningfully faster than the anchor: the anchor already
++			// The floor is not meaningfully faster than the ceiling: the ceiling already
 +			// holds this machine's cap. Restore it and hold with a cap that covers the
 +			// sustained pre-calibration average as well, so the HOLD missed-cap test
 +			// cannot immediately retrigger the calibration.
 +			p_viewport->dr_cap_ms = MAX(MAX(p_viewport->dr_pre_cal_avg_ms, mean_floor), mean_a);
-+			_dr_set_rung(p_viewport, p_viewport->dr_auto_rung_anchor);
++			_dr_set_rung(p_viewport, p_viewport->dr_cal_start_rung);
 +			_dr_enter_hold(p_viewport);
 +			return;
 +		}
@@ -92127,7 +92146,7 @@ index 60374910e21..c41ae67aee4 100644
 +		// holds the cap.
 +		p_viewport->dr_cap_ms = mean_floor;
 +		p_viewport->dr_cal_low = p_viewport->dr_rung_lo;
-+		p_viewport->dr_cal_high = p_viewport->dr_auto_rung_anchor;
++		p_viewport->dr_cal_high = p_viewport->dr_cal_start_rung;
 +		p_viewport->dr_state = DR_STATE_CALIBRATE_SEARCH;
 +		p_viewport->dr_cal_iterations = 0;
 +		_dr_binary_search_next(p_viewport);
@@ -92145,23 +92164,6 @@ index 60374910e21..c41ae67aee4 100644
 +	_dr_binary_search_next(p_viewport);
 +}
 +
-+void RendererViewport::_dr_reseed(Viewport *p_viewport) {
-+	// A (re)enable or a new user Resolution Scale: the anchor moved, so the ladder range
-+	// and the current rung follow it. This is the only way the scale can move up.
-+	_dr_update_range(p_viewport);
-+	p_viewport->dr_rung = _dr_clamp_rung(_dr_scale_to_rung(p_viewport->dr_anchor_scale), p_viewport->dr_rung_lo, p_viewport->dr_rung_hi);
-+	_dr_start_calibration(p_viewport);
-+}
-+
-+void RendererViewport::_dr_reset_state(Viewport *p_viewport) {
-+	// Timing/range reset without moving the scale (viewport resize or scaling mode
-+	// change): the current rung is kept and clamped, the anchor is never touched, so
-+	// render-buffer reconfigures cannot ratchet the ceiling down.
-+	_dr_update_range(p_viewport);
-+	p_viewport->dr_rung = _dr_clamp_rung(p_viewport->dr_rung, p_viewport->dr_rung_lo, p_viewport->dr_rung_hi);
-+	_dr_start_calibration(p_viewport);
-+}
-+
 +void RendererViewport::_dr_debug_print(Viewport *p_viewport, bool p_force) {
 +	if (!(bool)GLOBAL_GET("rendering/scaling_3d/dynamic_resolution/debug")) {
 +		return;
@@ -92172,9 +92174,9 @@ index 60374910e21..c41ae67aee4 100644
 +	}
 +	p_viewport->dr_debug_frames = 0;
 +	p_viewport->dr_last_debug_usec = OS::get_singleton()->get_ticks_usec();
-+	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d anchor=%.2f lo=%.2f hi=%.2f avg=%.2fms cap=%.2fms state=%s over=%d backoff=%.1fs",
++	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f hi=%.2f avg=%.2fms cap=%.2fms state=%s over=%d backoff=%.1fs",
 +			(int)p_viewport->self.get_id(), p_viewport->scaling_3d_scale, p_viewport->dr_rung,
-+			p_viewport->dr_anchor_scale, _dr_rung_scale(p_viewport->dr_rung_lo), _dr_rung_scale(p_viewport->dr_rung_hi),
++			_dr_rung_scale(p_viewport->dr_rung_hi), _dr_rung_scale(p_viewport->dr_rung_lo), _dr_rung_scale(p_viewport->dr_rung_hi),
 +			p_viewport->dr_avg_ms, p_viewport->dr_cap_ms, _dr_state_name(p_viewport->dr_state),
 +			p_viewport->dr_over_frames, double(p_viewport->dr_recal_backoff_usec) / 1000000.0));
 +}
@@ -92253,7 +92255,7 @@ index 60374910e21..c41ae67aee4 100644
 +		vsync_enabled = display_server->window_get_vsync_mode(window) != DisplayServerEnums::VSYNC_DISABLED;
 +	}
 +	if (!vsync_enabled) {
-+		// No pacing to target (VSync off and no explicit FPS limit): inert, hold anchor.
++		// No pacing to target (VSync off and no explicit FPS limit): inert, keep the scale.
 +		if (p_viewport->dr_state != DR_STATE_NO_TARGET) {
 +			p_viewport->dr_state = DR_STATE_NO_TARGET;
 +			p_viewport->dr_cap_ms = 0.0f;
@@ -92312,7 +92314,7 @@ index 60374910e21..c41ae67aee4 100644
  void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  	if (p_viewport->render_buffers.is_valid()) {
  		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
-@@ -156,18 +598,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +592,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
  				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
@@ -92356,7 +92358,7 @@ index 60374910e21..c41ae67aee4 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
-@@ -230,7 +694,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -230,7 +688,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
  				// Temporal upscalers can't be used with TAA.
  				// Turn it off and prefer using the temporal upscaler.
@@ -92365,7 +92367,7 @@ index 60374910e21..c41ae67aee4 100644
  				use_taa = false;
  			}
  
-@@ -253,6 +717,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -253,6 +711,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -92373,7 +92375,7 @@ index 60374910e21..c41ae67aee4 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -314,6 +779,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -314,6 +773,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  
  void RendererViewport::_draw_3d(Viewport *p_viewport) {
  #ifndef _3D_DISABLED
@@ -92382,7 +92384,7 @@ index 60374910e21..c41ae67aee4 100644
  	RENDER_TIMESTAMP("> Render 3D Scene");
  
  	if (p_viewport->use_occlusion_culling) {
-@@ -1059,6 +1526,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1059,6 +1520,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -92393,20 +92395,19 @@ index 60374910e21..c41ae67aee4 100644
  		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
-@@ -1082,6 +1553,12 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1082,6 +1547,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  	}
  
  	_configure_3d_render_buffers(viewport);
 +
-+	if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA) {
-+		// Dynamic resolution only runs on MABA 3 viewports: restart the timing while
-+		// keeping the current rung and the anchor ceiling untouched.
-+		_dr_reset_state(viewport);
++	if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_MABA && viewport->dynamic_resolution_enabled) {
++		// Dynamic resolution only runs on MABA 3 viewports: (re)start from the ceiling.
++		_dr_start_calibration(viewport);
 +	}
  }
  
  void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
-@@ -1108,6 +1585,54 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
+@@ -1108,10 +1578,67 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
  	_configure_3d_render_buffers(viewport);
  }
  
@@ -92419,11 +92420,9 @@ index 60374910e21..c41ae67aee4 100644
 +	}
 +	viewport->dynamic_resolution_enabled = p_enabled;
 +	if (p_enabled) {
-+		// The user's current Resolution Scale becomes the anchor (the ceiling of the
-+		// downscale-only governor); the rung is seeded from it and a fresh VSync cap
-+		// search starts.
-+		viewport->dr_anchor_scale = viewport->scaling_3d_scale;
-+		_dr_reseed(viewport);
++		// The ceiling is always dynamic_resolution_max_scale (1.0 by default) and the
++		// governor starts there; the viewport's Resolution Scale is ignored.
++		_dr_start_calibration(viewport);
 +	}
 +}
 +
@@ -92435,8 +92434,10 @@ index 60374910e21..c41ae67aee4 100644
 +		return;
 +	}
 +	viewport->dynamic_resolution_target_fps = p_fps;
-+	// A target change starts over (fresh calibration / fresh measurement).
-+	_dr_start_calibration(viewport);
++	if (viewport->dynamic_resolution_enabled) {
++		// A target change starts over at the ceiling (fresh calibration / measurement).
++		_dr_start_calibration(viewport);
++	}
 +}
 +
 +void RendererViewport::viewport_set_dynamic_resolution_scale_range(RID p_viewport, float p_min_scale, float p_max_scale) {
@@ -92451,44 +92452,42 @@ index 60374910e21..c41ae67aee4 100644
 +	viewport->dynamic_resolution_min_scale = p_min_scale;
 +	viewport->dynamic_resolution_max_scale = p_max_scale;
 +
-+	// Re-derive the ladder range from the new floor/ceiling settings and the unchanged
-+	// anchor, then clamp the current rung into it and start over.
++	// Re-derive the ladder range from the new floor/ceiling settings; if the governor is
++	// running it starts over at the new ceiling.
 +	_dr_update_range(viewport);
 +	viewport->dr_rung = _dr_clamp_rung(viewport->dr_rung, viewport->dr_rung_lo, viewport->dr_rung_hi);
-+	_dr_start_calibration(viewport);
++	if (viewport->dynamic_resolution_enabled) {
++		_dr_start_calibration(viewport);
++	}
 +}
 +
  void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale) {
  	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL(viewport);
-@@ -1121,6 +1646,13 @@ void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_sca
  
- 	viewport->scaling_3d_scale = CLAMP(p_scaling_3d_scale, 0.1, 2.0);
- 	_configure_3d_render_buffers(viewport);
-+
 +	if (viewport->dynamic_resolution_enabled) {
-+		// The user's Resolution Scale is the anchor (ceiling) of the governor: a new
-+		// scale moves the ceiling and reseeds the rung from it.
-+		viewport->dr_anchor_scale = viewport->scaling_3d_scale;
-+		_dr_reseed(viewport);
++		// The governor owns the render scale while it is enabled: the ceiling is always
++		// dynamic_resolution_max_scale and the running scale is controller-driven, so the
++		// user's Resolution Scale is ignored (the value is dropped, not remembered).
++		return;
 +	}
- }
- 
- void RendererViewport::viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count) {
-@@ -1141,6 +1673,12 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
++
+ 	// Clamp to reasonable values that are actually useful.
+ 	// Values above 2.0 don't serve a practical purpose since the viewport
+ 	// isn't displayed with mipmaps.
+@@ -1141,6 +1668,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
  		RSG::texture_storage->render_target_set_size(p_viewport->render_target, p_width, p_height, p_view_count);
  		_configure_3d_render_buffers(p_viewport);
  
 +		if (p_viewport->dynamic_resolution_enabled) {
-+			// A resize changes the frame cost unpredictably: restart the measurement
-+			// while keeping the current rung and the anchor ceiling.
-+			_dr_reset_state(p_viewport);
++			// A resize changes the frame cost unpredictably: re-calibrate from the ceiling.
++			_dr_start_calibration(p_viewport);
 +		}
 +
  		p_viewport->occlusion_buffer_dirty = true;
  	}
  }
-@@ -1244,6 +1782,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
+@@ -1244,6 +1776,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
  	return viewport->update_mode;
  }
  
@@ -92505,7 +92504,7 @@ index 60374910e21..c41ae67aee4 100644
  	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL_V(viewport, RID());
 diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
-index 2c70de5eb89..75b0cd4e821 100644
+index 2c70de5eb89..3ffe1f001b6 100644
 --- a/servers/rendering/renderer_viewport.h
 +++ b/servers/rendering/renderer_viewport.h
 @@ -57,6 +57,55 @@ public:
@@ -92526,21 +92525,21 @@ index 2c70de5eb89..75b0cd4e821 100644
 +		// Controller state. The rung ladder maps 1:1 to a render scale in whole percent
 +		// (rung -20 = 30% .. rung 51 = 100%); the upstream quality-shader distinction is
 +		// not ported because the engine ships a single MABA 3 shader.
-+		// dr_anchor_scale is the user's chosen Resolution Scale: the ceiling of the ladder,
-+		// kept across internal scale steps (only a user scale change moves it).
-+		float dr_anchor_scale = 1.0f;
++		// While dynamic resolution is enabled the ladder ceiling is always
++		// dynamic_resolution_max_scale (default 1.0, native) and the governor always starts
++		// at that ceiling; the viewport's Resolution Scale is ignored (owner request).
 +		// Automatic target: one-shot VSync cap calibration (+ binary search for the highest
 +		// rung that still holds the cap), then HOLD. Monitor agnostic: the presented frame
 +		// interval at floor scale IS the cap, so no refresh-rate API is needed.
 +		float dr_cap_ms = 0.0f; // 0 = cap unknown / not calibrated
 +		int dr_state = 0; // DR_STATE_* (uncalibrated/calibrate/hold/fps/no-target)
-+		int dr_auto_rung_anchor = 51; // rung A at calibration start
++		int dr_cal_start_rung = 51; // rung A at calibration start (the ceiling)
 +		int dr_cal_low = -20; // binary search: known-good (holds the cap)
 +		int dr_cal_high = 51; // binary search: known-failing
 +		int dr_cal_phase = 0; // 0 = measure A, 1 = measure floor, 2 = binary search
 +		int dr_cal_iterations = 0;
 +		int dr_cal_probe_rung = 51; // rung the current measurement window is taken at
-+		float dr_cal_mean_a = 0.0f; // mean presented interval at the anchor rung
++		float dr_cal_mean_a = 0.0f; // mean presented interval at the ceiling rung
 +		float dr_cal_mean_floor = 0.0f; // mean presented interval at the floor rung
 +		float dr_meas_mean_ms = 0.0f; // latest mean measurement of the window
 +		float dr_pre_cal_avg_ms = 0.0f; // sustained EMA when the calibration started
@@ -92564,13 +92563,11 @@ index 2c70de5eb89..75b0cd4e821 100644
  		float fsr_sharpness = 0.2f;
  		float texture_mipmap_bias = 0.0f;
  		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
-@@ -208,6 +257,20 @@ private:
+@@ -208,6 +257,18 @@ private:
  	bool _viewport_requires_motion_vectors(Viewport *p_viewport);
  	void _viewport_set_force_motion_vectors(Viewport *p_viewport, bool p_force_motion_vectors);
  	void _configure_3d_render_buffers(Viewport *p_viewport);
 +	void _dr_update_range(Viewport *p_viewport);
-+	void _dr_reseed(Viewport *p_viewport);
-+	void _dr_reset_state(Viewport *p_viewport);
 +	void _dr_apply_rung(Viewport *p_viewport);
 +	void _dr_set_rung(Viewport *p_viewport, int p_rung);
 +	void _dr_set_rung_and_measure(Viewport *p_viewport, int p_rung);
@@ -92585,7 +92582,7 @@ index 2c70de5eb89..75b0cd4e821 100644
  	void _draw_3d(Viewport *p_viewport);
  	void _draw_viewport(Viewport *p_viewport);
  	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
-@@ -238,6 +301,11 @@ public:
+@@ -238,6 +299,11 @@ public:
  	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
  	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
  

@@ -1,5 +1,5 @@
---- a/menu/settings.gd	2026-12-02 19:39:09
-+++ b/menu/settings.gd	2026-12-02 19:39:09
+--- a/menu/settings.gd	2026-12-02 20:03:24
++++ b/menu/settings.gd	2026-12-02 20:03:24
 @@ -24,6 +24,8 @@
  		max_fps = 0,
  		resolution_scale = 0.375,  # 3D render 1920x1080 from 5120x2880 (web perf)
@@ -43,7 +43,7 @@
  # SDFGI/VoxelGI are selectable on every driver, including the WebGPU web build.
  # (The former LightmapGI-only web fallback was removed after the WebGPU SDFGI
  # parity work; see the Fast Godot docs/GI_PARITY.md in the engine repo.)
-@@ -114,6 +143,18 @@
+@@ -114,6 +143,22 @@
  	Engine.max_fps = Settings.config_file.get_value("video", "max_fps")
  	window.scaling_3d_scale = Settings.config_file.get_value("video", "resolution_scale")
  	window.scaling_3d_mode = Settings.config_file.get_value("video", "scale_filter")
@@ -55,6 +55,10 @@
 +		window.set("dynamic_resolution_target_fps", dynamic_resolution_target_fps())
 +		window.set("dynamic_resolution_min_scale", float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale")))
 +		window.set("dynamic_resolution_max_scale", float(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/max_scale", 1.0)))
++		if dyn:
++			# Dynamic resolution always starts at the ceiling (1.0) and only scales down
++			# towards the configured minimum; the Resolution Scale preset is ignored.
++			window.scaling_3d_scale = 1.0
 +		print("[TPS] dynamic resolution: enabled=%s target=%d fps min_scale=%.2f scale=%.2f filter=%d" % [
 +			dyn, dynamic_resolution_target_fps(),
 +			float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale")),
@@ -62,12 +66,13 @@
  
  	window.use_taa = Settings.config_file.get_value("rendering", "taa")
  	window.msaa_3d = Settings.config_file.get_value("rendering", "msaa")
---- a/menu/menu.gd	2026-12-02 19:39:09
-+++ b/menu/menu.gd	2026-12-02 19:39:09
-@@ -64,6 +64,16 @@
+--- a/menu/menu.gd	2026-12-02 20:03:24
++++ b/menu/menu.gd	2026-12-02 20:03:24
+@@ -63,6 +63,16 @@
+ @onready var scale_filter_fsr2: Button = scale_filter_menu.get_node(^"FSR2")
  @onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
  @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
- 
++
 +@onready var dynamic_resolution_menu: HBoxContainer = settings_menu.get_node(^"DynamicResolution")
 +@onready var dynamic_resolution_disabled: Button = dynamic_resolution_menu.get_node(^"Disabled")
 +@onready var dynamic_resolution_enabled: Button = dynamic_resolution_menu.get_node(^"Enabled")
@@ -77,11 +82,10 @@
 +@onready var dynamic_min_scale_050: Button = dynamic_min_scale_menu.get_node(^"Min050")
 +@onready var dynamic_min_scale_070: Button = dynamic_min_scale_menu.get_node(^"Min070")
 +@onready var dynamic_min_scale_100: Button = dynamic_min_scale_menu.get_node(^"Min100")
-+
+ 
  @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
  @onready var taa_disabled: Button = taa_menu.get_node(^"Disabled")
- @onready var taa_enabled: Button = taa_menu.get_node(^"Enabled")
-@@ -179,7 +189,8 @@
+@@ -179,11 +189,15 @@
  	for menu in [
  		display_mode_menu, vsync_menu, max_fps_menu, resolution_scale_menu, scale_filter_menu,
  		taa_menu, msaa_menu, fxaa_menu, shadow_mapping_menu, gi_type_menu, gi_quality_menu,
@@ -91,26 +95,54 @@
  	]:
  		_make_button_group(menu)
  
-@@ -305,6 +316,13 @@
++	dynamic_resolution_disabled.toggled.connect(func(_pressed): _update_resolution_scale_enabled())
++	dynamic_resolution_enabled.toggled.connect(func(_pressed): _update_resolution_scale_enabled())
+ 
++
+ func _process(_delta: float) -> void:
+ 	if loading.visible:
+ 		var progress: Array = []
+@@ -271,20 +285,7 @@
+ 	else:
+ 		max_fps_unlimited.button_pressed = true
+ 
+-	if is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 3.0):
+-		resolution_scale_ultra_performance.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 2.0):
+-		resolution_scale_performance.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 0.375):
+-		resolution_scale_performance_1080.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.7):
+-		resolution_scale_balanced.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.5):
+-		resolution_scale_quality.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.3):
+-		resolution_scale_ultra_quality.button_pressed = true
+-	else:
+-		resolution_scale_native.button_pressed = true
++	_restore_resolution_scale_selection()
+ 
+ 	if Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_BILINEAR:
+ 		scale_filter_bilinear.button_pressed = true
+@@ -304,6 +305,14 @@
+ 		# fallback selected FSR 2, so a stale value looked like an FSR 2 selection
  		# and pressing Apply re-saved it - the setting never stuck.
  		scale_filter_bilinear.button_pressed = true
- 
++
 +	if not Settings.config_file.get_value("video", "dynamic_resolution"):
 +		dynamic_resolution_disabled.button_pressed = true
 +	else:
 +		dynamic_resolution_enabled.button_pressed = true
 +	_update_dynamic_min_scale_buttons()
 +	_update_dynamic_resolution_status()
-+
++	_update_resolution_scale_enabled()
+ 
  	if Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
  		gi_lightmapgi.button_pressed = true
- 	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.VOXEL_GI:
-@@ -366,6 +384,40 @@
- 		volumetric_fog_disabled.button_pressed = true
- 	else:
+@@ -368,6 +377,75 @@
  		volumetric_fog_enabled.button_pressed = true
-+
-+
+ 
+ 
 +func _update_dynamic_min_scale_buttons() -> void:
 +	var min_scale := float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale"))
 +	if min_scale <= 0.40:
@@ -121,6 +153,41 @@
 +		dynamic_min_scale_070.button_pressed = true
 +	else:
 +		dynamic_min_scale_100.button_pressed = true
++
++
++func _restore_resolution_scale_selection() -> void:
++	if is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 3.0):
++		resolution_scale_ultra_performance.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 2.0):
++		resolution_scale_performance.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 0.375):
++		resolution_scale_performance_1080.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.7):
++		resolution_scale_balanced.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.5):
++		resolution_scale_quality.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.3):
++		resolution_scale_ultra_quality.button_pressed = true
++	else:
++		resolution_scale_native.button_pressed = true
++
++
++# Dynamic resolution always drives the MABA internal scale from 1.0 down to the selected
++# minimum, so the Resolution Scale presets are meaningless while it is enabled: grey them
++# out (and show Native as the effective starting point) until it is disabled again.
++func _update_resolution_scale_enabled() -> void:
++	var active := dynamic_resolution_enabled.button_pressed and Settings.supports_dynamic_resolution(get_window())
++	for button: Button in [
++		resolution_scale_ultra_performance, resolution_scale_performance,
++		resolution_scale_performance_1080, resolution_scale_balanced,
++		resolution_scale_quality, resolution_scale_ultra_quality, resolution_scale_native,
++	]:
++		button.disabled = active
++		button.modulate = Color(0.5, 0.5, 0.5) if active else Color(1.0, 1.0, 1.0)
++	if active:
++		resolution_scale_native.button_pressed = true
++	else:
++		_restore_resolution_scale_selection()
 +
 +
 +func _update_dynamic_resolution_status() -> void:
@@ -143,16 +210,39 @@
 +			Settings.dynamic_resolution_current_scale(get_window()),
 +			float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale"))]
 +		dynamic_resolution_status.modulate = Color(0.5, 1.0, 0.5)
- 
- 
++
++
  func _on_quit_pressed() -> void:
-@@ -438,6 +490,22 @@
+ 	get_tree().quit()
+ 
+@@ -377,6 +455,9 @@
+ 	play_button.grab_focus()
+ 	settings_menu.hide()
+ 
++	var dynamic_requested := dynamic_resolution_enabled.button_pressed and Settings.supports_dynamic_resolution(get_window())
++	var previous_resolution_scale = Settings.config_file.get_value("video", "resolution_scale")
++
+ 	if display_mode_windowed.button_pressed:
+ 		Settings.config_file.set_value("video", "display_mode", Window.MODE_WINDOWED)
+ 	elif display_mode_fullscreen.button_pressed:
+@@ -425,6 +506,11 @@
+ 	elif resolution_scale_native.button_pressed:
+ 		Settings.config_file.set_value("video", "resolution_scale", 1.0)
+ 
++	# While dynamic resolution runs it ignores the Resolution Scale preset (it always starts
++	# at 1.0), so keep the user's saved preset for when it is disabled again.
++	if dynamic_requested:
++		Settings.config_file.set_value("video", "resolution_scale", previous_resolution_scale)
++
+ 	if scale_filter_bilinear.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_BILINEAR)
+ 	elif scale_filter_fsr1.button_pressed:
+@@ -438,6 +524,21 @@
  	elif scale_filter_metalfx_temporal.button_pressed:
  		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_TEMPORAL)
  
 +	# Dynamic resolution drives the MABA internal render scale, so enabling it implies the
 +	# MABA 3 filter; otherwise it would be inactive with no visible effect.
-+	var dynamic_requested := dynamic_resolution_enabled.button_pressed and Settings.supports_dynamic_resolution(get_window())
 +	if dynamic_requested and int(Settings.config_file.get_value("video", "scale_filter")) != Viewport.SCALING_3D_MODE_MABA:
 +		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_MABA)
 +		scale_filter_maba3.button_pressed = true
@@ -169,8 +259,17 @@
  	if gi_lightmapgi.button_pressed:
  		Settings.config_file.set_value("rendering", "gi_type", Settings.GIType.LIGHTMAP_GI)
  	elif gi_voxelgi.button_pressed:
---- a/menu/menu.tscn	2026-12-02 19:39:09
-+++ b/menu/menu.tscn	2026-12-02 19:39:09
+@@ -485,6 +586,8 @@
+ 
+ 	# Apply relevant settings directly.
+ 	Settings.apply_graphics_settings(get_window(), world_environment.environment, self)
++	if dynamic_requested:
++		get_window().scaling_3d_scale = 1.0
+ 
+ 	Settings.save_settings()
+ 
+--- a/menu/menu.tscn	2026-12-02 20:03:24
++++ b/menu/menu.tscn	2026-12-02 20:03:24
 @@ -507,8 +507,73 @@
  text = "MetalFX Temporal"
  
@@ -245,8 +344,8 @@
  [node name="TAA" type="HBoxContainer" parent="UI/Settings" unique_id=656494943]
  layout_mode = 2
  theme_override_constants/separation = 8
---- a/project.godot	2026-12-02 19:39:09
-+++ b/project.godot	2026-12-02 19:39:09
+--- a/project.godot	2026-12-02 20:03:24
++++ b/project.godot	2026-12-02 20:03:24
 @@ -767,6 +767,8 @@
  textures/default_filters/anisotropic_filtering_level=4
  anti_aliasing/quality/use_debanding=true
@@ -256,8 +355,8 @@
  textures/decals/filter=1
  textures/light_projectors/filter=1
  anti_aliasing/quality/screen_space_aa=1
---- a/bench/autobench.gd	2026-12-02 19:39:09
-+++ b/bench/autobench.gd	2026-12-02 19:39:09
+--- a/bench/autobench.gd	2026-12-02 20:03:24
++++ b/bench/autobench.gd	2026-12-02 20:03:24
 @@ -19,6 +19,10 @@
  ##   settle=<seconds>         settle time after each phase switch (1.5)
  ##   duration=<seconds>       measurement window per phase (8)
@@ -336,8 +435,8 @@
  		_samples[int(floor(0.5 * n))], _samples[int(floor(0.95 * n))], _samples[int(floor(0.99 * n))],
  		_samples[n - 1], over20, over40, str(get_window().size),
  		str(get_viewport().get_visible_rect().size),
---- a/level/debug.gd	2026-12-02 19:39:09
-+++ b/level/debug.gd	2026-12-02 19:39:09
+--- a/level/debug.gd	2026-12-02 20:03:24
++++ b/level/debug.gd	2026-12-02 20:03:24
 @@ -7,6 +7,19 @@
  
  	text = "FPS: " + str(Engine.get_frames_per_second())

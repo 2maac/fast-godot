@@ -717,19 +717,22 @@ previous turn):
   the matching `RenderingServer.viewport_set_dynamic_resolution_*` setters and the readback
   `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()`
   (`rendering_server{,_default}.{h,cpp}`, `scene/main/viewport.{h,cpp}`, docs XML);
-- the governor in `servers/rendering/renderer_viewport.{h,cpp}`: anchor/ceiling = the user's
-  `scaling_3d_scale`; explicit-target mode (one rung down after 20 consecutive over-budget frames,
-  hold otherwise); auto mode = behavioural VSync-cap search with hold/re-search hysteresis;
-  `[DR]` debug lines with `state/cap/anchor/lo/hi/avg`;
+- the governor in `servers/rendering/renderer_viewport.{h,cpp}`: **ceiling =
+  `dynamic_resolution_max_scale` (default 1.0) and the start is always the ceiling** — the governor
+  only scales down towards `min_scale`, and `Viewport.scaling_3d_scale` / the Resolution Scale preset
+  is ignored while it is enabled; explicit-target mode (one rung down after 20 consecutive
+  over-budget frames, hold otherwise); auto mode = behavioural VSync-cap calibration + binary
+  search, hold, rate-limited; `[DR]` debug lines with `state/cap/ceil/lo/hi/avg`;
 - `servers/rendering/renderer_rd/effects/maba.{h,cpp}` + `render_forward_clustered.{h,cpp}`:
   scale-only render-buffer reconfigurations reclaim the MABA context, so the output-resolution
   temporal history is preserved across dynamic-resolution steps (`first_frame=0`) instead of reset.
 
 Bundle: `0005` sizes are in the environment snapshot in `WEBGPU_HANDOFF.md` (layer list unchanged at
 172 paths), `0006` unchanged. The fast-godot repo ships the demo side
-(`docs/tps_dynamic_resolution.patch`: TPS Settings Dynamic Resolution + Dynamic Min Scale rows, the
-on-screen debug overlay showing the current adapted render scale with the other stats, bench
-`dscale=` stats, bench hooks and project defaults). Round-trip and native/WebGPU verification results are recorded in
+(`docs/tps_dynamic_resolution.patch`: TPS Settings Dynamic Resolution + Dynamic Min Scale rows with the
+Resolution Scale presets disabled while dynamic resolution is on, the on-screen debug overlay showing
+the current adapted render scale with the other stats, bench `dscale=` stats, bench hooks and project
+defaults). Round-trip and native/WebGPU verification results are recorded in
 `WEBGPU_HANDOFF.md` and `MABA_UPSCALER.md` for the 2026-12-02 artifact cycle.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)

@@ -43,7 +43,7 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
 (`rendering/scaling_3d/mode = 6`) on native **and** WebGPU, including its upstream
 **dynamic-resolution ("Auto") controller** as an engine-level, downscale-only `Viewport`
-governor (floor configurable down to 0.30; targets an explicit FPS limit, or calibrates and holds the VSync cap monitor-agnostically) — see
+governor (always starts at native 1.0, floor configurable down to 0.30; targets an explicit FPS limit, or calibrates and holds the VSync cap monitor-agnostically; the Resolution Scale preset is greyed out while it is active) — see
 [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
 
 ## Quick start

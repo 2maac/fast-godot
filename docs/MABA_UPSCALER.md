@@ -116,7 +116,7 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
 | `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
 | `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = hold the VSync cap discovered behaviourally (monitor agnostic; an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
 | `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the floor, reachable down to the ladder floor **0.30** (values below 0.30 clamp) |
-| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` (upper bound in addition to the anchor) |
+| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` — the **ceiling**; the governor always starts here (1.00 = native) and only scales down |
 | `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
 | `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` | per-viewport properties (initialised from the project settings) |
 | `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
@@ -124,9 +124,11 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
 
 **Behaviour** (monitor agnostic)
 
-* **Ceiling = the user's Resolution Scale.** When dynamic resolution is enabled the current
-  `Viewport.scaling_3d_scale` is stored as the *anchor*; the controller only moves below it. Picking
-  a new Resolution Scale while it is enabled moves the ceiling; internal steps never ratchet it down.
+* **Ceiling = `dynamic_resolution_max_scale` (default 1.00 / native) and the start is always the
+  ceiling.** Enabling dynamic resolution immediately puts the viewport at 1.00 and the governor only
+  scales **down** towards `min_scale`. The user's Resolution Scale preset (`Viewport.scaling_3d_scale`)
+  is **ignored while dynamic resolution is enabled** (the demo greys out the Resolution Scale buttons
+  and shows Native as the effective starting point); the preset applies again once it is disabled.
 * **Explicit target (FPS limit > 0).** The target is the FPS limit. The smoothed frame time
   (0.1 EMA) above `target * 1.02` for **20** consecutive frames steps the scale down one rung; otherwise
   it holds. No step-up, no probing.
@@ -159,9 +161,11 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
 **TPS demo.** Settings screen rows:
 
 * **Dynamic Resolution: Disabled / Enabled** — persisted as `video/dynamic_resolution`; enabling it
-  selects the MABA 3 filter automatically; status label shows
+  selects the MABA 3 filter automatically and disables/greys the Resolution Scale presets (the
+  governor always starts at 1.0); the status label shows
   `Active (target <N fps | VSync cap>, scale X.XX, min Y.YY)` or
-  `Inactive: requires the MABA 3 filter`.
+  `Inactive: requires the MABA 3 filter`. Disabling it restores the previously saved Resolution Scale
+  preset on Apply.
 * **Dynamic Min Scale: 0.30 / 0.50 / 0.70 / 1.00** — persisted as
   `video/dynamic_resolution_min_scale` (the TPS project ships **0.30**).
 
@@ -197,6 +201,7 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 | 2560x1440 MABA 1.0, VSync on, auto | floor probe shows the scene is already VSync-bound (`mean_A ≈ floor ≈ 6.06 ms`) → restores the anchor 1.00 and **holds** at the cap (one calibration, no re-calibration for the rest of the run) |
 | 1280x720 MABA 0.375, VSync on, auto | floor probe finds no improvement → restores the anchor 0.38, holds (164.9 fps measured in the TPS bench) |
 | 1280x720 MABA 1.0 near the VSync cliff (the load-sensitive repro) | **1 calibration** in a 20 s run (`mean_A=5.95 / mean_floor=6.46 → cap=6.46 ms backoff=10 s`), then a stable hold with no scale changes; the backoff prevents re-calibration storms |
+| demo preset 0.375 (or 0.5) saved, dynamic enabled | the first `[DR]` line is already `scale=1.00 rung=51 ceil=1.00`; calibration probes down from 1.00 and never above it; the preset is ignored while enabled and applies again after disabling |
 | 5120x2816 (genuinely over the cap) | binary search runs end-to-end (≤8 bounded, monotone probes), converges to the highest workable rung, then holds at the calibrated cap |
 | 3840x2160 MABA 1.0 (too heavy for 165 Hz at native / 4K output-bound), VSync on, auto | calibration probes the floor, then binary-searches up: holds at the highest scale that fits the calibrated cap (e.g. `rung=-7 scale=0.43 cap=8.67 ms` — the 4K output-res fixed cost means the monitor cap itself is unreachable, so it holds at the best achievable point instead of walking to the floor) |
 | explicit target 60 fps at a light scene | no calibration; `state=fps`, holds the anchor immediately (target met) |
@@ -213,12 +218,12 @@ re-calibrations are exponentially backed off (10 s → 120 s) when no better poi
 no probing/flicker loop.
 
 WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site): the browser's rAF is VSync-locked,
-so the same monitor-agnostic calibration applies — in the headless 60 Hz rAF one calibration restores
-the anchor and **holds** (`[DR] … cap=16.67ms state=hold backoff=10.0s`, stable for the whole run,
-`[BENCH] t=… dscale=1.00`), with **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**; an explicit
-unreachable target (240 fps with an uncapped rAF) still steps down cleanly to the 0.30 floor
-(`state=fps`). The web build's on-screen debug overlay shows the live `Render Scale` / `Dynamic Res`
-lines and the bench stats include `dscale=…`.
+so the same monitor-agnostic calibration applies — with the demo preset at 0.375 the first `[DR]` line
+is still `scale=1.00`, calibration holds the 16.65 ms VSync cap (`state=hold backoff=10.0s`,
+`[BENCH] t=… dscale=1.00`, `SUMMARY … dscale=1.00`), with **0 `GPUValidationError` /
+0 SPIR-V→WGSL errors**; an explicit unreachable target (240 fps with an uncapped rAF) still steps down
+cleanly to the 0.30 floor (`state=fps`). The web build's on-screen debug overlay shows the live
+`Render Scale` / `Dynamic Res` lines and the bench stats include `dscale=…`.
 
 ### History reset
 
