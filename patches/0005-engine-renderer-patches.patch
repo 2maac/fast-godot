@@ -91868,10 +91868,10 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..f3176f95af9 100644
+index 60374910e21..818648c4993 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -133,6 +133,544 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
+@@ -133,6 +133,616 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
  	return result;
  }
  
@@ -91888,11 +91888,14 @@ index 60374910e21..f3176f95af9 100644
 +// always starts at that ceiling; the viewport's Resolution Scale is ignored while it is
 +// enabled. The automatic loop is a direct per-frame controller: the presented interval of
 +// the frame just drawn updates a one-pole running estimate (no polling window, no sample
-+// buffer) and the scale moves one 1 % rung per frame in the direction that estimate asks
-+// for — down while the FPS is below the VSync cap, up while it is above it. The one-pole
-+// filter is only there because the raw presented intervals of a 165 Hz display jitter by
-+// ~±10 % frame to frame (the average is exact); acting on single raw frames chatters the
-+// scale every frame. A hold band around the cap (DR_DIRECT_*_RATIO) absorbs the residual.
++// buffer). An estimate below the cap moves the scale down one 1 % rung per frame. VSync
++// cannot present faster than the cap, so spare headroom is not observable from the frame
++// rate: a scale that holds the cap probes one 1 % rung up per step, keeps the step when the
++// cap still holds over a short verification window and reverts it (with a growing back-off)
++// when any frame misses the cap. Consecutive kept steps climb at one rung per verification
++// window, so a scene that got lighter climbs quickly. The one-pole filter is only there
++// because the raw presented intervals of a 165 Hz display jitter by ~±10 % frame to frame
++// (the average is exact); acting on single raw frames chatters the scale every frame.
 +//
 +// The automatic target is the VSync interval. It is taken from the display refresh rate
 +// when the platform reports one (exact, and the only way to notice that a scene is over
@@ -91928,13 +91931,24 @@ index 60374910e21..f3176f95af9 100644
 +// A floor median this far over the cap means even the floor is over budget, so the scale
 +// goes straight to the floor instead of probing rungs that cannot hold the cap.
 +static const float DR_CAL_FLOOR_OVER_RATIO = 1.10f;
-+// Direct per-frame control: every presented interval feeds a one-pole running average (no
-+// polling window, no sample buffer) and the scale moves one 1 % rung per frame in the
-+// required direction. An estimate above the cap means "FPS below VSync" -> one rung down
-+// per frame; below the cap -> one rung up per frame; inside the hold band the scale holds.
++// Control loop: a computed jump, then a short measurement dwell, then the next decision. An
++// FPS below the cap jumps the scale straight to the value the pixel-count model predicts
++// (target = current * sqrt(cap / fps)); at the cap an up probe steps the scale up by a
++// slow-start amount (1,2,4,8 rungs), is verified over a short window and reverted with a
++// growing back-off when it breaks the cap. Big moves happen rarely and are computed, not
++// accumulated 1 % at a time.
 +static const float DR_FPS_FILTER = 0.12f; // one-pole weight (≈8-frame time constant)
-+static const float DR_DIRECT_DOWN_RATIO = 1.02f;
-+static const float DR_DIRECT_UP_RATIO = 0.98f;
++static const float DR_DOWN_RATIO = 1.08f; // an estimate above this = FPS clearly below the cap -> computed jump down
++static const float DR_UP_BREAK_RATIO = 1.01f; // an up probe that pushes the estimate above this is reverted
++static const float DR_UP_PROBE_RATIO = 1.02f; // an estimate at/below this = FPS at the cap
++static const int DR_DWELL_INITIAL = 10; // frames after entering control before the first move
++static const int DR_DOWN_SETTLE = 8; // frames after a down jump before re-measuring
++static const int DR_DOWN_JUMP_MAX = 20; // largest down jump per action (rungs)
++static const int DR_UP_VERIFY = 10; // frames an up probe must hold the cap
++static const int DR_UP_COOLDOWN = 8; // frames between kept up probes
++static const int DR_UP_STEP_MAX = 4; // largest up probe step (rungs)
++static const uint64_t DR_UP_BACKOFF_START_USEC = 500000;
++static const uint64_t DR_UP_BACKOFF_MAX_USEC = 4000000;
 +static const float DR_CONTROL_UNDER_RATIO = 0.90f; // far below the cap: pacing changed
 +static const int DR_CONTROL_UNDER_FRAMES = 120; // consecutive frames before re-learning
 +// A floor-probe mean this far below the reported display refresh period means the
@@ -92218,6 +92232,12 @@ index 60374910e21..f3176f95af9 100644
 +	p_viewport->dr_frame_ms = 0.0f;
 +	p_viewport->dr_fps_ms = 0.0f;
 +	p_viewport->dr_under_frames = 0;
++	p_viewport->dr_dwell_frames = DR_DWELL_INITIAL;
++	p_viewport->dr_up_probe_pending = false;
++	p_viewport->dr_up_probe_from_rung = p_viewport->dr_rung;
++	p_viewport->dr_up_step = 1;
++	p_viewport->dr_up_backoff_usec = 0;
++	p_viewport->dr_up_backoff_until_usec = 0;
 +
 +	if ((bool)GLOBAL_GET("rendering/scaling_3d/dynamic_resolution/debug")) {
 +		print_line(vformat("[DR] calibrate: mean_A=%.2fms mean_floor=%.2fms(mean) -> cap=%.2fms(%s) rung=%d scale=%.2f probes=%d refresh=%.2fms",
@@ -92230,14 +92250,20 @@ index 60374910e21..f3176f95af9 100644
 +
 +void RendererViewport::_dr_control_step(Viewport *p_viewport, float p_frame_ms) {
 +	p_viewport->dr_frame_ms = p_frame_ms;
++	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 +
 +	const float cap_ms = p_viewport->dr_cap_ms;
 +	if (cap_ms <= 0.0f) {
 +		return;
 +	}
++	if (p_frame_ms > cap_ms * 16.0f) {
++		// One-off stall (shader/asset latency, browser tab restore, level load): not a
++		// sustained load, so it must not move the scale (and must not poison the estimate).
++		return;
++	}
 +
-+	// One-pole running estimate of the presented interval (the direct FPS reading); no
-+	// polling window and no sample buffer, it updates on every frame.
++	// One-pole running estimate of the presented interval (the FPS reading). It only removes
++	// the ~±10 % frame-to-frame jitter of the display link; decisions use the estimate.
 +	if (p_viewport->dr_fps_ms <= 0.0f) {
 +		p_viewport->dr_fps_ms = p_frame_ms;
 +	} else {
@@ -92246,7 +92272,7 @@ index 60374910e21..f3176f95af9 100644
 +
 +	if (p_viewport->dr_fps_ms < cap_ms * DR_CONTROL_UNDER_RATIO) {
 +		// Far below the cap for a sustained run: the pacing changed (VSync off, refresh
-+		// mode change), so the cap must be re-learned instead of scaling up to the ceiling.
++		// mode change), so the cap must be re-learned instead of scaling any further.
 +		p_viewport->dr_under_frames++;
 +		if (p_viewport->dr_under_frames >= DR_CONTROL_UNDER_FRAMES) {
 +			_dr_start_calibration(p_viewport);
@@ -92255,21 +92281,65 @@ index 60374910e21..f3176f95af9 100644
 +	}
 +	p_viewport->dr_under_frames = 0;
 +
-+	if (p_viewport->dr_fps_ms > cap_ms * DR_DIRECT_DOWN_RATIO) {
-+		// The measured FPS is below the VSync cap: move the render scale down one 1 % rung
-+		// for the next frame (the floor clamps it).
-+		if (p_viewport->dr_rung > p_viewport->dr_rung_lo) {
-+			p_viewport->dr_rung--;
-+			_dr_apply_rung(p_viewport);
-+		}
-+	} else if (p_viewport->dr_fps_ms < cap_ms * DR_DIRECT_UP_RATIO) {
-+		// The measured FPS is above the VSync cap: move the scale up one 1 % rung (the
-+		// ceiling clamps it).
-+		if (p_viewport->dr_rung < p_viewport->dr_rung_hi) {
-+			p_viewport->dr_rung++;
-+			_dr_apply_rung(p_viewport);
-+		}
++	if (p_viewport->dr_dwell_frames > 0) {
++		// A jump just happened: let the render buffers and the FPS estimate settle before the
++		// next decision, so moves stay rare and each measurement is usable.
++		p_viewport->dr_dwell_frames--;
++		return;
 +	}
++
++	if (now < p_viewport->dr_up_backoff_until_usec) {
++		return; // a probe broke the cap: wait before the next attempt
++	}
++
++	// The previous up probe has been verified over its window: keep or revert it.
++	if (p_viewport->dr_up_probe_pending) {
++		p_viewport->dr_up_probe_pending = false;
++		if (p_viewport->dr_fps_ms > cap_ms * DR_UP_BREAK_RATIO) {
++			// It broke the cap: undo the whole step, halve it and back off (doubling) so the
++			// next attempt is smaller and rarer, and the landing is precise.
++			p_viewport->dr_rung = p_viewport->dr_up_probe_from_rung;
++			_dr_apply_rung(p_viewport);
++			p_viewport->dr_up_step = MAX(1, p_viewport->dr_up_step / 2);
++			p_viewport->dr_up_backoff_usec = p_viewport->dr_up_backoff_usec <= 0 ? DR_UP_BACKOFF_START_USEC : MIN(p_viewport->dr_up_backoff_usec * 2, DR_UP_BACKOFF_MAX_USEC);
++			p_viewport->dr_up_backoff_until_usec = now + p_viewport->dr_up_backoff_usec;
++			p_viewport->dr_dwell_frames = DR_DOWN_SETTLE;
++		} else {
++			// Kept: grow the probe step and continue the climb after a short cooldown.
++			p_viewport->dr_up_step = MIN(p_viewport->dr_up_step * 2, DR_UP_STEP_MAX);
++			p_viewport->dr_dwell_frames = DR_UP_COOLDOWN;
++		}
++		return;
++	}
++
++	if (p_viewport->dr_fps_ms > cap_ms * DR_DOWN_RATIO) {
++		// FPS below the VSync cap: compute the scale that should fit the cap directly (render
++		// cost scales with the pixel count, so scale_target = scale_current * sqrt(cap / fps))
++		// and jump there in one action, up to DR_DOWN_JUMP_MAX rungs. Repeating this after
++		// each dwell converges quickly and precisely instead of 1 % per frame.
++		const float clamp_ms = MIN(p_viewport->dr_fps_ms, cap_ms * 8.0f);
++		const float current_scale = _dr_rung_scale(p_viewport->dr_rung);
++		const float target_scale = current_scale * sqrtf(cap_ms / clamp_ms);
++		const int target_rung = CLAMP(_dr_scale_to_rung(target_scale), p_viewport->dr_rung_lo, p_viewport->dr_rung_hi);
++		const int steps = CLAMP(p_viewport->dr_rung - target_rung, 1, DR_DOWN_JUMP_MAX);
++		p_viewport->dr_rung = MAX(p_viewport->dr_rung - steps, p_viewport->dr_rung_lo);
++		_dr_apply_rung(p_viewport);
++		p_viewport->dr_up_step = 1;
++		// Keep the probe back-off: a down jump caused by a probe that pushed the FPS just
++		// past the threshold must not immediately restart the probe cycle, otherwise the
++		// scale oscillates around the optimum instead of settling (rare, precise moves).
++		p_viewport->dr_dwell_frames = DR_DOWN_SETTLE;
++	} else if (p_viewport->dr_fps_ms <= cap_ms * DR_UP_PROBE_RATIO && p_viewport->dr_rung < p_viewport->dr_rung_hi) {
++		// FPS at the cap. VSync never presents faster than the cap, so headroom can only be
++		// discovered by probing up: step by the current slow-start amount and verify it.
++		p_viewport->dr_up_probe_from_rung = p_viewport->dr_rung;
++		p_viewport->dr_rung = MIN(p_viewport->dr_rung + p_viewport->dr_up_step, p_viewport->dr_rung_hi);
++		_dr_apply_rung(p_viewport);
++		p_viewport->dr_up_probe_pending = true;
++		p_viewport->dr_dwell_frames = DR_UP_VERIFY;
++	}
++	// else: hold band (up-probe limit..down limit) — no action, this is what keeps
++	// VSync/compositor jitter from moving the scale at all.
 +}
 +
 +void RendererViewport::_dr_debug_print(Viewport *p_viewport, bool p_force) {
@@ -92282,11 +92352,13 @@ index 60374910e21..f3176f95af9 100644
 +	}
 +	p_viewport->dr_debug_frames = 0;
 +	p_viewport->dr_last_debug_usec = OS::get_singleton()->get_ticks_usec();
-+	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f cap=%.2fms(%s) frame=%.2fms fps_ms=%.2fms under=%d state=%s refresh=%.2fms",
++	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f cap=%.2fms(%s) frame=%.2fms fps_ms=%.2fms under=%d probe=%d step=%d upbackoff=%.1fs state=%s refresh=%.2fms",
 +			(int)p_viewport->self.get_id(), p_viewport->scaling_3d_scale, p_viewport->dr_rung,
 +			_dr_rung_scale(p_viewport->dr_rung_hi), _dr_rung_scale(p_viewport->dr_rung_lo),
 +			p_viewport->dr_cap_ms, p_viewport->dr_cap_from_refresh ? "display" : "measured",
 +			p_viewport->dr_frame_ms, p_viewport->dr_fps_ms, p_viewport->dr_under_frames,
++			p_viewport->dr_up_probe_pending ? 1 : 0, p_viewport->dr_up_step,
++			double(p_viewport->dr_up_backoff_usec) / 1000000.0,
 +			_dr_state_name(p_viewport->dr_state), p_viewport->dr_refresh_ms));
 +}
 +
@@ -92416,7 +92488,7 @@ index 60374910e21..f3176f95af9 100644
  void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  	if (p_viewport->render_buffers.is_valid()) {
  		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
-@@ -156,18 +694,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +766,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
  				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
@@ -92460,7 +92532,7 @@ index 60374910e21..f3176f95af9 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
-@@ -230,7 +790,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -230,7 +862,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
  				// Temporal upscalers can't be used with TAA.
  				// Turn it off and prefer using the temporal upscaler.
@@ -92469,7 +92541,7 @@ index 60374910e21..f3176f95af9 100644
  				use_taa = false;
  			}
  
-@@ -253,6 +813,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -253,6 +885,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -92477,7 +92549,7 @@ index 60374910e21..f3176f95af9 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -314,6 +875,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -314,6 +947,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  
  void RendererViewport::_draw_3d(Viewport *p_viewport) {
  #ifndef _3D_DISABLED
@@ -92486,7 +92558,7 @@ index 60374910e21..f3176f95af9 100644
  	RENDER_TIMESTAMP("> Render 3D Scene");
  
  	if (p_viewport->use_occlusion_culling) {
-@@ -1059,6 +1622,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1059,6 +1694,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -92497,7 +92569,7 @@ index 60374910e21..f3176f95af9 100644
  		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
-@@ -1082,6 +1649,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1082,6 +1721,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  	}
  
  	_configure_3d_render_buffers(viewport);
@@ -92509,7 +92581,7 @@ index 60374910e21..f3176f95af9 100644
  }
  
  void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
-@@ -1108,10 +1680,67 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
+@@ -1108,10 +1752,67 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
  	_configure_3d_render_buffers(viewport);
  }
  
@@ -92577,7 +92649,7 @@ index 60374910e21..f3176f95af9 100644
  	// Clamp to reasonable values that are actually useful.
  	// Values above 2.0 don't serve a practical purpose since the viewport
  	// isn't displayed with mipmaps.
-@@ -1141,6 +1770,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
+@@ -1141,6 +1842,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
  		RSG::texture_storage->render_target_set_size(p_viewport->render_target, p_width, p_height, p_view_count);
  		_configure_3d_render_buffers(p_viewport);
  
@@ -92589,7 +92661,7 @@ index 60374910e21..f3176f95af9 100644
  		p_viewport->occlusion_buffer_dirty = true;
  	}
  }
-@@ -1244,6 +1878,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
+@@ -1244,6 +1950,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
  	return viewport->update_mode;
  }
  
@@ -92606,10 +92678,10 @@ index 60374910e21..f3176f95af9 100644
  	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL_V(viewport, RID());
 diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
-index 2c70de5eb89..65b1b4cf9fb 100644
+index 2c70de5eb89..12decfd6ce0 100644
 --- a/servers/rendering/renderer_viewport.h
 +++ b/servers/rendering/renderer_viewport.h
-@@ -57,6 +57,75 @@ public:
+@@ -57,6 +57,82 @@ public:
  
  		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  		float scaling_3d_scale = 1.0;
@@ -92633,9 +92705,9 @@ index 2c70de5eb89..65b1b4cf9fb 100644
 +		// at that ceiling; the viewport's Resolution Scale is ignored (owner request).
 +		// Automatic target: the VSync period from the display refresh rate when the
 +		// platform reports it, otherwise the calibrated floor-probe mean (behavioural).
-+		// The loop is a direct per-frame controller: over-budget frames drive the scale
-+		// straight to the calculated value, at-cap frames probe upward for headroom, so
-+		// the scale settles just below the point where VSync breaks.
++		// The loop jumps to the calculated scale when over budget and probes one slow-start
++		// step up while the cap holds, verifying each probe and backing off when it breaks,
++		// so it settles just below the point where VSync breaks with few, precise moves.
 +		float dr_cap_ms = 0.0f; // 0 = cap unknown / not calibrated
 +		// The VSync interval of the display the viewport is on, when the platform
 +		// reports it (0 = unknown). The auto target prefers it over the calibrated
@@ -92663,15 +92735,22 @@ index 2c70de5eb89..65b1b4cf9fb 100644
 +		int dr_meas_skip_frames = 0;
 +		int dr_meas_count = 0;
 +		float dr_meas_samples[60];
-+		// Direct per-frame control loop (automatic target). The presented interval of the
-+		// frame just drawn is the FPS reading used as-is (no polling window, no average):
-+		// below the VSync cap -> one 1 % rung down for the next frame; above it -> one 1 %
-+		// rung up. A narrow hold band around the cap absorbs VSync/compositor jitter.
-+		float dr_frame_ms = 0.0f; // latest presented interval (the direct FPS reading)
++		// Jump-based control loop (automatic target). Every frame updates a one-pole FPS
++		// estimate; a decision is taken only after a short dwell: an FPS below the cap jumps
++		// the scale straight to the computed value (pixel-count model), and at the cap a
++		// slow-start up probe (1,2,4,8 rungs) is verified and kept or reverted with a growing
++		// back-off. Large jumps stay rare and precise instead of changing 1 % every frame.
++		float dr_frame_ms = 0.0f; // latest presented interval (the FPS reading)
 +		float dr_fps_ms = 0.0f; // one-pole running estimate of the presented interval
 +		uint64_t dr_reconfig_usec = 0; // cost of the last 3D render-buffer reconfiguration
 +		bool dr_reconfig_pending = false; // subtract dr_reconfig_usec from the next FPS reading
 +		int dr_under_frames = 0; // consecutive frames far below the cap (pacing changed)
++		int dr_dwell_frames = 0; // frames to wait before the next decision
++		bool dr_up_probe_pending = false; // an up probe is in its verification window
++		int dr_up_probe_from_rung = 51; // rung to revert to if the probe breaks the cap
++		int dr_up_step = 1; // current up-probe step in rungs (doubles on success, halves on failure)
++		uint64_t dr_up_backoff_usec = 0; // back-off after a probe broke the cap
++		uint64_t dr_up_backoff_until_usec = 0;
 +		int dr_over_frames = 0; // explicit FPS mode: consecutive over-budget frames
 +		uint64_t dr_last_usec = 0;
 +		bool dr_has_last = false;
@@ -92685,7 +92764,7 @@ index 2c70de5eb89..65b1b4cf9fb 100644
  		float fsr_sharpness = 0.2f;
  		float texture_mipmap_bias = 0.0f;
  		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
-@@ -208,6 +277,20 @@ private:
+@@ -208,6 +284,20 @@ private:
  	bool _viewport_requires_motion_vectors(Viewport *p_viewport);
  	void _viewport_set_force_motion_vectors(Viewport *p_viewport, bool p_force_motion_vectors);
  	void _configure_3d_render_buffers(Viewport *p_viewport);
@@ -92706,7 +92785,7 @@ index 2c70de5eb89..65b1b4cf9fb 100644
  	void _draw_3d(Viewport *p_viewport);
  	void _draw_viewport(Viewport *p_viewport);
  	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
-@@ -238,6 +321,11 @@ public:
+@@ -238,6 +328,11 @@ public:
  	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
  	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
  
