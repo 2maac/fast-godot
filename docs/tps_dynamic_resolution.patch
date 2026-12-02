@@ -1,14 +1,15 @@
---- a/menu/settings.gd	2026-12-02 17:37:59
-+++ b/menu/settings.gd	2026-12-02 17:37:59
-@@ -24,6 +24,7 @@
+--- a/menu/settings.gd	2026-12-02 18:42:45
++++ b/menu/settings.gd	2026-12-02 18:42:45
+@@ -24,6 +24,8 @@
  		max_fps = 0,
  		resolution_scale = 0.375,  # 3D render 1920x1080 from 5120x2880 (web perf)
  		scale_filter = Viewport.SCALING_3D_MODE_BILINEAR,
 +		dynamic_resolution = false,  # Fast Godot engine dynamic resolution (MABA internal scale)
++		dynamic_resolution_min_scale = 0.30,  # lowest internal render scale dynamic resolution may use
  	},
  	rendering = {
  		taa = false,
-@@ -69,6 +70,25 @@
+@@ -69,6 +71,33 @@
  	return RenderingServer.get_current_rendering_driver_name() == "webgpu"
  
  
@@ -20,6 +21,14 @@
 +		if prop.name == "dynamic_resolution_enabled":
 +			return true
 +	return false
++
++
++# Current effective MABA internal render scale (the engine getter is absent on older
++# builds, where the row is hidden anyway).
++func dynamic_resolution_current_scale(window: Window) -> float:
++	if window.has_method("get_dynamic_resolution_scale"):
++		return float(window.call("get_dynamic_resolution_scale"))
++	return float(window.scaling_3d_scale)
 +
 +
 +# Target frame rate used by dynamic resolution: the demo's FPS Limit when set, else the
@@ -34,7 +43,7 @@
  # SDFGI/VoxelGI are selectable on every driver, including the WebGPU web build.
  # (The former LightmapGI-only web fallback was removed after the WebGPU SDFGI
  # parity work; see the Fast Godot docs/GI_PARITY.md in the engine repo.)
-@@ -114,6 +134,16 @@
+@@ -114,6 +143,18 @@
  	Engine.max_fps = Settings.config_file.get_value("video", "max_fps")
  	window.scaling_3d_scale = Settings.config_file.get_value("video", "resolution_scale")
  	window.scaling_3d_mode = Settings.config_file.get_value("video", "scale_filter")
@@ -44,16 +53,18 @@
 +		var dyn := bool(Settings.config_file.get_value("video", "dynamic_resolution"))
 +		window.set("dynamic_resolution_enabled", dyn)
 +		window.set("dynamic_resolution_target_fps", dynamic_resolution_target_fps())
-+		window.set("dynamic_resolution_min_scale", float(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/min_scale", 0.35)))
++		window.set("dynamic_resolution_min_scale", float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale")))
 +		window.set("dynamic_resolution_max_scale", float(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/max_scale", 1.0)))
-+		print("[TPS] dynamic resolution: enabled=%s target=%d fps scale_filter=%d" % [
-+			dyn, dynamic_resolution_target_fps(), window.scaling_3d_mode])
++		print("[TPS] dynamic resolution: enabled=%s target=%d fps min_scale=%.2f scale=%.2f filter=%d" % [
++			dyn, dynamic_resolution_target_fps(),
++			float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale")),
++			dynamic_resolution_current_scale(window), window.scaling_3d_mode])
  
  	window.use_taa = Settings.config_file.get_value("rendering", "taa")
  	window.msaa_3d = Settings.config_file.get_value("rendering", "msaa")
---- a/menu/menu.gd	2026-12-02 17:37:59
-+++ b/menu/menu.gd	2026-12-02 17:37:59
-@@ -64,6 +64,11 @@
+--- a/menu/menu.gd	2026-12-02 18:42:45
++++ b/menu/menu.gd	2026-12-02 18:42:45
+@@ -64,6 +64,16 @@
  @onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
  @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
  
@@ -61,20 +72,26 @@
 +@onready var dynamic_resolution_disabled: Button = dynamic_resolution_menu.get_node(^"Disabled")
 +@onready var dynamic_resolution_enabled: Button = dynamic_resolution_menu.get_node(^"Enabled")
 +@onready var dynamic_resolution_status: Label = dynamic_resolution_menu.get_node(^"Status")
++@onready var dynamic_min_scale_menu: HBoxContainer = settings_menu.get_node(^"DynamicMinScale")
++@onready var dynamic_min_scale_030: Button = dynamic_min_scale_menu.get_node(^"Min030")
++@onready var dynamic_min_scale_050: Button = dynamic_min_scale_menu.get_node(^"Min050")
++@onready var dynamic_min_scale_070: Button = dynamic_min_scale_menu.get_node(^"Min070")
++@onready var dynamic_min_scale_100: Button = dynamic_min_scale_menu.get_node(^"Min100")
 +
  @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
  @onready var taa_disabled: Button = taa_menu.get_node(^"Disabled")
  @onready var taa_enabled: Button = taa_menu.get_node(^"Enabled")
-@@ -179,7 +184,7 @@
+@@ -179,7 +189,8 @@
  	for menu in [
  		display_mode_menu, vsync_menu, max_fps_menu, resolution_scale_menu, scale_filter_menu,
  		taa_menu, msaa_menu, fxaa_menu, shadow_mapping_menu, gi_type_menu, gi_quality_menu,
 -		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu,
 +		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu, dynamic_resolution_menu,
++		dynamic_min_scale_menu,
  	]:
  		_make_button_group(menu)
  
-@@ -305,6 +310,12 @@
+@@ -305,6 +316,13 @@
  		# and pressing Apply re-saved it - the setting never stuck.
  		scale_filter_bilinear.button_pressed = true
  
@@ -82,15 +99,30 @@
 +		dynamic_resolution_disabled.button_pressed = true
 +	else:
 +		dynamic_resolution_enabled.button_pressed = true
++	_update_dynamic_min_scale_buttons()
 +	_update_dynamic_resolution_status()
 +
  	if Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
  		gi_lightmapgi.button_pressed = true
  	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.VOXEL_GI:
-@@ -368,6 +379,24 @@
+@@ -366,6 +384,40 @@
+ 		volumetric_fog_disabled.button_pressed = true
+ 	else:
  		volumetric_fog_enabled.button_pressed = true
- 
- 
++
++
++func _update_dynamic_min_scale_buttons() -> void:
++	var min_scale := float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale"))
++	if min_scale <= 0.40:
++		dynamic_min_scale_030.button_pressed = true
++	elif min_scale <= 0.60:
++		dynamic_min_scale_050.button_pressed = true
++	elif min_scale <= 0.85:
++		dynamic_min_scale_070.button_pressed = true
++	else:
++		dynamic_min_scale_100.button_pressed = true
++
++
 +func _update_dynamic_resolution_status() -> void:
 +	if dynamic_resolution_status == null:
 +		return
@@ -105,14 +137,16 @@
 +		dynamic_resolution_status.text = "Inactive: requires the MABA 3 filter"
 +		dynamic_resolution_status.modulate = Color(1.0, 0.7, 0.35)
 +	else:
-+		dynamic_resolution_status.text = "Active (target %d fps)" % Settings.dynamic_resolution_target_fps()
++		var target := Settings.dynamic_resolution_target_fps()
++		dynamic_resolution_status.text = "Active (target %s, scale %.2f, min %.2f)" % [
++			("%d fps" % target) if target > 0 else "VSync cap",
++			Settings.dynamic_resolution_current_scale(get_window()),
++			float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale"))]
 +		dynamic_resolution_status.modulate = Color(0.5, 1.0, 0.5)
-+
-+
- func _on_quit_pressed() -> void:
- 	get_tree().quit()
  
-@@ -438,6 +467,14 @@
+ 
+ func _on_quit_pressed() -> void:
+@@ -438,6 +490,22 @@
  	elif scale_filter_metalfx_temporal.button_pressed:
  		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_TEMPORAL)
  
@@ -123,13 +157,21 @@
 +		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_MABA)
 +		scale_filter_maba3.button_pressed = true
 +	Settings.config_file.set_value("video", "dynamic_resolution", dynamic_requested)
++	if dynamic_min_scale_030.button_pressed:
++		Settings.config_file.set_value("video", "dynamic_resolution_min_scale", 0.30)
++	elif dynamic_min_scale_050.button_pressed:
++		Settings.config_file.set_value("video", "dynamic_resolution_min_scale", 0.50)
++	elif dynamic_min_scale_070.button_pressed:
++		Settings.config_file.set_value("video", "dynamic_resolution_min_scale", 0.70)
++	else:
++		Settings.config_file.set_value("video", "dynamic_resolution_min_scale", 1.00)
 +
  	if gi_lightmapgi.button_pressed:
  		Settings.config_file.set_value("rendering", "gi_type", Settings.GIType.LIGHTMAP_GI)
  	elif gi_voxelgi.button_pressed:
---- a/menu/menu.tscn	2026-12-02 17:37:59
-+++ b/menu/menu.tscn	2026-12-02 17:37:59
-@@ -507,7 +507,35 @@
+--- a/menu/menu.tscn	2026-12-02 18:42:45
++++ b/menu/menu.tscn	2026-12-02 18:42:45
+@@ -507,8 +507,73 @@
  text = "MetalFX Temporal"
  
  [node name="HSeparator2" type="HSeparator" parent="UI/Settings" unique_id=1473408298]
@@ -157,30 +199,65 @@
 +size_flags_horizontal = 3
 +toggle_mode = true
 +text = "Enabled"
-+
+ 
 +[node name="Status" type="Label" parent="UI/Settings/DynamicResolution" unique_id=1712345682]
 +layout_mode = 2
 +size_flags_horizontal = 3
 +text = ""
- 
++
++[node name="DynamicMinScale" type="HBoxContainer" parent="UI/Settings" unique_id=1712345683]
++layout_mode = 2
++theme_override_constants/separation = 8
++
++[node name="Label" type="Label" parent="UI/Settings/DynamicMinScale" unique_id=1712345684]
++custom_minimum_size = Vector2(400, 0)
++layout_mode = 2
++text = "Dynamic Min Scale:"
++
++[node name="Min030" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345685]
++modulate = Color(0.376471, 1, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.30"
++
++[node name="Min050" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345686]
++modulate = Color(1, 1, 0.313726, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.50"
++
++[node name="Min070" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345687]
++modulate = Color(1, 0.627451, 0.25098, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.70"
++
++[node name="Min100" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345688]
++modulate = Color(1, 0.376471, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "1.00"
++
  [node name="TAA" type="HBoxContainer" parent="UI/Settings" unique_id=656494943]
  layout_mode = 2
---- a/project.godot	2026-12-02 17:37:59
-+++ b/project.godot	2026-12-02 17:37:59
-@@ -767,6 +767,11 @@
+ theme_override_constants/separation = 8
+--- a/project.godot	2026-12-02 18:42:45
++++ b/project.godot	2026-12-02 18:42:45
+@@ -767,6 +767,8 @@
  textures/default_filters/anisotropic_filtering_level=4
  anti_aliasing/quality/use_debanding=true
  scaling_3d/scale=0.375
-+scaling_3d/dynamic_resolution/enabled=false
-+scaling_3d/dynamic_resolution/target_fps=0
-+scaling_3d/dynamic_resolution/min_scale=0.35
-+scaling_3d/dynamic_resolution/max_scale=1.0
++scaling_3d/dynamic_resolution/min_scale=0.3
 +scaling_3d/dynamic_resolution/debug=true
  textures/decals/filter=1
  textures/light_projectors/filter=1
  anti_aliasing/quality/screen_space_aa=1
---- a/bench/autobench.gd	2026-12-02 17:37:59
-+++ b/bench/autobench.gd	2026-12-02 17:37:59
+--- a/bench/autobench.gd	2026-12-02 18:42:45
++++ b/bench/autobench.gd	2026-12-02 18:42:45
 @@ -19,6 +19,10 @@
  ##   settle=<seconds>         settle time after each phase switch (1.5)
  ##   duration=<seconds>       measurement window per phase (8)
@@ -192,7 +269,7 @@
  ##   quit=<0|1>               quit after measuring (default: 1 native, 0 web)
  ##
  ## Output: per-phase one [BENCH] window line per second while measuring, then a
-@@ -358,6 +362,25 @@
+@@ -358,6 +362,27 @@
  		cfg.set_value("rendering", "fxaa", int(_opts["fxaa"]))
  	if _opts.has("gi"):
  		cfg.set_value("rendering", "gi_type", int(_opts["gi"]))
@@ -205,6 +282,8 @@
 +			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/target_fps", int(str(_opts["drtarget"])))
 +		if _opts.has("drmin"):
 +			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/min_scale", float(str(_opts["drmin"])))
++			# The demo applies its saved config value, so write that too.
++			cfg.set_value("video", "dynamic_resolution_min_scale", float(str(_opts["drmin"])))
 +		if _opts.has("drmax"):
 +			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/max_scale", float(str(_opts["drmax"])))
 +		if _opts.get("drdebug", "1") != "0":

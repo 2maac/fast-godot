@@ -101,60 +101,97 @@ reference project's measured default (their UI 0.5 × 0.12). Raising sharpness t
 
 ### Dynamic resolution (auto)
 
-The engine ports the upstream **dynamic-resolution controller** ("Auto" mode,
-`Maba3Controller` / `MabaDynamic`, Apache-2.0 Copyright 2026 MABA Studios) as a first-class
-Viewport feature, so the MABA internal render scale can follow a frame-time target instead of a
-fixed preset. It is **off by default**.
+The engine implements the upstream MABA **dynamic-resolution governor** as a first-class
+`Viewport` feature: when the measured frame time misses the target, the MABA internal render scale
+steps **down** along the upstream rung ladder, and it **holds** as soon as the target (frame limiter
+or VSync) is met. This is the upstream `Maba3Controller` / `MabaDynamic` step-down logic
+(Apache-2.0, Copyright 2026 MABA Studios) with the upstream probe-up/auto-quality part deliberately
+removed by product decision: the feature is a **downscale-only performance governor**, it never
+raises the resolution above the user's Resolution Scale. It is **off by default**.
 
 **Settings / API**
 
 | surface | value |
 |---|---|
 | `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
-| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = `min(display refresh, Engine.max_fps)`, fallback 60 |
-| `rendering/scaling_3d/dynamic_resolution/min_scale` / `max_scale` | float, defaults `0.35` / `1.0` (render-scale bounds) |
+| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = hold the VSync cap discovered behaviourally (monitor agnostic; an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
+| `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the floor, reachable down to the ladder floor **0.30** (values below 0.30 clamp) |
+| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` (upper bound in addition to the anchor) |
 | `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
 | `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` | per-viewport properties (initialised from the project settings) |
 | `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
+| `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()` | read the **current adapted** render scale (the `scaling_3d_scale` property keeps the user's anchor value) |
 
-**Algorithm** (ported verbatim from the upstream controller): a render-scale *rung* ladder from
-0.35 (rung −15) to 1.00 (rung 51); the rung starts at the viewport's current `scaling_3d_scale`.
-Frame time is smoothed (`avg += (dt - avg) * 0.1`); above `target * 1.02` for **20** consecutive
-frames the rung steps down (a failed step-up returns to its starting rung in one step and doubles
-the re-probe wait, capped at 3600 frames); a reachable target accumulates good frames, and after
-180 good frames (or the doubled back-off) the controller probes up one rung or several predicted
-to stay within 90 % of the frame budget (up to 16 rungs), then must prove itself for 300 frames.
-The scheduler resets its measurement on enable/mode/scale-range/viewport-size changes.
+**Behaviour** (monitor agnostic)
 
-**MABA interaction.** Each scale step reconfigures the 3D render buffers (new internal size), but
-the MABA temporal history lives at output resolution: `MABAEffect` reclaims its context across
-the scale-only reconfigure (`_ensure_targets` keeps the history when the target size is unchanged)
-so temporal accumulation is **not** reset by a dynamic-resolution step (verified: `first_frame=0`
-after every step). Dynamic resolution requires the MABA temporal scaling mode
-(`Viewport.scaling_3d_mode = 6`); on any other scaling mode it logs one warning and stays inert.
+* **Ceiling = the user's Resolution Scale.** When dynamic resolution is enabled the current
+  `Viewport.scaling_3d_scale` is stored as the *anchor*; the controller only moves below it. Picking
+  a new Resolution Scale while it is enabled moves the ceiling; internal steps never ratchet it down.
+* **Explicit target (FPS limit > 0).** The target is the FPS limit. The smoothed frame time
+  (0.1 EMA) above `target * 1.02` for **20** consecutive frames steps the scale down one rung; otherwise
+  it holds. No step-up, no probing.
+* **Auto (FPS limit 0, VSync enabled).** There is no monitor/refresh-rate query at all. The governor
+  **searches for the VSync cap behaviourally**: it steps the internal scale down and keeps going
+  while that increases the presented frame rate; as soon as an extra step no longer improves the
+  presented rate it restores the rung that achieved it and **holds there** — that plateau *is* the
+  monitor's VSync rate, whatever it is (60/120/144/165 Hz), and on the web it is simply the browser's
+  rAF pacing. In steady state it is silent (no scale changes). If the frame time later exceeds the
+  learned cap by 2 % for 20 frames (heavier load) it searches again; if the presented rate stays
+  10 % below the cap it re-learns (e.g. VSync switched off or a different display).
+* **Auto (FPS limit 0, VSync disabled).** There is no pacing to target, so it holds the anchor and
+  stays inert (an active `Engine.max_fps` is used as an explicit target instead).
+* **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
+  −20) … 1.00 (rung 51). At the floor it stops.
+* **MABA interaction.** Each step reconfigures the 3D render buffers (new internal size), but the
+  MABA temporal history lives at output resolution: `MABAEffect` reclaims its context across the
+  scale-only reconfigure (`_ensure_targets` keeps the history when the target size is unchanged) so
+  temporal accumulation is **not** reset by a step (verified `first_frame=0` on every step).
+  Dynamic resolution requires the MABA temporal scaling mode (`Viewport.scaling_3d_mode = 6`); on
+  any other mode it logs one warning and stays inert.
+* **Debug** (`.../debug=true`):
+  `[DR] vp=… scale=… rung=… state=search|hold cap=…ms anchor=… lo=… hi=… avg=…ms` (a line on every
+  rung change and every ~60 frames).
 
-**TPS demo.** The demo's Settings screen has a **Dynamic Resolution: Disabled / Enabled** row
-(persisted as `video/dynamic_resolution`, target FPS taken from the FPS Limit when set, else the
-project setting; enabling it selects the MABA 3 filter automatically; a status label shows
-`Active (target N fps)` / `Inactive: requires the MABA 3 filter`). Apply patch:
-[`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch). The TPS `project.godot` ships the
-five `scaling_3d/dynamic_resolution/*` defaults.
+**TPS demo.** Settings screen rows:
 
-**Measured** (native Metal, M5, TPS demo, VSync off, `--bench-dr=1`):
+* **Dynamic Resolution: Disabled / Enabled** — persisted as `video/dynamic_resolution`; enabling it
+  selects the MABA 3 filter automatically; status label shows
+  `Active (target <N fps | VSync cap>, scale X.XX, min Y.YY)` or
+  `Inactive: requires the MABA 3 filter`.
+* **Dynamic Min Scale: 0.30 / 0.50 / 0.70 / 1.00** — persisted as
+  `video/dynamic_resolution_min_scale` (the TPS project ships **0.30**).
 
-| scenario | target | result |
-|---|---|---|
-| 3840x2160 window, MABA scale 1.0 | 60 fps | holds scale 1.00 (avg ≈15.7 ms), 63.5 fps — no down-scaling needed |
-| 3840x2160 window, MABA scale 1.0 | 120 fps | steps down 1.00 → 0.35 (floor; 4K output-res fixed cost makes 8.33 ms unreachable), 68.3 → 76.1 fps |
-| 1280x720 window, MABA 0.375 | 120 fps | steps **up** 0.375 → 1.00 (multi-rung probes), 207 fps — auto-quality in the headroom case |
-| any | — | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA mode warns once and stays inert |
+Patch: [`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch); screenshot:
+[`tps_dynamic_resolution.png`](tps_dynamic_resolution.png). The demo's `project.godot` ships the
+five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`, `min_scale=0.3`,
+`max_scale=1.0`, `debug=true`), and the bench autoload accepts
+`--bench-dr=1 --bench-drtarget=<fps> --bench-drmin=<floor> --bench-drdebug=1` (web:
+`?bench=1&phases=1.0:6&dr=1&drtarget=…`).
 
-WebGPU (Chrome 158 headless/Dawn-Metal, refreshed TPS site, 1280x720, MABA scale 1.0, uncapped,
-VSync off): no dynamic resolution 171.3 fps; DR target 120 fps holds/probes at scale 1.00 (avg
-4.9-5.2 ms against an 8.33 ms target, 24 `[DR]` traces) at 174.3 fps; DR target 240 fps steps the
-scale down (target unreachable) with 65 `[DR]` traces and 65 history-preserving context reclaims at
-176.1 fps; **0 GPU-validation / 0 SPIR-V→WGSL errors** in every run. Screenshot of the shipped web
-Settings row: [`tps_dynamic_resolution.png`](tps_dynamic_resolution.png).
+**Measured** (native Metal, M5, VSync 165 Hz, TPS demo + MABA parity scene; `--bench-dr=1 --bench-drmin=0.30`):
+
+| scenario | result |
+|---|---|
+| 2560x1440 MABA 1.0, VSync on, auto | floor probe shows the scene is already VSync-bound (`median_A ≈ floor ≈ 6.06 ms`) → restores the anchor 1.00 and **holds** at the cap; no scale changes in long runs |
+| 1280x720 MABA 0.375, VSync on, auto | floor probe finds no improvement → restores the anchor 0.38, holds (164.9 fps measured in the TPS bench) |
+| 3840x2160 MABA 1.0 (too heavy for 165 Hz at native / 4K output-bound), VSync on, auto | calibration probes the floor, then binary-searches up: holds at the highest scale that fits the calibrated cap (e.g. `rung=-7 scale=0.43 cap=8.67 ms` — the 4K output-res fixed cost means the monitor cap itself is unreachable, so it holds at the best achievable point instead of walking to the floor) |
+| explicit target 60 fps at a light scene | no calibration; `state=fps`, holds the anchor immediately (target met) |
+| VSync OFF + auto | inert: `state=no-target`, anchor held (there is no pacing to target) |
+| VSync OFF + explicit unreachable target | `state=fps`, floors at 0.30 and stops |
+| any | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA warns once and stays inert; disabled → no `[DR]` lines/behaviour change |
+
+The auto (VSync) mode is **monitor agnostic**: it never queries/estimates the display refresh rate. On
+enable (and on resize, target/range/anchor changes, or when the learned cap is missed for a while) it
+runs one calibration: a short floor probe to learn the achievable presented interval, then a bounded
+binary search for the highest internal scale that still holds it, and it **holds** there. A floor dip
+of a few frames is visible once per calibration; afterwards the scale is stable (no probing loop).
+
+WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site): the browser's rAF is VSync-locked,
+so the same monitor-agnostic calibration applies — in the headless 60 Hz rAF the floor probe shows no
+improvement (`median_A ≈ floor ≈ 16.4 ms`), the controller restores the anchor and **holds**
+(`[DR] … cap=16.43ms state=hold`, stable for the whole run, 10 traces, `fps=56.3` reported by the
+bench), with **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**; an explicit unreachable target (240 fps
+with an uncapped rAF) still steps down cleanly to the 0.30 floor (`state=fps`, 76 traces, 174.2 fps).
 
 ### History reset
 

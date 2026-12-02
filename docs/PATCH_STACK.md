@@ -695,33 +695,41 @@ layer with its `patches/layers/*.files` list reproduces all 8 patches
 `/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
 differences).
 
-## 2026-12-02: MABA 3 dynamic resolution (auto) ported as an engine feature
+## 2026-12-02: MABA 3 dynamic resolution ported as an engine feature (monitor-agnostic governor)
 
 The upstream MABA Upscaler 3 dynamic-resolution controller (`Maba3Controller` /
-`MabaDynamic`, Apache-2.0, Copyright 2026 MABA Studios) is now part of the engine: an
-**engine-level frame-time feedback controller** adjusts the MABA internal render scale along the
-upstream rung ladder (0.35..1.00) with its hysteresis/probe/back-off logic, instead of a fixed
-`rendering/scaling_3d/scale`. Off by default; opt-in per project or viewport.
+`MabaDynamic`, Apache-2.0, Copyright 2026 MABA Studios) is now part of the engine as an
+**engine-level, monitor-agnostic, downscale-only performance governor**: it lowers the MABA internal
+render scale when the frame time misses its target and **holds** once the target is met — it never
+raises the scale above the user's Resolution Scale (the anchor/ceiling), never probes up, and never
+queries or estimates the display refresh rate. With an explicit FPS limit it targets that rate; with
+the FPS limit at 0 it **searches for the VSync cap behaviourally** (lower the scale while the
+presented frame rate improves; when a step no longer improves it, restore that rung and hold), which
+works the same on any monitor and on the browser's rAF pacing. The scale can drop to the configured
+floor, down to the ladder floor **0.30** (ladder 0.30..1.00). Off by default; opt-in per project or
+viewport.
 
-Changes (all `0005`):
+Changes (all `0005`; the 3 layer paths added for this feature were already registered in the
+previous turn):
 
 - new ProjectSettings `rendering/scaling_3d/dynamic_resolution/{enabled,target_fps,min_scale,max_scale,debug}`;
-- `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` properties and
-  the matching `RenderingServer.viewport_set_dynamic_resolution_*` API (`rendering_server{,_default}.{h,cpp}`,
-  `scene/main/viewport.{h,cpp}`, docs XML);
-- the controller in `servers/rendering/renderer_viewport.{h,cpp}` (ported constants and step logic,
-  ~60-frame `[DR]` debug lines, target resolution as explicit fps or `min(display refresh, max_fps)`);
+- `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` properties,
+  the matching `RenderingServer.viewport_set_dynamic_resolution_*` setters and the readback
+  `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()`
+  (`rendering_server{,_default}.{h,cpp}`, `scene/main/viewport.{h,cpp}`, docs XML);
+- the governor in `servers/rendering/renderer_viewport.{h,cpp}`: anchor/ceiling = the user's
+  `scaling_3d_scale`; explicit-target mode (one rung down after 20 consecutive over-budget frames,
+  hold otherwise); auto mode = behavioural VSync-cap search with hold/re-search hysteresis;
+  `[DR]` debug lines with `state/cap/anchor/lo/hi/avg`;
 - `servers/rendering/renderer_rd/effects/maba.{h,cpp}` + `render_forward_clustered.{h,cpp}`:
-  a scale-only render-buffer reconfigure (dynamic resolution step) now reclaims the MABA context so
-  the output-resolution temporal history is preserved (`first_frame=0`) instead of being reset.
+  scale-only render-buffer reconfigurations reclaim the MABA context, so the output-resolution
+  temporal history is preserved across dynamic-resolution steps (`first_frame=0`) instead of reset.
 
-Bundle: `0005` **6,074,479 -> 6,113,634 B** (layer list 169 -> 172 paths: three previously
-unmodified engine paths added), `0006` unchanged; **1,813 changed files covered by the 1,817-path
-layer union** (4 layer paths unmodified, 0 uncovered). Round-trip verified byte-identically from a
-pristine `7c97c29779` checkout. Native verification: dynamic resolution steps down from 1.0 when a
-target is unreachable, holds/raises the scale when it is reachable (720p/120 fps auto-quality run
-climbed 0.375 -> 1.00 at 207 fps), MABA history preserved on every step, non-MABA mode warns and
-stays inert. WebGPU: build + browser verification in the artifact cycle (see `WEBGPU_HANDOFF.md`).
+Bundle: `0005` sizes are in the environment snapshot in `WEBGPU_HANDOFF.md` (layer list unchanged at
+172 paths), `0006` unchanged. The fast-godot repo ships the demo side
+(`docs/tps_dynamic_resolution.patch`: TPS Settings Dynamic Resolution + Dynamic Min Scale rows, bench
+hooks and project defaults). Round-trip and native/WebGPU verification results are recorded in
+`WEBGPU_HANDOFF.md` and `MABA_UPSCALER.md` for the 2026-12-02 artifact cycle.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 
