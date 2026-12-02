@@ -478,25 +478,25 @@ for the `creation+600` snapshot to be taken.
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
+**All SDFGI/VoxelGI rendering divergences are closed** (occlusion included, §4.3); the
+TPS demo is green (§4.6) and the demo-level `LightmapGI` fallback is gone. What remains
+is one functional limitation and optional cleanups:
+
 1. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
    a synchronous (or deferred) CPU path for async-readback backends; pre-baked
-   resources are the supported workflow (documented in `demos/gi_parity/README.md`).
-   Multi-instance rendering itself is verified (§4.5).
-3. **TPS demo: DONE.** Deterministic fixed-camera A/B is green (§4.6) and the
-   demo-level `LightmapGI` fallback patch was deleted; SDFGI runs on the real level
-   at 60 fps with the port's light volumes/aniso/probes within 1 % of native.
-4. Optional polish: SDFGI occlusion now renders a 64 MB packed volume on WebGPU
-   (32 MB natively); if memory matters, a packed `rgba8` layout with two 4-bit
-   values per channel plus a manual decode would halve it, at the cost of exact
-   parity with native's nibble interpolation.
-3. **Compute-pass usage guard** does not classify read-only storage textures as reads
+   `VoxelGIData` resources are the supported workflow (documented in
+   `demos/gi_parity/README.md`). Rendering is verified for single *and* multi-instance
+   probes, including the high-quality 45-degree cone trace (§§4.2, 4.5).
+2. **Compute-pass usage guard** does not classify read-only storage textures as reads
    (`_note_compute_set_usage`); benign on Dawn (per-dispatch synchronization scopes are
    required by the WebGPU spec) but latent.
-4. **Occlusion on WebGPU** is disabled by the `SDFGI_LIGHT_FLOAT` fallback; re-enabling
-   it faithfully needs the array fix above.
-5. VoxelGI: runtime bake + single instance should work (single-instance arrays degrade
-   harmlessly); multi-instance VoxelGI needs the same per-index work. Not yet measured in
-   this harness.
+3. **SDFGI occlusion memory (optional polish)**: WebGPU renders a 64 MB packed volume
+   (32 MB natively); a packed `rgba8` layout with two 4-bit values per channel plus a
+   manual decode would halve it, at the cost of exact parity with native's nibble
+   interpolation.
+4. **Non-GI residual on the TPS level** (outside the GI pipeline): the deterministic
+   frozen-camera A/B (§4.6) leaves a small, localized emissive-strip/tonemap
+   difference that is present with GI disabled too, so it does not affect GI parity.
 
 ## 6. Reproduce
 

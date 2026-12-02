@@ -394,8 +394,11 @@ fixed in the WebGPU driver / RD renderer (patch stack regenerated, see
   arrays: each cascade is a separate binding (20–51) with explicit sampling helpers
   (`_sdfgi_append_cascade_textures` on the CPU side) in `gi.glsl`,
   `sdfgi_integrate.glsl` and `sdfgi_direct_light.glsl`. VoxelGI's
-  `voxel_gi_textures[8]` still degrades to element 0 (single-instance is verified,
-  multi-instance remains).
+  `voxel_gi_textures[8]` is handled by the driver
+  `API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED` trait and the
+  `VOXEL_GI_PER_INSTANCE_BINDINGS` shader variant (eight single bindings + switch
+  helpers); single- and multi-instance rendering are both verified
+  (`docs/GI_PARITY.md` §§4.2, 4.5).
 - **H4 (occlusion storage-image arrays)** — implemented with WebGPU-compatible
   resources instead of arrays: eight per-octant volumes in one storage buffer
   (`SDFGI_OCCLUSION_SSBO`, shader-side bounds checks), packed occlusion volume as
