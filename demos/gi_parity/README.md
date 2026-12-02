@@ -15,7 +15,7 @@ fixed, so both drivers render the exact same frame at every frame number.
 
 | file | purpose |
 | --- | --- |
-| `project.godot` | forward_plus on both platforms, fixed 1280x720 window, `rendering/gi/parity_debug=true`, `rendering/gi/parity_light_frame=180`, no physics |
+| `project.godot` | forward_plus on both platforms, fixed 1280x720 window, `rendering/gi/parity_debug=true`, `rendering/gi/parity_light_frame=180`, `rendering/global_illumination/voxel_gi/quality=1` (HIGH: exercises the 45-degree cone trace path), no physics |
 | `main.tscn` | one `Node3D` with `main.gd` (the whole scene is procedural) |
 | `main.gd` | builds room/props/lights/camera/VoxelGI, selects the GI mode before frame 1, prints `[PARITY]` lines, screenshots, quits |
 | `run_native.sh` | runs the Fast Godot app (`--rendering-method forward_plus --rendering-driver metal --resolution 1280x720`), tees to `logs/` |

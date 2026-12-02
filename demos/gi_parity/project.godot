@@ -33,6 +33,8 @@ common/physics_interpolation=false
 
 [rendering]
 
+global_illumination/voxel_gi/quality=1
+
 ; Forward+ on both platforms.  On the web the Fast Godot fork defaults the .web
 ; override to forward_plus with the webgpu RenderingDevice driver; spell it out
 ; so the file documents the intent.

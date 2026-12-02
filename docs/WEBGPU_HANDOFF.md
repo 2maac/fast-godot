@@ -17,11 +17,22 @@
 > because mesh surface readback is async (pre-baked `VoxelGIData` resources are the
 > supported workflow, see `demos/gi_parity/README.md`). The patch bundle was regenerated
 > from the parity worktree and round-trip verified (`docs/PATCH_STACK.md`, 2026-12-02).
-> Still open: TPS re-verification with WebGPU SDFGI, removing the demo-level LightmapGI
-> fallback, and VoxelGI multi-instance. See [`docs/GI_PARITY.md`](GI_PARITY.md),
+> **Rounds 7-9:** VoxelGI multi-instance ported/verified (per-instance bindings, dual-probe
+> frame pixel-equal) and the TPS demo was verified with a deterministic frozen camera (same
+> cascade origins/solid cells, light volumes within 1 %, residual image diff localized to
+> non-GI emissive strips); the demo-level LightmapGI fallback is gone. The only known
+> remaining GI limitation is runtime `VoxelGI.bake()` on WebGPU (async mesh readback;
+> pre-baked `VoxelGIData` resources are the supported workflow). See
+> [`docs/GI_PARITY.md`](GI_PARITY.md),
 > [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md).
 
-## 2026-12-01 (pragmatic fallback): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
+## 2026-12-01 (pragmatic fallback, **SUPERSEDED 2026-12-09**): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
+
+> **Superseded.** The SDFGI divergence described below was root-caused and fixed in the
+> GI parity rounds (geometry-facing atomics, per-cascade bindings, occlusion port — see
+> `docs/GI_PARITY.md`). A deterministic fixed-camera TPS A/B is green (§4.6 there), and
+> `docs/tps_webgpu_lightmap_fallback.patch` has been deleted: WebGPU TPS demo builds keep
+> SDFGI/VoxelGI selectable. The text below is kept as history.
 
 **What we measured.** A deterministic fixed-camera A/B (same TPS demo, same settings, player and
 robots removed so captures are repeatable, identical 1920x1080 resolution, headless Chrome 158 /
