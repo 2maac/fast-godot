@@ -1,80 +1,79 @@
-# Provisional review build only: a "pmndrs Temporal" button next to the
-# existing "pmndrs Spatial" one, selecting Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL
-# (mode 7) live from Settings -> Resolution Scale Filter. Demo-side code, NOT
-# part of the patch stack (the engine change is the merged mode-7 stack); this
-# patch is documentation of the ghosting-review build at /tmp/site-review7.
-# Apply in the TPS demo project with `patch -p1`.
+# Removes the pmndrs temporal upscaler (mode 7) from the TPS demo Settings screen:
+# the button, its supported-filter entry, radio-state restore and save branch, plus
+# the scene node. The engine-side mode was removed entirely on 2026-12-02; a
+# stale saved scale_filter=7 is reset by Settings._sanitize_scale_filter().
+# Apply in the TPS demo project with `patch -p1` (after the earlier demo patches).
 --- a/menu/settings.gd
 +++ b/menu/settings.gd
-@@ -19,6 +19,9 @@
+@@ -19,9 +19,6 @@
  # The pmndrs spatial upscaler runs as raw WGSL compute on the WebGPU driver and
  # is only selectable there (the other drivers fall back to FSR 1 internally).
- var pmndrs_supported: bool = RenderingServer.get_current_rendering_driver_name() == "webgpu"
-+# Provisional ghosting-review build: the pmndrs temporal upscaler (mode 7) also
-+# only runs on the WebGPU driver, in the FSR 2 slot.
-+var pmndrs_temporal_supported: bool = RenderingServer.get_current_rendering_driver_name() == "webgpu"
+ var pmndrs_supported: bool = (RenderingServer.get_current_rendering_driver_name() != "opengl3" and RenderingServer.get_current_rendering_method() == "forward_plus")
+-# Provisional ghosting-review build: the pmndrs temporal upscaler (mode 7) also
+-# only runs on the WebGPU driver, in the FSR 2 slot.
+-var pmndrs_temporal_supported: bool = (RenderingServer.get_current_rendering_driver_name() != "opengl3" and RenderingServer.get_current_rendering_method() == "forward_plus")
  
  var DEFAULTS := {
  	video = {
-@@ -78,6 +81,8 @@
+@@ -92,8 +89,6 @@
  		modes.append(Viewport.SCALING_3D_MODE_METALFX_TEMPORAL)
  	if pmndrs_supported:
  		modes.append(Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL)
-+	if pmndrs_temporal_supported:
-+		modes.append(Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL)
+-	if pmndrs_temporal_supported:
+-		modes.append(Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL)
  	return modes
  
  
 --- a/menu/menu.gd
 +++ b/menu/menu.gd
-@@ -62,6 +62,7 @@
+@@ -62,7 +62,6 @@
  @onready var scale_filter_metalfx_spatial: Button = scale_filter_menu.get_node(^"MetalFXSpatial")
  @onready var scale_filter_fsr2: Button = scale_filter_menu.get_node(^"FSR2")
  @onready var scale_filter_pmndrs: Button = scale_filter_menu.get_node(^"PMNDRS")
-+@onready var scale_filter_pmndrs_temporal: Button = scale_filter_menu.get_node(^"PMNDRSTemporal")
+-@onready var scale_filter_pmndrs_temporal: Button = scale_filter_menu.get_node(^"PMNDRSTemporal")
  @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
  
  @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
-@@ -177,6 +178,8 @@
+@@ -178,8 +177,6 @@
  		scale_filter_metalfx_temporal.hide()
  	if not Settings.pmndrs_supported:
  		scale_filter_pmndrs.hide()
-+	if not Settings.pmndrs_temporal_supported:
-+		scale_filter_pmndrs_temporal.hide()
+-	if not Settings.pmndrs_temporal_supported:
+-		scale_filter_pmndrs_temporal.hide()
  
  	for menu in [
  		display_mode_menu, vsync_menu, max_fps_menu, resolution_scale_menu, scale_filter_menu,
-@@ -296,6 +299,8 @@
+@@ -299,8 +296,6 @@
  		scale_filter_fsr2.button_pressed = true
  	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL:
  		scale_filter_pmndrs.button_pressed = true
-+	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL:
-+		scale_filter_pmndrs_temporal.button_pressed = true
+-	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL:
+-		scale_filter_pmndrs_temporal.button_pressed = true
  	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_METALFX_SPATIAL:
  		scale_filter_metalfx_spatial.button_pressed = true
  	elif Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_METALFX_TEMPORAL:
-@@ -435,6 +440,8 @@
+@@ -440,8 +435,6 @@
  		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_FSR2)
  	elif scale_filter_pmndrs.button_pressed:
  		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL)
-+	elif scale_filter_pmndrs_temporal.button_pressed:
-+		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL)
+-	elif scale_filter_pmndrs_temporal.button_pressed:
+-		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_PMNDRS_TEMPORAL)
  	elif scale_filter_metalfx_spatial.button_pressed:
  		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_SPATIAL)
  	elif scale_filter_metalfx_temporal.button_pressed:
 --- a/menu/menu.tscn
 +++ b/menu/menu.tscn
-@@ -499,6 +499,13 @@
+@@ -499,13 +499,6 @@
  toggle_mode = true
  text = "pmndrs Spatial"
  
-+[node name="PMNDRSTemporal" type="Button" parent="UI/Settings/ScaleFilter" unique_id=1987067714]
-+modulate = Color(1, 0.6, 0.8, 1)
-+layout_mode = 2
-+size_flags_horizontal = 3
-+toggle_mode = true
-+text = "pmndrs Temporal"
-+
+-[node name="PMNDRSTemporal" type="Button" parent="UI/Settings/ScaleFilter" unique_id=1987067714]
+-modulate = Color(1, 0.6, 0.8, 1)
+-layout_mode = 2
+-size_flags_horizontal = 3
+-toggle_mode = true
+-text = "pmndrs Temporal"
+-
  [node name="MetalFXTemporal" type="Button" parent="UI/Settings/ScaleFilter" unique_id=380603983]
  modulate = Color(1, 0.627451, 0.25098, 1)
  layout_mode = 2

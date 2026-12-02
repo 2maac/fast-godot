@@ -1150,7 +1150,7 @@ enum Features { ..., SUPPORTS_RAW_WGSL_COMPUTE };
 ### (historical) sample-type auto-layout and depth-only views
  (temporal path)
 
-Milestone 2 (pmndrs temporal upscaler, `docs/PMNDRS_TEMPORAL_PORT.md`) needed three
+Milestone 2 (pmndrs temporal upscaler, (temporal port notes, since removed)) needed three
 driver-side extensions on top of §11. They are implemented in
 `drivers/webgpu/` only; no `servers/rendering/` API change was needed. The container
 format, binding doubling (§5/§11.2) and reflection contract are unchanged.
@@ -1182,7 +1182,7 @@ Implemented in `_shader_build()`:
 
 Verified against all 16 vendored temporal modules with a mirror of the driver's
 scanner (declaration scan + call-site scan): the produced sample types match
-`docs/PMNDRS_TEMPORAL_PORT.md` Appendix A exactly — e.g. accumulate b4/b7 `float`,
+the (now-removed) temporal port notes, Appendix A exactly — e.g. accumulate b4/b7 `float`,
 everything else `unfilterable-float`; exposure b1 `float`, b3/5/6/7
 `unfilterable-float`; blit b1/b5 `float`, b3 `unfilterable-float`; shading-change b9
 `uint`; reconstruct b1 `depth`; RCAS/debug all `unfilterable-float`.
@@ -1256,7 +1256,7 @@ Audited, no code change required:
   with `bindGroupLayoutCount = set_count`; uniform-set bindings are per set. This is
   structurally supported for any number of sets (RD `MAX_UNIFORM_SETS = 16`); only the
   every-texel exposure form (two groups, deferred per
-  `docs/PMNDRS_TEMPORAL_PORT.md` §12.3 Gap C) would exercise it. Not end-to-end tested
+  (temporal port notes, since removed) §12.3 Gap C) would exercise it. Not end-to-end tested
   in this milestone (no raw shader with `@group(1)` is shipped yet); the mandatory
   temporal slice uses one bind group throughout.
 - **Not required / still deferred**: multiple entry points per module (every-texel

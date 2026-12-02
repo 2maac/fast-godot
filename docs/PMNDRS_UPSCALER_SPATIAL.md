@@ -51,10 +51,10 @@ as `.wgsl` assets.
 **Milestone 2 (temporal path) was implemented and then fully REVERTED
 (2026-11-28) — it is NOT shipped.** The spatial mode 6 above is the only pmndrs
 mode in the current stack; the temporal work was removed after severe ghosting
-in the owner's browser test. Its research is archived (banner: IMPLEMENTED THEN
-REVERTED, NOT SHIPPED) in `PMNDRS_TEMPORAL_PORT.md` and
-`GODOT_TEMPORAL_UPSCALER_INTEGRATION.md` for a future retry; mode 7 no longer
-exists and `SCALING_3D_MODE_MAX` is 7 again.
+in the owner's browser test. The temporal mode was later re-implemented as
+mode 7 and then **removed entirely on 2026-12-02** at the owner's request; the
+two temporal research docs were deleted and mode 7 no longer exists
+(`SCALING_3D_MODE_MAX` is 7).
 
 ---
 

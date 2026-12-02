@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..5a6b49298b2
+index 00000000000..c8748ee274f
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11401 @@
+@@ -0,0 +1,11399 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -6395,9 +6395,8 @@ index 00000000000..5a6b49298b2
 +	// used together with a sampler (textureSample* / textureGather call site).
 +	// WebGPU's auto-layout rule derives a sampled texture binding's sample type from
 +	// its static usage: used with a sampler → `float`; only textureLoad /
-+	// textureDimensions → `unfilterable-float`. The raw-WGSL temporal passes bind
-+	// r32float history/depth textures via textureLoad only (Gap A,
-+	// docs/PMNDRS_TEMPORAL_PORT.md §12.3), which needs the unfilterable-float entry.
++	// textureDimensions → `unfilterable-float`. Raw-WGSL passes that bind f32
++	// guide textures via textureLoad only (Gap A) need the unfilterable-float entry.
 +	// Populated by the call-site scan below and consumed only for raw-WGSL shaders
 +	// (see raw_wgsl_shader) so SPIR-V/Tint stages keep their verified BGL entries.
 +	HashMap<uint32_t, bool> wgsl_tex_sampled_with_sampler;
@@ -7602,7 +7601,7 @@ index 00000000000..5a6b49298b2
 +					bool is_ms = wgsl_is_multisampled_texture.has(k) && wgsl_is_multisampled_texture[k];
 +					bool is_depth = wgsl_is_depth_texture.has(k) && wgsl_is_depth_texture[k];
 +					uint32_t comp = wgsl_tex_component.has(k) ? wgsl_tex_component[k] : 0;
-+					// Gap A (docs/PMNDRS_TEMPORAL_PORT.md §12.3): raw-WGSL shaders get
++					// Gap A: raw-WGSL shaders get
 +					// WebGPU's auto-layout sample type. An f32 texture that is only
 +					// textureLoad()/textureDimensions()'d (no static use with a sampler)
 +					// must be described as UnfilterableFloat; one sampled with a sampler
@@ -8282,9 +8281,8 @@ index 00000000000..5a6b49298b2
 +						WGPUBindGroupEntry entry = {};
 +						entry.binding = uniform.binding * 2;
 +
-+						// Gap B (docs/PMNDRS_TEMPORAL_PORT.md §12.3): a Depth sample type
-+						// (raw-WGSL texture_depth_2d binding, e.g. the temporal reconstruct
-+						// pass reading the engine's scene depth) needs a single-aspect
++						// Gap B: a Depth sample type (raw-WGSL texture_depth_2d binding,
++						// e.g. a reconstruct pass reading the engine's scene depth) needs a single-aspect
 +						// view. Scene depth uses a combined depth-stencil format whose
 +						// default view is aspect All, which WebGPU rejects for a depth
 +						// binding; use the lazily-created, cached depth-only view instead.

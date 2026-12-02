@@ -165,7 +165,4 @@ thirdparty/spirv-headers/include/spirv/unified1/NonSemanticShaderDebugInfo.h
 thirdparty/spirv-headers/include/spirv/unified1/OpenCL.std.h
 thirdparty/spirv-headers/include/spirv/unified1/OpenCLDebugInfo100.h
 thirdparty/spirv-headers/include/spirv/unified1/spirv.hpp11
-servers/rendering/renderer_rd/effects/pmndrs_temporal.cpp
-servers/rendering/renderer_rd/effects/pmndrs_temporal.h
-servers/rendering/renderer_rd/effects/pmndrs_temporal_wgsl.h
 servers/rendering/renderer_rd/effects/pmndrs_upscaler_spirv.h

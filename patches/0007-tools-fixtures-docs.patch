@@ -23992,15 +23992,15 @@ index 00000000000..6c1c2ea5e6a
 +naga = { version = "27", features = ["wgsl-in", "spv-out"] }
 diff --git a/tools/pmndrs_wgsl_to_spirv/README.md b/tools/pmndrs_wgsl_to_spirv/README.md
 new file mode 100644
-index 00000000000..546d9b83c1b
+index 00000000000..738eeb5d1a9
 --- /dev/null
 +++ b/tools/pmndrs_wgsl_to_spirv/README.md
 @@ -0,0 +1,24 @@
 +# pmndrs WGSL → SPIR-V generator
 +
 +Generates `servers/rendering/renderer_rd/effects/pmndrs_upscaler_spirv.h` from
-+the canonical WGSL of the pmndrs/upscaler port, so scaling modes 6 (spatial) and 7
-+(temporal) are first-class on every RenderingDevice driver: the WebGPU driver runs
++the canonical WGSL of the pmndrs/upscaler port, so scaling mode 6 (spatial)
++is first-class on every RenderingDevice driver: the WebGPU driver runs
 +the WGSL through the raw-WGSL compute path, native drivers (Vulkan/Metal/D3D12) run
 +these precompiled SPIR-V blobs.
 +
@@ -24012,7 +24012,7 @@ index 00000000000..546d9b83c1b
 +naga 27). The script:
 +
 +1. extracts every `static const char pmndrs_*_wgsl[] = R"PMS/PMT(...)"` raw string
-+   from `pmndrs_upscaler_wgsl.h` and `pmndrs_temporal_wgsl.h`;
++   from `pmndrs_upscaler_wgsl.h`;
 +2. compiles each module with naga (WGSL frontend, SPIR-V 1.0 backend, no debug info);
 +3. writes the `pmndrs_<name>_wgsl_spv[]` / `..._spv_size` arrays into the generated
 +   header (bindings are the authored `@binding(N)` numbers, i.e. identical to the
@@ -24022,7 +24022,7 @@ index 00000000000..546d9b83c1b
 +Regenerate when the WGSL changes; the header is byte-stable for a given naga version.
 diff --git a/tools/pmndrs_wgsl_to_spirv/generate.sh b/tools/pmndrs_wgsl_to_spirv/generate.sh
 new file mode 100755
-index 00000000000..06823be29c8
+index 00000000000..f23cd4345ef
 --- /dev/null
 +++ b/tools/pmndrs_wgsl_to_spirv/generate.sh
 @@ -0,0 +1,21 @@
@@ -24038,7 +24038,7 @@ index 00000000000..06823be29c8
 +python3 - "$EFFECTS" "$WORK/wgsl" <<'PY'
 +import re, os, sys
 +effects, out = sys.argv[1], sys.argv[2]
-+for name in ("pmndrs_upscaler_wgsl.h", "pmndrs_temporal_wgsl.h"):
++for name in ("pmndrs_upscaler_wgsl.h",):
 +    s = open(os.path.join(effects, name)).read()
 +    for m in re.finditer(r'static const char (\w+)\[\] = R"P(?:MS|MT)\((.*?)\)P(?:MS|MT)";', s, re.S):
 +        open(os.path.join(out, m.group(1) + ".wgsl"), "w").write(m.group(2))
