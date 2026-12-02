@@ -101,8 +101,8 @@ The omni shadow-on images are now WebGPU-vs-native identical to 0.016 mean
 diff, and a two-spot-light scene (the case that exposed bug 1) is pixel-identical
 between WebGPU and native. The published TPS web build carries the fix; its
 in-level shadows are visually hard to measure automatically (the level is very
-dark and the player spawn is random), so the remaining check is the owner's
-browser review of the rebuilt site.
+dark and the player spawn is random), so the check was the owner's browser
+review of the rebuilt site — **passed 2026-12-02: shadows work and look fine**.
 
 Bundle: `0004` 952,254 B, `0005` 6,592,696 B (other layers unchanged),
 1,816 changed paths / 1,819 layer paths, all 8 patches round-trip

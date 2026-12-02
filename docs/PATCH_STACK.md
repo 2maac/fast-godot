@@ -708,7 +708,7 @@ The WebGPU driver also never reported the forced dual-paraboloid omni path as
 - Verification and hashes: see `WEBGPU_HANDOFF.md` 2026-12-02 "WebGPU positional
   shadow fix". Round-trip re-verified byte-identical; editor/templates/site
   rebuilt 2026-12-02 11:29-11:34 (`BUILD.txt` refreshed). Owner browser check of
-  in-level shadows on the published site pending.
+  in-level shadows on the published site passed 2026-12-02.
 
 ## 2026-12-02 (round 7): VoxelGI multi-instance bindings
 
