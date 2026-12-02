@@ -131,13 +131,17 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
   (0.1 EMA) above `target * 1.02` for **20** consecutive frames steps the scale down one rung; otherwise
   it holds. No step-up, no probing.
 * **Auto (FPS limit 0, VSync enabled).** There is no monitor/refresh-rate query at all. The governor
-  **searches for the VSync cap behaviourally**: it steps the internal scale down and keeps going
-  while that increases the presented frame rate; as soon as an extra step no longer improves the
-  presented rate it restores the rung that achieved it and **holds there** — that plateau *is* the
-  monitor's VSync rate, whatever it is (60/120/144/165 Hz), and on the web it is simply the browser's
-  rAF pacing. In steady state it is silent (no scale changes). If the frame time later exceeds the
-  learned cap by 2 % for 20 frames (heavier load) it searches again; if the presented rate stays
-  10 % below the cap it re-learns (e.g. VSync switched off or a different display).
+  **calibrates the VSync cap behaviourally**: a short floor probe measures the achievable presented
+  interval (mean of 30 intervals), then a bounded binary search (≤8 probes) finds the **highest
+  internal scale whose measured mean still holds that interval**, and it **holds there** — that
+  plateau *is* the monitor's VSync rate, whatever it is (60/120/144/165 Hz), and on the web it is
+  simply the browser's rAF pacing. When the floor is not meaningfully better than the anchor
+  (<10 % improvement) the machine is already at the cap: the anchor is restored, the accepted cap is
+  raised to the sustained average (so the governor does not fight a noisy cap), and it holds. In steady
+  state it is silent (no scale changes). Re-calibrations are rate-limited and exponentially backed
+  off (10 s → 20 s → 40 s → 80 s → 120 s) when a calibration finds no better point, so a machine near
+  the VSync cliff cannot flicker; the under-cap re-learn (presented rate 10 % below the cap for 120
+  frames) resets the backoff.
 * **Auto (FPS limit 0, VSync disabled).** There is no pacing to target, so it holds the anchor and
   stays inert (an active `Engine.max_fps` is used as an explicit target instead).
 * **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
@@ -161,6 +165,24 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
 * **Dynamic Min Scale: 0.30 / 0.50 / 0.70 / 1.00** — persisted as
   `video/dynamic_resolution_min_scale` (the TPS project ships **0.30**).
 
+**Current scale / on-screen stats.** The current adapted scale is exposed at runtime as
+`Viewport.get_dynamic_resolution_scale()` (and `RenderingServer.viewport_get_dynamic_resolution_scale()`;
+the demo helper is `Settings.dynamic_resolution_current_scale(window)`). The TPS level's on-screen
+debug overlay (`toggle_debug` action) now prints it with the other stats:
+
+```
+FPS: 142.0
+VSync: Enabled
+Render Scale: 0.99
+Dynamic Res: VSync cap (min 0.30)
+Memory: ...
+Online: ...
+```
+
+and the bench stats carry it too (`[BENCH] t=… fps=… dscale=0.99`, `[BENCH] SUMMARY … dscale=…`).
+Screenshot of the overlay with the new lines:
+[`tps_dynamic_resolution_overlay.png`](tps_dynamic_resolution_overlay.png).
+
 Patch: [`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch); screenshot:
 [`tps_dynamic_resolution.png`](tps_dynamic_resolution.png). The demo's `project.godot` ships the
 five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`, `min_scale=0.3`,
@@ -172,8 +194,10 @@ five `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`, `target_fps=0`
 
 | scenario | result |
 |---|---|
-| 2560x1440 MABA 1.0, VSync on, auto | floor probe shows the scene is already VSync-bound (`median_A ≈ floor ≈ 6.06 ms`) → restores the anchor 1.00 and **holds** at the cap; no scale changes in long runs |
+| 2560x1440 MABA 1.0, VSync on, auto | floor probe shows the scene is already VSync-bound (`mean_A ≈ floor ≈ 6.06 ms`) → restores the anchor 1.00 and **holds** at the cap (one calibration, no re-calibration for the rest of the run) |
 | 1280x720 MABA 0.375, VSync on, auto | floor probe finds no improvement → restores the anchor 0.38, holds (164.9 fps measured in the TPS bench) |
+| 1280x720 MABA 1.0 near the VSync cliff (the load-sensitive repro) | **1 calibration** in a 20 s run (`mean_A=5.95 / mean_floor=6.46 → cap=6.46 ms backoff=10 s`), then a stable hold with no scale changes; the backoff prevents re-calibration storms |
+| 5120x2816 (genuinely over the cap) | binary search runs end-to-end (≤8 bounded, monotone probes), converges to the highest workable rung, then holds at the calibrated cap |
 | 3840x2160 MABA 1.0 (too heavy for 165 Hz at native / 4K output-bound), VSync on, auto | calibration probes the floor, then binary-searches up: holds at the highest scale that fits the calibrated cap (e.g. `rung=-7 scale=0.43 cap=8.67 ms` — the 4K output-res fixed cost means the monitor cap itself is unreachable, so it holds at the best achievable point instead of walking to the floor) |
 | explicit target 60 fps at a light scene | no calibration; `state=fps`, holds the anchor immediately (target met) |
 | VSync OFF + auto | inert: `state=no-target`, anchor held (there is no pacing to target) |
@@ -184,14 +208,17 @@ The auto (VSync) mode is **monitor agnostic**: it never queries/estimates the di
 enable (and on resize, target/range/anchor changes, or when the learned cap is missed for a while) it
 runs one calibration: a short floor probe to learn the achievable presented interval, then a bounded
 binary search for the highest internal scale that still holds it, and it **holds** there. A floor dip
-of a few frames is visible once per calibration; afterwards the scale is stable (no probing loop).
+of a fraction of a second is visible once per calibration; afterwards the scale is stable, and
+re-calibrations are exponentially backed off (10 s → 120 s) when no better point exists, so there is
+no probing/flicker loop.
 
 WebGPU (Chrome 158 headless/Dawn-Metal on the refreshed TPS site): the browser's rAF is VSync-locked,
-so the same monitor-agnostic calibration applies — in the headless 60 Hz rAF the floor probe shows no
-improvement (`median_A ≈ floor ≈ 16.4 ms`), the controller restores the anchor and **holds**
-(`[DR] … cap=16.43ms state=hold`, stable for the whole run, 10 traces, `fps=56.3` reported by the
-bench), with **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**; an explicit unreachable target (240 fps
-with an uncapped rAF) still steps down cleanly to the 0.30 floor (`state=fps`, 76 traces, 174.2 fps).
+so the same monitor-agnostic calibration applies — in the headless 60 Hz rAF one calibration restores
+the anchor and **holds** (`[DR] … cap=16.67ms state=hold backoff=10.0s`, stable for the whole run,
+`[BENCH] t=… dscale=1.00`), with **0 `GPUValidationError` / 0 SPIR-V→WGSL errors**; an explicit
+unreachable target (240 fps with an uncapped rAF) still steps down cleanly to the 0.30 floor
+(`state=fps`). The web build's on-screen debug overlay shows the live `Render Scale` / `Dynamic Res`
+lines and the bench stats include `dscale=…`.
 
 ### History reset
 

@@ -1,5 +1,5 @@
---- a/menu/settings.gd	2026-12-02 18:42:45
-+++ b/menu/settings.gd	2026-12-02 18:42:45
+--- a/menu/settings.gd	2026-12-02 19:39:09
++++ b/menu/settings.gd	2026-12-02 19:39:09
 @@ -24,6 +24,8 @@
  		max_fps = 0,
  		resolution_scale = 0.375,  # 3D render 1920x1080 from 5120x2880 (web perf)
@@ -62,8 +62,8 @@
  
  	window.use_taa = Settings.config_file.get_value("rendering", "taa")
  	window.msaa_3d = Settings.config_file.get_value("rendering", "msaa")
---- a/menu/menu.gd	2026-12-02 18:42:45
-+++ b/menu/menu.gd	2026-12-02 18:42:45
+--- a/menu/menu.gd	2026-12-02 19:39:09
++++ b/menu/menu.gd	2026-12-02 19:39:09
 @@ -64,6 +64,16 @@
  @onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
  @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
@@ -169,8 +169,8 @@
  	if gi_lightmapgi.button_pressed:
  		Settings.config_file.set_value("rendering", "gi_type", Settings.GIType.LIGHTMAP_GI)
  	elif gi_voxelgi.button_pressed:
---- a/menu/menu.tscn	2026-12-02 18:42:45
-+++ b/menu/menu.tscn	2026-12-02 18:42:45
+--- a/menu/menu.tscn	2026-12-02 19:39:09
++++ b/menu/menu.tscn	2026-12-02 19:39:09
 @@ -507,8 +507,73 @@
  text = "MetalFX Temporal"
  
@@ -245,8 +245,8 @@
  [node name="TAA" type="HBoxContainer" parent="UI/Settings" unique_id=656494943]
  layout_mode = 2
  theme_override_constants/separation = 8
---- a/project.godot	2026-12-02 18:42:45
-+++ b/project.godot	2026-12-02 18:42:45
+--- a/project.godot	2026-12-02 19:39:09
++++ b/project.godot	2026-12-02 19:39:09
 @@ -767,6 +767,8 @@
  textures/default_filters/anisotropic_filtering_level=4
  anti_aliasing/quality/use_debanding=true
@@ -256,8 +256,8 @@
  textures/decals/filter=1
  textures/light_projectors/filter=1
  anti_aliasing/quality/screen_space_aa=1
---- a/bench/autobench.gd	2026-12-02 18:42:45
-+++ b/bench/autobench.gd	2026-12-02 18:42:45
+--- a/bench/autobench.gd	2026-12-02 19:39:09
++++ b/bench/autobench.gd	2026-12-02 19:39:09
 @@ -19,6 +19,10 @@
  ##   settle=<seconds>         settle time after each phase switch (1.5)
  ##   duration=<seconds>       measurement window per phase (8)
@@ -269,7 +269,23 @@
  ##   quit=<0|1>               quit after measuring (default: 1 native, 0 web)
  ##
  ## Output: per-phase one [BENCH] window line per second while measuring, then a
-@@ -358,6 +362,27 @@
+@@ -56,6 +60,15 @@
+ var _win_max_us := 0
+ var _win_hitch20 := 0
+ var _win_hitch40 := 0
++
++
++func _dynamic_scale() -> float:
++	var vp := get_viewport()
++	if vp != null and vp.has_method("get_dynamic_resolution_scale"):
++		return float(vp.call("get_dynamic_resolution_scale"))
++	if vp != null:
++		return float(vp.scaling_3d_scale)
++	return 1.0
+ 
+ 
+ func _ready() -> void:
+@@ -358,6 +371,27 @@
  		cfg.set_value("rendering", "fxaa", int(_opts["fxaa"]))
  	if _opts.has("gi"):
  		cfg.set_value("rendering", "gi_type", int(_opts["gi"]))
@@ -297,3 +313,48 @@
  	# Rendering toggles, read by Settings.apply_graphics_settings() at level load.
  	var env_map := {
  		"shadow": "shadow_mapping", "fxaa": "fxaa", "fog": "volumetric_fog",
+@@ -452,9 +486,9 @@
+ 	var elapsed := (now - _measure_start_us) / 1000000.0
+ 	if now - _win_start_us >= 1000000:
+ 		_win_start_us = now
+-		print("[BENCH] t=%.1f fps=%d avg=%.2fms max=%.1fms hitch20=%d hitch40=%d" % [
++		print("[BENCH] t=%.1f fps=%d avg=%.2fms max=%.1fms hitch20=%d hitch40=%d dscale=%.2f" % [
+ 			elapsed, _win_frames, (_win_sum_us / _win_frames) / 1000.0,
+-			_win_max_us / 1000.0, _win_hitch20, _win_hitch40,
++			_win_max_us / 1000.0, _win_hitch20, _win_hitch40, _dynamic_scale(),
+ 		])
+ 		_win_frames = 0
+ 		_win_sum_us = 0
+@@ -479,8 +513,8 @@
+ 			over20 += 1
+ 		if v > 40.0:
+ 			over40 += 1
+-	print("[BENCH] SUMMARY phase=%d tag=%s scale=%.4f frames=%d fps=%.1f mean=%.2fms median=%.2fms p95=%.2fms p99=%.2fms max=%.2fms over20ms=%d over40ms=%d window=%s viewport=%s" % [
+-		_phase, _tag, scale, n, 1000.0 / mean_ms, mean_ms,
++	print("[BENCH] SUMMARY phase=%d tag=%s scale=%.4f dscale=%.2f frames=%d fps=%.1f mean=%.2fms median=%.2fms p95=%.2fms p99=%.2fms max=%.2fms over20ms=%d over40ms=%d window=%s viewport=%s" % [
++		_phase, _tag, scale, _dynamic_scale(), n, 1000.0 / mean_ms, mean_ms,
+ 		_samples[int(floor(0.5 * n))], _samples[int(floor(0.95 * n))], _samples[int(floor(0.99 * n))],
+ 		_samples[n - 1], over20, over40, str(get_window().size),
+ 		str(get_viewport().get_visible_rect().size),
+--- a/level/debug.gd	2026-12-02 19:39:09
++++ b/level/debug.gd	2026-12-02 19:39:09
+@@ -7,6 +7,19 @@
+ 
+ 	text = "FPS: " + str(Engine.get_frames_per_second())
+ 	text += "\nVSync: " + ("Enabled" if DisplayServer.window_get_vsync_mode() else "Disabled")
++
++	# Current 3D render scale (dynamic resolution adapts this) and, when it is
++	# enabled, what it is aiming at. The engine getter is opt-in so the overlay
++	# also works on builds without dynamic resolution.
++	var vp := get_viewport()
++	var render_scale: float = vp.scaling_3d_scale
++	if vp.has_method("get_dynamic_resolution_scale"):
++		render_scale = float(vp.call("get_dynamic_resolution_scale"))
++	text += "\nRender Scale: %.2f" % render_scale
++	if vp.has_method("get_dynamic_resolution_scale") and bool(vp.get("dynamic_resolution_enabled")):
++		var dr_target: int = int(vp.get("dynamic_resolution_target_fps"))
++		var dr_min: float = float(vp.get("dynamic_resolution_min_scale"))
++		text += "\nDynamic Res: %s (min %.2f)" % [("VSync cap" if dr_target <= 0 else ("%d fps target" % dr_target)), dr_min]
+ 	text += "\nMemory: " + "%3.2f" % (OS.get_static_memory_usage() / 1048576.0) + " MiB"
+ 
+ 	var online: bool = not multiplayer.multiplayer_peer is OfflineMultiplayerPeer

@@ -727,8 +727,9 @@ previous turn):
 
 Bundle: `0005` sizes are in the environment snapshot in `WEBGPU_HANDOFF.md` (layer list unchanged at
 172 paths), `0006` unchanged. The fast-godot repo ships the demo side
-(`docs/tps_dynamic_resolution.patch`: TPS Settings Dynamic Resolution + Dynamic Min Scale rows, bench
-hooks and project defaults). Round-trip and native/WebGPU verification results are recorded in
+(`docs/tps_dynamic_resolution.patch`: TPS Settings Dynamic Resolution + Dynamic Min Scale rows, the
+on-screen debug overlay showing the current adapted render scale with the other stats, bench
+`dscale=` stats, bench hooks and project defaults). Round-trip and native/WebGPU verification results are recorded in
 `WEBGPU_HANDOFF.md` and `MABA_UPSCALER.md` for the 2026-12-02 artifact cycle.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
