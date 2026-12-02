@@ -314,6 +314,7 @@ current export configuration.
 | `PATCH_STACK.md` (same folder) | what every patch layer contains; apply/regenerate commands |
 | `GI_PARITY.md` (same folder) | SDFGI/VoxelGI parity contract, internal-buffer A/B harness, validation rules |
 | `MABA_UPSCALER.md` (same folder) | MABA 3 temporal upscaler (scaling mode 6): engine contract, constants, limits, native/WebGPU verification numbers, repro recipe |
+| `MABA_FRAMEGEN_PLAN.md` (same folder) | MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan — **not implemented** |
 | `../demos/maba_parity/` | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear vs a 2× SSAA reference) |
 | `WEBGPU_GI_PIPELINE_AUDIT.md` (same folder) | SDFGI/VoxelGI pipeline audit notes (built-in buffers, resource usage) |
 | `archive/README.md` + `archive/HISTORY.md` | archived: dated build/port history (the old handoff log), plus the superseded perf research, raw-WGSL port notes and 4.7 driver-migration history |
@@ -1604,7 +1605,8 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
   so the default 0.2 gives the reference's measured 0.06). History resets on render-buffer
   reconfiguration and on camera cuts (translation > 20 m, rotation > 60°, FOV change >
   30 %, ortho switch); multiview/XR falls back to no upscaling. Frame Generation is not
-  ported. Details: `MABA_UPSCALER.md`; A/B scene: `demos/maba_parity/`.
+  ported (upstream method, pitfalls and a go/no-go plan: `MABA_FRAMEGEN_PLAN.md`).
+  Details: `MABA_UPSCALER.md`; A/B scene: `demos/maba_parity/`.
 - **Web pointer lock (2026-11-29)**: on the threaded web build, capture requested from GDScript can land outside the user gesture and be rejected. The TPS demo now installs a DOM-level helper (`window.__tpsMouseCapture`) that calls `canvas.requestPointerLock()` from the real `mousedown`/`keydown` event; set `want=true` while gameplay wants the lock and `false` in menus. Test with **headed** Chrome/Safari — headless Chrome does not support pointer lock at all, and `--enable-unsafe-webgpu` is unsupported on Chrome 158 (drop it).
 - **Hitch diagnostics (2026-11-29)**: `[PERF] fps` reports `frame_max`/`avg`/
   `hitch>20ms`/`hitch>40ms`; set `rendering/webgpu/hitch_log_ms=40` in the

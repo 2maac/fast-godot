@@ -94,5 +94,6 @@ detached checkout).
 | [`docs/GI_PARITY.md`](docs/GI_PARITY.md) | SDFGI/VoxelGI parity contract + internal-buffer A/B harness |
 | [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) | SDFGI/VoxelGI pipeline audit notes |
 | [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) | MABA 3 temporal upscaler (scaling mode 6), native + WebGPU contract, verification |
+| [`docs/MABA_FRAMEGEN_PLAN.md`](docs/MABA_FRAMEGEN_PLAN.md) | MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan (not implemented) |
 | [`demos/maba_parity/`](demos/maba_parity/README.md) | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear) |
 | [`docs/archive/`](docs/archive/README.md) | archived history: dated port log, superseded perf research, raw-WGSL port notes, 4.7 driver migration |
