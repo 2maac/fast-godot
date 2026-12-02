@@ -721,8 +721,10 @@ previous turn):
   `dynamic_resolution_max_scale` (default 1.0) and the start is always the ceiling** — the governor
   only scales down towards `min_scale`, and `Viewport.scaling_3d_scale` / the Resolution Scale preset
   is ignored while it is enabled; explicit-target mode (one rung down after 20 consecutive
-  over-budget frames, hold otherwise); auto mode = behavioural VSync-cap calibration + binary
-  search, hold, rate-limited; `[DR]` debug lines with `state/cap/ceil/lo/hi/avg`;
+  over-budget frames, hold otherwise); auto mode = behavioural VSync-cap calibration (floor probe,
+  1.5 %-accept binary search, downward refinement walk while the presented rate still improves),
+  hold, rate-limited/exponential backoff; `[DR]` debug lines with `state/cap/ceil/lo/hi/avg` and
+  calibration `chosen`/`best` means;
 - `servers/rendering/renderer_rd/effects/maba.{h,cpp}` + `render_forward_clustered.{h,cpp}`:
   scale-only render-buffer reconfigurations reclaim the MABA context, so the output-resolution
   temporal history is preserved across dynamic-resolution steps (`first_frame=0`) instead of reset.
