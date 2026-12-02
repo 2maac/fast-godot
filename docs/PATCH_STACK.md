@@ -1,7 +1,8 @@
 # Patch stack
 
 > Current stack: Godot 4.8-rc1 (`7c97c29779`) + the 8 layers below, with the
-> 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-removal work.
+> 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3
+> dynamic-resolution work.
 > Dated history referenced in the notes below (per-fix investigations, pmndrs
 > upscaler milestones, Forward Mobile removal, artifact stamps) lives in
 > `archive/HISTORY.md`; the current-state handoff is `WEBGPU_HANDOFF.md`.
@@ -11,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,074,479 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,810 changed files covered by the 1,814-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,086 B, `0005` 6,113,634 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,813 changed files covered by the 1,817-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -693,6 +694,34 @@ layer with its `patches/layers/*.files` list reproduces all 8 patches
 **byte-identically**; and the applied tree is byte-identical to the
 `/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
 differences).
+
+## 2026-12-02: MABA 3 dynamic resolution (auto) ported as an engine feature
+
+The upstream MABA Upscaler 3 dynamic-resolution controller (`Maba3Controller` /
+`MabaDynamic`, Apache-2.0, Copyright 2026 MABA Studios) is now part of the engine: an
+**engine-level frame-time feedback controller** adjusts the MABA internal render scale along the
+upstream rung ladder (0.35..1.00) with its hysteresis/probe/back-off logic, instead of a fixed
+`rendering/scaling_3d/scale`. Off by default; opt-in per project or viewport.
+
+Changes (all `0005`):
+
+- new ProjectSettings `rendering/scaling_3d/dynamic_resolution/{enabled,target_fps,min_scale,max_scale,debug}`;
+- `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` properties and
+  the matching `RenderingServer.viewport_set_dynamic_resolution_*` API (`rendering_server{,_default}.{h,cpp}`,
+  `scene/main/viewport.{h,cpp}`, docs XML);
+- the controller in `servers/rendering/renderer_viewport.{h,cpp}` (ported constants and step logic,
+  ~60-frame `[DR]` debug lines, target resolution as explicit fps or `min(display refresh, max_fps)`);
+- `servers/rendering/renderer_rd/effects/maba.{h,cpp}` + `render_forward_clustered.{h,cpp}`:
+  a scale-only render-buffer reconfigure (dynamic resolution step) now reclaims the MABA context so
+  the output-resolution temporal history is preserved (`first_frame=0`) instead of being reset.
+
+Bundle: `0005` **6,074,479 -> 6,113,634 B** (layer list 169 -> 172 paths: three previously
+unmodified engine paths added), `0006` unchanged; **1,813 changed files covered by the 1,817-path
+layer union** (4 layer paths unmodified, 0 uncovered). Round-trip verified byte-identically from a
+pristine `7c97c29779` checkout. Native verification: dynamic resolution steps down from 1.0 when a
+target is unreachable, holds/raises the scale when it is reachable (720p/120 fps auto-quality run
+climbed 0.375 -> 1.00 at 207 fps), MABA history preserved on every step, non-MABA mode warns and
+stays inert. WebGPU: build + browser verification in the artifact cycle (see `WEBGPU_HANDOFF.md`).
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 

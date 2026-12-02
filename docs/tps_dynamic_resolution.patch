@@ -1,0 +1,220 @@
+--- a/menu/settings.gd	2026-12-02 17:37:59
++++ b/menu/settings.gd	2026-12-02 17:37:59
+@@ -24,6 +24,7 @@
+ 		max_fps = 0,
+ 		resolution_scale = 0.375,  # 3D render 1920x1080 from 5120x2880 (web perf)
+ 		scale_filter = Viewport.SCALING_3D_MODE_BILINEAR,
++		dynamic_resolution = false,  # Fast Godot engine dynamic resolution (MABA internal scale)
+ 	},
+ 	rendering = {
+ 		taa = false,
+@@ -69,6 +70,25 @@
+ 	return RenderingServer.get_current_rendering_driver_name() == "webgpu"
+ 
+ 
++# Fast Godot's engine-level dynamic resolution (MABA internal render scale) is a
++# Viewport property; upstream/older builds do not have it, so the Settings row is
++# hidden there and applying the setting is a no-op.
++func supports_dynamic_resolution(window: Window) -> bool:
++	for prop in window.get_property_list():
++		if prop.name == "dynamic_resolution_enabled":
++			return true
++	return false
++
++
++# Target frame rate used by dynamic resolution: the demo's FPS Limit when set, else the
++# engine project setting (0 = display refresh rate, resolved by the engine).
++func dynamic_resolution_target_fps() -> int:
++	var limit := int(config_file.get_value("video", "max_fps"))
++	if limit > 0:
++		return limit
++	return int(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 0))
++
++
+ # SDFGI/VoxelGI are selectable on every driver, including the WebGPU web build.
+ # (The former LightmapGI-only web fallback was removed after the WebGPU SDFGI
+ # parity work; see the Fast Godot docs/GI_PARITY.md in the engine repo.)
+@@ -114,6 +134,16 @@
+ 	Engine.max_fps = Settings.config_file.get_value("video", "max_fps")
+ 	window.scaling_3d_scale = Settings.config_file.get_value("video", "resolution_scale")
+ 	window.scaling_3d_mode = Settings.config_file.get_value("video", "scale_filter")
++	# Engine-level dynamic resolution: the engine recomputes the MABA internal render scale
++	# every frame from the measured frame time (min/max scale from the project settings).
++	if supports_dynamic_resolution(window):
++		var dyn := bool(Settings.config_file.get_value("video", "dynamic_resolution"))
++		window.set("dynamic_resolution_enabled", dyn)
++		window.set("dynamic_resolution_target_fps", dynamic_resolution_target_fps())
++		window.set("dynamic_resolution_min_scale", float(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/min_scale", 0.35)))
++		window.set("dynamic_resolution_max_scale", float(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/max_scale", 1.0)))
++		print("[TPS] dynamic resolution: enabled=%s target=%d fps scale_filter=%d" % [
++			dyn, dynamic_resolution_target_fps(), window.scaling_3d_mode])
+ 
+ 	window.use_taa = Settings.config_file.get_value("rendering", "taa")
+ 	window.msaa_3d = Settings.config_file.get_value("rendering", "msaa")
+--- a/menu/menu.gd	2026-12-02 17:37:59
++++ b/menu/menu.gd	2026-12-02 17:37:59
+@@ -64,6 +64,11 @@
+ @onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
+ @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
+ 
++@onready var dynamic_resolution_menu: HBoxContainer = settings_menu.get_node(^"DynamicResolution")
++@onready var dynamic_resolution_disabled: Button = dynamic_resolution_menu.get_node(^"Disabled")
++@onready var dynamic_resolution_enabled: Button = dynamic_resolution_menu.get_node(^"Enabled")
++@onready var dynamic_resolution_status: Label = dynamic_resolution_menu.get_node(^"Status")
++
+ @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
+ @onready var taa_disabled: Button = taa_menu.get_node(^"Disabled")
+ @onready var taa_enabled: Button = taa_menu.get_node(^"Enabled")
+@@ -179,7 +184,7 @@
+ 	for menu in [
+ 		display_mode_menu, vsync_menu, max_fps_menu, resolution_scale_menu, scale_filter_menu,
+ 		taa_menu, msaa_menu, fxaa_menu, shadow_mapping_menu, gi_type_menu, gi_quality_menu,
+-		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu,
++		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu, dynamic_resolution_menu,
+ 	]:
+ 		_make_button_group(menu)
+ 
+@@ -305,6 +310,12 @@
+ 		# and pressing Apply re-saved it - the setting never stuck.
+ 		scale_filter_bilinear.button_pressed = true
+ 
++	if not Settings.config_file.get_value("video", "dynamic_resolution"):
++		dynamic_resolution_disabled.button_pressed = true
++	else:
++		dynamic_resolution_enabled.button_pressed = true
++	_update_dynamic_resolution_status()
++
+ 	if Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
+ 		gi_lightmapgi.button_pressed = true
+ 	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.VOXEL_GI:
+@@ -368,6 +379,24 @@
+ 		volumetric_fog_enabled.button_pressed = true
+ 
+ 
++func _update_dynamic_resolution_status() -> void:
++	if dynamic_resolution_status == null:
++		return
++	if not Settings.supports_dynamic_resolution(get_window()):
++		dynamic_resolution_status.text = "(not supported by this engine build)"
++		dynamic_resolution_status.modulate = Color(0.7, 0.7, 0.7)
++		return
++	if not bool(Settings.config_file.get_value("video", "dynamic_resolution")):
++		dynamic_resolution_status.text = ""
++		return
++	if int(Settings.config_file.get_value("video", "scale_filter")) != Viewport.SCALING_3D_MODE_MABA:
++		dynamic_resolution_status.text = "Inactive: requires the MABA 3 filter"
++		dynamic_resolution_status.modulate = Color(1.0, 0.7, 0.35)
++	else:
++		dynamic_resolution_status.text = "Active (target %d fps)" % Settings.dynamic_resolution_target_fps()
++		dynamic_resolution_status.modulate = Color(0.5, 1.0, 0.5)
++
++
+ func _on_quit_pressed() -> void:
+ 	get_tree().quit()
+ 
+@@ -438,6 +467,14 @@
+ 	elif scale_filter_metalfx_temporal.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_TEMPORAL)
+ 
++	# Dynamic resolution drives the MABA internal render scale, so enabling it implies the
++	# MABA 3 filter; otherwise it would be inactive with no visible effect.
++	var dynamic_requested := dynamic_resolution_enabled.button_pressed and Settings.supports_dynamic_resolution(get_window())
++	if dynamic_requested and int(Settings.config_file.get_value("video", "scale_filter")) != Viewport.SCALING_3D_MODE_MABA:
++		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_MABA)
++		scale_filter_maba3.button_pressed = true
++	Settings.config_file.set_value("video", "dynamic_resolution", dynamic_requested)
++
+ 	if gi_lightmapgi.button_pressed:
+ 		Settings.config_file.set_value("rendering", "gi_type", Settings.GIType.LIGHTMAP_GI)
+ 	elif gi_voxelgi.button_pressed:
+--- a/menu/menu.tscn	2026-12-02 17:37:59
++++ b/menu/menu.tscn	2026-12-02 17:37:59
+@@ -507,7 +507,35 @@
+ text = "MetalFX Temporal"
+ 
+ [node name="HSeparator2" type="HSeparator" parent="UI/Settings" unique_id=1473408298]
++layout_mode = 2
++
++[node name="DynamicResolution" type="HBoxContainer" parent="UI/Settings" unique_id=1712345678]
++layout_mode = 2
++theme_override_constants/separation = 8
++
++[node name="Label" type="Label" parent="UI/Settings/DynamicResolution" unique_id=1712345679]
++custom_minimum_size = Vector2(400, 0)
++layout_mode = 2
++text = "Dynamic Resolution:"
++
++[node name="Disabled" type="Button" parent="UI/Settings/DynamicResolution" unique_id=1712345680]
++modulate = Color(0.376471, 1, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "Disabled"
++
++[node name="Enabled" type="Button" parent="UI/Settings/DynamicResolution" unique_id=1712345681]
++modulate = Color(1, 1, 0.313726, 1)
+ layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "Enabled"
++
++[node name="Status" type="Label" parent="UI/Settings/DynamicResolution" unique_id=1712345682]
++layout_mode = 2
++size_flags_horizontal = 3
++text = ""
+ 
+ [node name="TAA" type="HBoxContainer" parent="UI/Settings" unique_id=656494943]
+ layout_mode = 2
+--- a/project.godot	2026-12-02 17:37:59
++++ b/project.godot	2026-12-02 17:37:59
+@@ -767,6 +767,11 @@
+ textures/default_filters/anisotropic_filtering_level=4
+ anti_aliasing/quality/use_debanding=true
+ scaling_3d/scale=0.375
++scaling_3d/dynamic_resolution/enabled=false
++scaling_3d/dynamic_resolution/target_fps=0
++scaling_3d/dynamic_resolution/min_scale=0.35
++scaling_3d/dynamic_resolution/max_scale=1.0
++scaling_3d/dynamic_resolution/debug=true
+ textures/decals/filter=1
+ textures/light_projectors/filter=1
+ anti_aliasing/quality/screen_space_aa=1
+--- a/bench/autobench.gd	2026-12-02 17:37:59
++++ b/bench/autobench.gd	2026-12-02 17:37:59
+@@ -19,6 +19,10 @@
+ ##   settle=<seconds>         settle time after each phase switch (1.5)
+ ##   duration=<seconds>       measurement window per phase (8)
+ ##   tag=<string>             echoed in every [BENCH] line
++##   dr=<0|1>                engine dynamic resolution (MABA internal scale)
++##   drtarget=<fps>          dynamic resolution target fps (0/absent = display refresh)
++##   drmin=<f> drmax=<f>     dynamic resolution scale bounds (default project settings)
++##   drdebug=<0|1>           engine [DR] debug lines
+ ##   quit=<0|1>               quit after measuring (default: 1 native, 0 web)
+ ##
+ ## Output: per-phase one [BENCH] window line per second while measuring, then a
+@@ -358,6 +362,25 @@
+ 		cfg.set_value("rendering", "fxaa", int(_opts["fxaa"]))
+ 	if _opts.has("gi"):
+ 		cfg.set_value("rendering", "gi_type", int(_opts["gi"]))
++	# Engine dynamic resolution (MABA internal scale). Written to the saved config so the
++	# level's Settings.apply_graphics_settings() picks it up at load.
++	if _opts.has("dr"):
++		var dr := int(str(_opts["dr"])) != 0
++		cfg.set_value("video", "dynamic_resolution", dr)
++		if _opts.has("drtarget"):
++			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/target_fps", int(str(_opts["drtarget"])))
++		if _opts.has("drmin"):
++			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/min_scale", float(str(_opts["drmin"])))
++		if _opts.has("drmax"):
++			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/max_scale", float(str(_opts["drmax"])))
++		if _opts.get("drdebug", "1") != "0":
++			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/debug", true)
++		print("[BENCH] dr=%s target=%s min=%s max=%s debug=%s" % [
++			dr,
++			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 0)),
++			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/min_scale", 0.35)),
++			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/max_scale", 1.0)),
++			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/debug", false))])
+ 	# Rendering toggles, read by Settings.apply_graphics_settings() at level load.
+ 	var env_map := {
+ 		"shadow": "shadow_mapping", "fxaa": "fxaa", "fog": "volumetric_fog",

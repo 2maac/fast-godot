@@ -43,9 +43,11 @@ Not ported, on purpose:
   only* (objects that move by themselves step at the rendered rate), and a correct
   version needs a present-loop that inserts generated frames plus per-pixel motion
   vectors. It is a separate feature; the temporal upscaler was requested first.
-* the **spatial EASU/RCAS upscaler** and dynamic-resolution controller/governor. EASU is
-  FSR 1.0-derived and this engine already ships real FSR 1; the controller/governor only
-  matter to the addon's UI, not to an engine scaling mode.
+* the **spatial EASU/RCAS upscaler**. EASU is FSR 1.0-derived and this engine already ships
+  real FSR 1.
+* the upstream addon's *GDScript UI plumbing* for the dynamic-resolution controller (the
+  controller itself **is** ported as an engine feature — see
+  [Dynamic resolution](#dynamic-resolution-auto) below).
 * the **Colour-adjust/glow/DoF/auto-exposure workarounds**. The addon had to reimplement
   tonemapping because it displays its own texture; an engine mode runs before the normal
   tonemapper, so glow, DoF, colour adjustments and auto-exposure keep working unchanged.
@@ -97,6 +99,63 @@ With the default `rendering/scaling_3d/fsr_sharpness = 0.2` the sharpen is **0.0
 reference project's measured default (their UI 0.5 × 0.12). Raising sharpness to 1.0 gives
 0.3, the top of the useful range.
 
+### Dynamic resolution (auto)
+
+The engine ports the upstream **dynamic-resolution controller** ("Auto" mode,
+`Maba3Controller` / `MabaDynamic`, Apache-2.0 Copyright 2026 MABA Studios) as a first-class
+Viewport feature, so the MABA internal render scale can follow a frame-time target instead of a
+fixed preset. It is **off by default**.
+
+**Settings / API**
+
+| surface | value |
+|---|---|
+| `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
+| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = `min(display refresh, Engine.max_fps)`, fallback 60 |
+| `rendering/scaling_3d/dynamic_resolution/min_scale` / `max_scale` | float, defaults `0.35` / `1.0` (render-scale bounds) |
+| `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
+| `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` | per-viewport properties (initialised from the project settings) |
+| `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
+
+**Algorithm** (ported verbatim from the upstream controller): a render-scale *rung* ladder from
+0.35 (rung −15) to 1.00 (rung 51); the rung starts at the viewport's current `scaling_3d_scale`.
+Frame time is smoothed (`avg += (dt - avg) * 0.1`); above `target * 1.02` for **20** consecutive
+frames the rung steps down (a failed step-up returns to its starting rung in one step and doubles
+the re-probe wait, capped at 3600 frames); a reachable target accumulates good frames, and after
+180 good frames (or the doubled back-off) the controller probes up one rung or several predicted
+to stay within 90 % of the frame budget (up to 16 rungs), then must prove itself for 300 frames.
+The scheduler resets its measurement on enable/mode/scale-range/viewport-size changes.
+
+**MABA interaction.** Each scale step reconfigures the 3D render buffers (new internal size), but
+the MABA temporal history lives at output resolution: `MABAEffect` reclaims its context across
+the scale-only reconfigure (`_ensure_targets` keeps the history when the target size is unchanged)
+so temporal accumulation is **not** reset by a dynamic-resolution step (verified: `first_frame=0`
+after every step). Dynamic resolution requires the MABA temporal scaling mode
+(`Viewport.scaling_3d_mode = 6`); on any other scaling mode it logs one warning and stays inert.
+
+**TPS demo.** The demo's Settings screen has a **Dynamic Resolution: Disabled / Enabled** row
+(persisted as `video/dynamic_resolution`, target FPS taken from the FPS Limit when set, else the
+project setting; enabling it selects the MABA 3 filter automatically; a status label shows
+`Active (target N fps)` / `Inactive: requires the MABA 3 filter`). Apply patch:
+[`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch). The TPS `project.godot` ships the
+five `scaling_3d/dynamic_resolution/*` defaults.
+
+**Measured** (native Metal, M5, TPS demo, VSync off, `--bench-dr=1`):
+
+| scenario | target | result |
+|---|---|---|
+| 3840x2160 window, MABA scale 1.0 | 60 fps | holds scale 1.00 (avg ≈15.7 ms), 63.5 fps — no down-scaling needed |
+| 3840x2160 window, MABA scale 1.0 | 120 fps | steps down 1.00 → 0.35 (floor; 4K output-res fixed cost makes 8.33 ms unreachable), 68.3 → 76.1 fps |
+| 1280x720 window, MABA 0.375 | 120 fps | steps **up** 0.375 → 1.00 (multi-rung probes), 207 fps — auto-quality in the headroom case |
+| any | — | MABA history preserved on every step (`[DR] maba history kept … first_frame=0`); non-MABA mode warns once and stays inert |
+
+WebGPU (Chrome 158 headless/Dawn-Metal, refreshed TPS site, 1280x720, MABA scale 1.0, uncapped,
+VSync off): no dynamic resolution 171.3 fps; DR target 120 fps holds/probes at scale 1.00 (avg
+4.9-5.2 ms against an 8.33 ms target, 24 `[DR]` traces) at 174.3 fps; DR target 240 fps steps the
+scale down (target unreachable) with 65 `[DR]` traces and 65 history-preserving context reclaims at
+176.1 fps; **0 GPU-validation / 0 SPIR-V→WGSL errors** in every run. Screenshot of the shipped web
+Settings row: [`tps_dynamic_resolution.png`](tps_dynamic_resolution.png).
+
 ### History reset
 
 There is no engine API for resetting temporal history (FSR 2 has the same problem: its
@@ -119,7 +178,10 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate |
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, frame-time feedback, `[DR]` debug) |
+| `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
+| `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
+
 | `servers/rendering/rendering_server_enums.h`, `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server.cpp` | enum value 6, temporal classification, property/project-setting hints |
 | `doc/classes/{Viewport,RenderingServer,ProjectSettings}.xml` | API docs |
 | `thirdparty/maba_upscaler/{LICENSE,NOTICE,README.md}` | Apache-2.0 license + notice |

@@ -143,6 +143,7 @@ servers/rendering/renderer_rd/storage_rd/material_storage.cpp
 servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
 servers/rendering/renderer_rd/storage_rd/mesh_storage.h
 servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
+servers/rendering/renderer_viewport.h
 servers/rendering/renderer_viewport.cpp
 servers/rendering/rendering_device.cpp
 servers/rendering/rendering_device.h
@@ -153,7 +154,9 @@ servers/rendering/rendering_device_driver.h
 servers/rendering/rendering_device_graph.cpp
 servers/rendering/rendering_device_graph.h
 servers/rendering/rendering_server.cpp
+servers/rendering/rendering_server.h
 servers/rendering/rendering_server_default.cpp
+servers/rendering/rendering_server_default.h
 servers/rendering/rendering_server_enums.h
 servers/rendering/rendering_shader_container.cpp
 servers/rendering/rendering_shader_container.h

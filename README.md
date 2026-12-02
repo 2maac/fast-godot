@@ -41,7 +41,8 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 
 3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
 since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
-(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU — see
+(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU, including its upstream
+**dynamic-resolution ("Auto") controller** as an engine-level `Viewport` feature — see
 [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
 
 ## Quick start
