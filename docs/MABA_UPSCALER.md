@@ -102,21 +102,24 @@ reference project's measured default (their UI 0.5 × 0.12). Raising sharpness t
 ### Dynamic resolution (auto)
 
 The engine implements the upstream MABA **dynamic-resolution governor** as a first-class
-`Viewport` feature: when the measured frame time misses the target, the MABA internal render scale
-steps **down** along the upstream rung ladder, and it **holds** as soon as the target (frame limiter
-or VSync) is met. This is the upstream `Maba3Controller` / `MabaDynamic` step-down logic
-(Apache-2.0, Copyright 2026 MABA Studios) with the upstream probe-up/auto-quality part deliberately
-removed by product decision: the feature is a **downscale-only performance governor**, it never
-raises the resolution above the user's Resolution Scale. It is **off by default**.
+`Viewport` feature: the MABA internal render scale adapts in **1 % steps** on the 0.30..1.00 ladder to
+the target frame time — it steps **down** while the presented rate misses the target and **up-probes**
+while the target is held, keeping the best image quality that still meets it. The VSync target is
+learned behaviourally (no monitor/refresh query): in auto mode a floor probe measures the achievable
+presented interval and a fast continuous control loop (median of the last 10 presented frames,
+≈60 ms at 165 Hz) then drops the scale while the rate is below that cap and climbs it while the cap
+is held. The step logic is based on the upstream `Maba3Controller` / `MabaDynamic` (Apache-2.0,
+Copyright 2026 MABA Studios), reworked into an engine-level bidirectional governor. It is **off by
+default**.
 
 **Settings / API**
 
 | surface | value |
 |---|---|
 | `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
-| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = hold the VSync cap discovered behaviourally (monitor agnostic; an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
+| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0` = auto = calibrate the VSync cap behaviourally and hold it bidirectionally (monitor agnostic; an active `Engine.max_fps` is used as the target when set), `>0` = explicit target FPS |
 | `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the floor, reachable down to the ladder floor **0.30** (values below 0.30 clamp) |
-| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` — the **ceiling**; the governor always starts here (1.00 = native) and only scales down |
+| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0` — the **ceiling**; the governor always starts here (1.00 = native) and moves the scale between this and `min_scale` |
 | `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
 | `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` | per-viewport properties (initialised from the project settings) |
 | `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
@@ -136,9 +139,8 @@ raises the resolution above the user's Resolution Scale. It is **off by default*
   behaviourally (floor probe: **mean of 60** presented intervals = the true average presented
   interval, i.e. the VSync interval whenever VSync is reachable, then a bounded binary search with
   median probes for the highest rung that holds it), and then runs a **continuous control loop on the
-  median of the last 10 presented intervals** (≈60 ms at 165 Hz — far faster than the old 2.5 s
-  recalibration rhythm; the median ignores single hitches, the cap mean keeps a jittery/bimodal
-  browser interval from being under-read):
+  median of the last 10 presented intervals** (≈60 ms at 165 Hz; the median ignores single
+  hitches, the cap mean keeps a jittery/bimodal browser interval from being under-read):
   - below the cap (`poll > cap * 1.02` for 3 consecutive polls) → **down one 1 % rung** (never below
     `min_scale`) — it keeps dropping while the presented rate is below VSync;
   - holding the cap (`poll <= cap * 1.02` for 6 consecutive polls) → **up-probe one 1 % rung** (never
@@ -237,7 +239,7 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, frame-time feedback, `[DR]` debug) |
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, behavioural VSync-cap calibration, 10-frame median control loop, `[DR]` debug) |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 

@@ -2,30 +2,30 @@
 
 > **2026-12-02 (MABA 3 dynamic resolution):** the upstream MABA Upscaler 3 dynamic-resolution
 > controller (Apache-2.0, Copyright 2026 MABA Studios) is now an **engine-level Viewport feature** —
-> a **monitor-agnostic, downscale-only performance governor**: `rendering/scaling_3d/dynamic_resolution/
+> a **monitor-agnostic bidirectional performance governor**: `rendering/scaling_3d/dynamic_resolution/
 > {enabled,target_fps,min_scale,max_scale,debug}` project settings, `Viewport.dynamic_resolution_*`
 > properties, `RenderingServer.viewport_set_dynamic_resolution_*` setters and the readback
 > `viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()`. An explicit
 > FPS limit is used as the target (downscale when missed, hold when met) and needs no monitor data.
-> With FPS limit 0 it **calibrates the VSync cap behaviourally and monitor-agnostically**: one short
-> floor probe learns the achievable presented interval, a bounded binary search (1.5 % accept) plus a
-> downward refinement walk (step down while the presented rate still improves) finds the internal
-> scale (ladder 0.30..1.00) that actually achieves it, and it holds there — no refresh-rate query or
-> estimate, identical on 60/120/144/165 Hz and on the browser's rAF pacing; if improvements persist it
-> walks to `min_scale`, and when output/CPU cost bounds the rate it holds at the best point and says
-> nothing (fps then legitimately stays below VSync). One brief floor dip per calibration, then stable
-> (re-calibration only when the learned cap is missed/re-learned, rate-limited + backed off).
-> The ceiling is `dynamic_resolution_max_scale` (default 1.0 / native) and the governor **always
-> starts at 1.0**, only scaling down to the configured floor (`min_scale`, TPS ships 0.30); the
-> Resolution Scale preset is ignored while dynamic resolution is enabled (the TPS Settings screen
-> greys it out and the demo re-applies its saved preset when disabled). MABA temporal history is preserved across scale steps (context
-> reclaim, `first_frame=0`). MABA-mode only, off by default, one warning + inert on other modes.
-> TPS demo: **Dynamic Resolution** and **Dynamic Min Scale (0.30/0.50/0.70/1.00)** Settings rows, five
-> defaults in `project.godot`, bench hooks `dr/drtarget/drmin/drdebug`; the level's on-screen debug
-> overlay prints the current adapted scale (`Render Scale: X.XX` + `Dynamic Res: … (min Y.YY)`) with
-> the other stats, and the bench lines carry `dscale=…`; the browser build is exported and verified
-> (below). Patch bundle regenerated and round-trip verified in this cycle (sizes/hashes
-> in the environment snapshot below).
+> With FPS limit 0 it **calibrates the VSync cap behaviourally** — floor probe = **mean of 60**
+> presented intervals (the true average presented interval, so a jittery/bimodal browser interval is
+> not under-read), then a bounded binary search with median probes for the starting rung — and runs a
+> **continuous control loop on the median of the last 10 presented intervals** (~60 ms at 165 Hz):
+> below the cap for 3 consecutive polls → **−1 % rung** (down to `min_scale`); holding the cap for 6
+> consecutive polls → **+1 % up-probe**, kept while the cap holds and reverted with a 0.5–4 s back-off
+> when it breaks, so the scale **drops while the presented rate is below VSync and climbs back for
+> image quality while VSync is held** — no refresh-rate query or estimate anywhere, identical on
+> 60/120/144/165 Hz and on the browser's rAF pacing. If something outside the internal scale bounds
+> the rate (output resolution/post/CPU) the loop walks to `min_scale` and holds, and fps can then
+> legitimately stay below VSync. Ceiling = `max_scale` (1.0 / native) and the start is always 1.0;
+> the Resolution Scale preset is ignored while dynamic resolution is enabled (the TPS Settings screen
+> greys it out and the demo re-applies its saved preset when disabled); floor = `min_scale` (TPS
+> ships 0.30). MABA temporal history is preserved across scale steps (context reclaim,
+> `first_frame=0`). MABA-mode only, off by default, one warning + inert on other modes. TPS demo:
+> **Dynamic Resolution** and **Dynamic Min Scale (0.30/0.50/0.70/1.00)** Settings rows, five defaults
+> in `project.godot`, the on-screen debug overlay shows the live adapted scale, bench stats carry
+> `dscale=…`, and the browser build is exported and verified (below). Patch bundle regenerated and
+> round-trip verified in this cycle (sizes/hashes in the environment snapshot below).
 
 > **2026-12-02 (MABA 3 temporal upscaler):** a new first-class 3D scaling mode
 > **`MABA 3 (Temporal - Fast)` = 6** was added (append-only after `NEAREST`;
@@ -406,7 +406,7 @@ already have a toolchain are unaffected).
 | other worktrees | **the previous build/verification trees were pruned with `/tmp` on 2026-12-01** (`/tmp/godot48` history, `/tmp/ref472`, `/tmp/applytest*`, `/tmp/node-test`, `/tmp/chrome-test`, the old site backups). `/tmp` now holds what this cycle needs: **`/tmp/godot48-rc1`** (pristine stack build tree), **`/tmp/godot48-shadow`** and **`/tmp/godot48-temporal`** (the two concurrent engine-fix worktrees), **`/tmp/fg-verify/`** (verification harness: `cdp.mjs` Chrome DevTools driver, `serve_coop.py` COOP/COEP static server, `w1-refresh.sh` rebuild script, logs and screenshots under `/tmp/fg-verify/out`, `bin/flock` lock shim) and **`/tmp/site-pre-refresh`** (pre-refresh site for rollback); the owner-review build adds **`/tmp/tps-review-demo`** (demo copy with the mode-7 Settings button) and **`/tmp/site-review7`** (the mode-7 review export, served on :8321) |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
 | toolchain (single SDK) | `~/fast_godot_toolchain`, **19 GB** (engine source + 5.8 GB SCons cache + Grit profile trees): Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current (final) stack (**re-synced from `/tmp/godot48-rc1` inside the build lock before every build/export**; last sync 2026-12-02 09:00 for the GI-parity artifact refresh). It is the single source Grit builds editor and web templates from, so concurrent agents each rsync their variant in inside the lock and a build only reflects the stack synced in that window. Also `scons-cache`, `engine/source/out/grit-profiles/*` (seeded per profile on export) and `tint-cli-cache`. **Host dependency of the final stack:** Grit per-project web builds need `glslangValidator` on PATH (`/opt/homebrew/bin/glslangValidator`; `GLSLANG=` honoured) for the new `drivers/webgpu/wgsl_precompile.py` step. Heavy work serialises on `/tmp/fast-godot-build.lock` (macOS has no `flock(1)`; shim `/tmp/fg-verify/bin/flock`) |
-| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 21:47** from the final stack in `/tmp/godot48-rc1` (GI parity + positional shadows + the MABA 3 temporal upscaler with its monitor-agnostic downscale-only dynamic-resolution governor, no pmndrs upscalers) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,240,608 B**, sha256 **`2071d650…`**; raw `bin/` output is 111,891,000 B sha256 `4c3ff33f…`. `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 21:48 (**58,403,543 B**, sha256 `69b87860…`). Current shipping build; earlier builds are history |
+| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 21:47** from the final stack in `/tmp/godot48-rc1` (GI parity + positional shadows + the MABA 3 temporal upscaler with its monitor-agnostic bidirectional dynamic-resolution governor, no pmndrs upscalers) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,240,608 B**, sha256 **`2071d650…`**; raw `bin/` output is 111,891,000 B sha256 `4c3ff33f…`. `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 21:48 (**58,403,543 B**, sha256 `69b87860…`). Current shipping build; earlier builds are history |
 | installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 21:47 build** (`Contents/MacOS/Godot` 111,240,608 B, sha256 `2071d650…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 21:53, GI-enabled + threads=yes + positional-shadow fix + the MABA 3 scaling mode and its TPS Settings entry, no pmndrs upscalers).
 | web template | **Rebuilt 2026-12-02 21:49/21:51 from the final stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **13,990,794 B**, zip sha256 **`14b2e93b…`** (`godot.wasm` 50,006,206 B sha256 `316596f3…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **13,967,918 B**, zip sha256 **`2f0b1118…`** (`godot.wasm` 49,510,876 B sha256 `94fba4ef…`). Both string-checked: no `pmndrs` symbols remain; they are the first templates built with the MABA 3 temporal upscaler.
 | export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-02 21:53, GI parity + positional shadows + the MABA 3 temporal upscaler with its monitor-agnostic bidirectional dynamic-resolution governor — always starts at 1.0, 10-frame median polls (down while below the calibrated VSync cap, up-probe while it holds), Resolution Scale presets greyed while active — plus the TPS Dynamic Resolution + Dynamic Min Scale Settings rows, no pmndrs upscalers)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable, `rendering/driver/depth_prepass/enable=false` and no "pmndrs" Settings buttons: `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,898,327 B** sha256 **`31eb0f0a…`**, `index.pck` **596,864,176 B** sha256 **`1edffb0c…`**. The PCK contains the "MABA 3 (Temporal)" Settings entry (`docs/tps_maba3_settings.patch`; Settings → Resolution Scale Filter, scale below Native). Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[BENCH] phases=0.375:6` (MABA) and `phases=0.375:0` (bilinear) both hold the 60 fps VSync cap with 0 GPU-validation / 0 SPIR-V→WGSL errors after warm-up; native Metal on the same TPS level measures 114.8 fps (MABA) vs 134.5 fps (bilinear) uncapped at 0.375 scale, so the effect costs ~1.3 ms/frame. `~/site/maba_parity/` also holds the deterministic upscaler A/B demo export (`demos/maba_parity`, threads=no, URL options `?mode=6&scale=0.59`). `/tmp/site-pre-refresh-20261202` holds an older pre-fix copy for rollback |

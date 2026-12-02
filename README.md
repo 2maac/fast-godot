@@ -42,8 +42,11 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
 since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
 (`rendering/scaling_3d/mode = 6`) on native **and** WebGPU, including its upstream
-**dynamic-resolution ("Auto") controller** as an engine-level, downscale-only `Viewport`
-governor (always starts at native 1.0, floor configurable down to 0.30; targets an explicit FPS limit, or calibrates and holds the VSync cap monitor-agnostically; the Resolution Scale preset is greyed out while it is active) — see
+**dynamic-resolution ("Auto") controller** as an engine-level `Viewport` governor that adapts the
+MABA internal scale in 1 % steps — down while the presented rate is below the VSync cap, back up
+while it holds — starting at native 1.0 with the floor configurable down to 0.30; it targets an
+explicit FPS limit or calibrates the VSync cap monitor-agnostically, and greys out the Resolution
+Scale preset while it is active — see
 [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
 
 ## Quick start

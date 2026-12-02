@@ -699,15 +699,18 @@ differences).
 
 The upstream MABA Upscaler 3 dynamic-resolution controller (`Maba3Controller` /
 `MabaDynamic`, Apache-2.0, Copyright 2026 MABA Studios) is now part of the engine as an
-**engine-level, monitor-agnostic, downscale-only performance governor**: it lowers the MABA internal
-render scale when the frame time misses its target and **holds** once the target is met — it never
-raises the scale above the user's Resolution Scale (the anchor/ceiling), never probes up, and never
-queries or estimates the display refresh rate. With an explicit FPS limit it targets that rate; with
-the FPS limit at 0 it **searches for the VSync cap behaviourally** (lower the scale while the
-presented frame rate improves; when a step no longer improves it, restore that rung and hold), which
-works the same on any monitor and on the browser's rAF pacing. The scale can drop to the configured
-floor, down to the ladder floor **0.30** (ladder 0.30..1.00). Off by default; opt-in per project or
-viewport.
+**engine-level, monitor-agnostic bidirectional performance governor**: it adapts the MABA internal
+render scale in **1 % rungs** on the 0.30..1.00 ladder — down while the presented rate misses the
+target, up-probing while the target is held (best image quality that still meets it). It never
+queries or estimates the display refresh rate. An explicit FPS limit is the target; with the FPS
+limit at 0 it calibrates the VSync cap behaviourally (floor probe = mean of 60 presented intervals)
+and runs a continuous control loop on the median of the last 10 presented intervals (below cap for 3
+consecutive polls → −1 % rung; at cap for 6 → +1 % up-probe with revert + 0.5–4 s back-off). That
+works the same on any monitor and on the browser's rAF pacing, and when the rate is bounded by
+something other than the internal scale it walks to `min_scale` and holds. The scale is capped at
+`max_scale` (1.0, the start) and floored at `min_scale`, down to the ladder floor **0.30**; the
+Resolution Scale preset is ignored while dynamic resolution is enabled. Off by default; opt-in per
+project or viewport.
 
 Changes (all `0005`; the 3 layer paths added for this feature were already registered in the
 previous turn):
@@ -718,13 +721,12 @@ previous turn):
   `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()`
   (`rendering_server{,_default}.{h,cpp}`, `scene/main/viewport.{h,cpp}`, docs XML);
 - the governor in `servers/rendering/renderer_viewport.{h,cpp}`: **ceiling =
-  `dynamic_resolution_max_scale` (default 1.0) and the start is always the ceiling** — the governor
-  only scales down towards `min_scale`, and `Viewport.scaling_3d_scale` / the Resolution Scale preset
-  is ignored while it is enabled; explicit-target mode (one rung down after 20 consecutive
-  over-budget frames, hold otherwise); auto mode = behavioural VSync-cap calibration (floor probe,
-  1.5 %-accept binary search, downward refinement walk while the presented rate still improves),
-  hold, rate-limited/exponential backoff; `[DR]` debug lines with `state/cap/ceil/lo/hi/avg` and
-  calibration `chosen`/`best` means;
+  `dynamic_resolution_max_scale` (default 1.0) and the start is always the ceiling**; the
+  Resolution Scale preset is ignored while it is enabled; explicit-target mode (steps down when the
+  target is missed, holds otherwise); auto mode = behavioural VSync-cap calibration (mean floor
+  probe + median binary-search probes) followed by a 10-frame median control loop (3-poll downstep,
+  6-poll up-probe with revert/back-off); `[DR]` debug lines with
+  `state/cap/ceil/lo/hi/poll/over/good/upbackoff`;
 - `servers/rendering/renderer_rd/effects/maba.{h,cpp}` + `render_forward_clustered.{h,cpp}`:
   scale-only render-buffer reconfigurations reclaim the MABA context, so the output-resolution
   temporal history is preserved across dynamic-resolution steps (`first_frame=0`) instead of reset.
