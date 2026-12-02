@@ -405,7 +405,7 @@ already have a toolchain are unaffected).
 | layer completeness (2026-12-02) | all **1,813** changed files in `/tmp/godot48-rc1` are covered by the **1,817**-path union of `patches/layers/*.files` (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30) with 0 uncovered |
 | other worktrees | **the previous build/verification trees were pruned with `/tmp` on 2026-12-01** (`/tmp/godot48` history, `/tmp/ref472`, `/tmp/applytest*`, `/tmp/node-test`, `/tmp/chrome-test`, the old site backups). `/tmp` now holds what this cycle needs: **`/tmp/godot48-rc1`** (pristine stack build tree), **`/tmp/godot48-shadow`** and **`/tmp/godot48-temporal`** (the two concurrent engine-fix worktrees), **`/tmp/fg-verify/`** (verification harness: `cdp.mjs` Chrome DevTools driver, `serve_coop.py` COOP/COEP static server, `w1-refresh.sh` rebuild script, logs and screenshots under `/tmp/fg-verify/out`, `bin/flock` lock shim) and **`/tmp/site-pre-refresh`** (pre-refresh site for rollback); the owner-review build adds **`/tmp/tps-review-demo`** (demo copy with the mode-7 Settings button) and **`/tmp/site-review7`** (the mode-7 review export, served on :8321) |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
-| toolchain (single SDK) | `~/fast_godot_toolchain`, **19 GB** (engine source + 5.8 GB SCons cache + Grit profile trees): Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current (final) stack (**re-synced from `/tmp/godot48-rc1` inside the build lock before every build/export**; last sync 2026-12-02 09:00 for the GI-parity artifact refresh). It is the single source Grit builds editor and web templates from, so concurrent agents each rsync their variant in inside the lock and a build only reflects the stack synced in that window. Also `scons-cache`, `engine/source/out/grit-profiles/*` (seeded per profile on export) and `tint-cli-cache`. **Host dependency of the final stack:** Grit per-project web builds need `glslangValidator` on PATH (`/opt/homebrew/bin/glslangValidator`; `GLSLANG=` honoured) for the new `drivers/webgpu/wgsl_precompile.py` step. Heavy work serialises on `/tmp/fast-godot-build.lock` (macOS has no `flock(1)`; shim `/tmp/fg-verify/bin/flock`) |
+| toolchain (single SDK) | `~/fast_godot_toolchain`, **11 GB** on disk (`du -sh`, 2026-12-02 — currently ~7.3 GB SCons cache + 2.5 GB engine source; earlier records said 19 GB): Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current (final) stack (**re-synced from `/tmp/godot48-rc1` inside the build lock before every build/export**; last sync 2026-12-02 09:00 for the GI-parity artifact refresh). It is the single source Grit builds editor and web templates from, so concurrent agents each rsync their variant in inside the lock and a build only reflects the stack synced in that window. Also `scons-cache`, `engine/source/out/grit-profiles/*` (seeded per profile on export) and `tint-cli-cache`. **Host dependency of the final stack:** Grit per-project web builds need `glslangValidator` on PATH (`/opt/homebrew/bin/glslangValidator`; `GLSLANG=` honoured) for the new `drivers/webgpu/wgsl_precompile.py` step. Heavy work serialises on `/tmp/fast-godot-build.lock` (macOS has no `flock(1)`; shim `/tmp/fg-verify/bin/flock`) |
 | staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 21:47** from the final stack in `/tmp/godot48-rc1` (GI parity + positional shadows + the MABA 3 temporal upscaler with its monitor-agnostic bidirectional dynamic-resolution governor, no pmndrs upscalers) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,240,608 B**, sha256 **`2071d650…`**; raw `bin/` output is 111,891,000 B sha256 `4c3ff33f…`. `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 21:48 (**58,403,543 B**, sha256 `69b87860…`). Current shipping build; earlier builds are history |
 | installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 21:47 build** (`Contents/MacOS/Godot` 111,240,608 B, sha256 `2071d650…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 21:53, GI-enabled + threads=yes + positional-shadow fix + the MABA 3 scaling mode and its TPS Settings entry, no pmndrs upscalers).
 | web template | **Rebuilt 2026-12-02 21:49/21:51 from the final stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **13,990,794 B**, zip sha256 **`14b2e93b…`** (`godot.wasm` 50,006,206 B sha256 `316596f3…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **13,967,918 B**, zip sha256 **`2f0b1118…`** (`godot.wasm` 49,510,876 B sha256 `94fba4ef…`). Both string-checked: no `pmndrs` symbols remain; they are the first templates built with the MABA 3 temporal upscaler.
@@ -518,8 +518,9 @@ already have a toolchain are unaffected).
    the manifest's sampled-texture requirement (other maxima are recorded).
    `0005` is now **5,957,901 B** and its layer list is **162** paths. **MABA 3 temporal
    upscaler (2026-12-02):** `effects/maba.{h,cpp}` + `shaders/effects/maba_tsr_{resolve,
-   present}.glsl` (new scaling mode 6, native + WebGPU) — the `0005` layer list is now
-   **169** paths / **6,074,479 B**.
+   present}.glsl` (new scaling mode 6, native + WebGPU) — that took the `0005` layer list to
+   **169** paths / **6,074,479 B**; the 2026-12-02 dynamic-resolution governor added three
+   more paths, so it is now **172** paths / **6,138,928 B**.
 6. `0006-thirdparty-vendored` — Tint + SPIRV-Tools + the MABA Upscaler 3
    license/notice under `thirdparty/maba_upscaler/` (1,220 layer paths).
 7. `0007-tools-fixtures-docs` — tools/, toolchain, test_project, docs; the
@@ -944,7 +945,10 @@ RGBA16F TAA-shader binding, because RG16F is not a WebGPU storage texture format
 (the device would otherwise promote it to RG32F and break the copy-shader write
 binding).
 
-Remaining Forward+ limitations (documented, intentional):
+Remaining Forward+ limitations as of 2026-11-27 (several are since closed — SDFGI
+occlusion and the packed-light-path difference were fixed by the 2026-12-02
+GI-parity work, and HTML5 no longer bakes shaders since 2026-12-01; see the
+2026-12-02 blocks at the top and `GI_PARITY.md`):
 
 - **SDFGI is enabled** on WebGPU (tag `529407b9fc`, 2026-11-27). Its packed UINT
   storage textures (`R32_UINT` for light/lightprobe data, `R16_UINT` for
@@ -1513,9 +1517,12 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
     difference seen earlier when comparing the native editor SDFGI with HTML5
     was **volumetric fog**, not SDFGI: the TPS demo now leaves volumetric fog
     off on WebGPU, and with fog off the HTML5 palette matches the native
-    editor. Remaining differences: SDFGI occlusion is disabled, and the
-    editor's packed light path is not bit-identical to the RGBA16F path.
-    Forward+ bake is ~1524 stages (~3-6 min).
+    editor. Remaining differences at that point: SDFGI occlusion was disabled and
+    the editor's packed light path was not bit-identical to the RGBA16F path —
+    both were closed by the 2026-12-02 GI-parity rounds (occlusion is now ported
+    and verified; see `GI_PARITY.md`). `Forward+ bake is ~1524 stages (~3-6 min)` is
+    history for HTML5: since 2026-12-01 web exports do not bake shaders at all
+    (the figure only applies to native Fast presets that keep the Shader Baker).
 11. **MSAA/depth sampler bindings + TAA (2026-11-27, later) — FIXED.** A
     real-Chrome run with MSAA enabled failed bind-group creation on
     `ResolveShaderRD` (`Filtering sampler ... NonFiltering`); combined
@@ -1526,12 +1533,12 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
 12. **pmndrs upscalers removed (2026-12-02).** The provisional pmndrs spatial
     (mode 6) and temporal (mode 7) upscalers were removed from the stack at the
     owner's request: engine effects, enum values, renderer seams, the WGSL
-    tooling, the demo Settings buttons and the port docs are gone. Only
-    bilinear/nearest (modes 0/5), FSR 1 (1) and FSR 2 (2) remain as
-    `Scaling3DMode` values (plus native MetalFX on Metal); `SCALING_3D_MODE_MAX`
-    is 6. Current artifact hashes are in the Environment snapshot rows above; the
-    removal details are in the two 2026-12-02 sections at the top of this file and
-    in `PATCH_STACK.md`.
+    tooling, the demo Settings buttons and the port docs are gone. The remaining
+    `Scaling3DMode` values were bilinear/nearest (0/5), FSR 1 (1), FSR 2 (2) and
+    native MetalFX; the MABA 3 temporal upscaler was then added as mode 6, so
+    `SCALING_3D_MODE_MAX` is **7** (`MABA_UPSCALER.md`). Current artifact hashes
+    are in the Environment snapshot rows above; the removal details are in the
+    two 2026-12-02 sections at the top of this file and in `PATCH_STACK.md`.
 13. **Web occlusion culling is enabled but shows no TPS win (2026-11-28).**
     Patch `0003` compiles the raycast/Embree module into web builds, so
     `use_occlusion_culling` is honoured and the build-time warning is gone
@@ -1777,13 +1784,14 @@ with zero mismatches, and the moved tag archive contains
   new HEAD). On 2026-11-26 a rebuild after committing kept the previous hash
   (`834c3d4fc`) until forced; a stale hash changes ShaderRD cache keys, so
   editor-baked shader caches would miss at runtime.
-- **pmndrs temporal REMOVED (2026-12-02)**: the temporal upscaler (mode 7 /
-  milestone 2b) was removed entirely at the owner's request — effect, WGSL/SPIR-V
-  modules, enums, project settings, viewport/renderer seam and the TPS demo
-  Settings entry. Only pmndrs Spatial (mode 6) remains; do not re-introduce the
-  temporal mode without a fresh contract and owner sign-off. The TPS demo was
-  re-exported spatial-only, so its settings screen has only the "pmndrs Spatial"
-  button (stale saved `scale_filter=7` values are sanitized to the default).
+- **Both pmndrs upscalers REMOVED (2026-12-02)**: the provisional pmndrs temporal
+  upscaler (mode 7 / milestone 2b) and then the spatial one (mode 6) were removed
+  entirely at the owner's request — effects, WGSL/SPIR-V modules, enums, project
+  settings, viewport/renderer seams, the WGSL→SPIR-V generator and the TPS demo
+  Settings entries. **No pmndrs code remains**; do not re-introduce either mode
+  without a fresh contract and owner sign-off. The current TPS demo Settings
+  screen offers Bilinear / AMD FSR 1.0 / AMD FSR 2.2 plus MABA 3 (Temporal), and
+  its settings sanitizer resets a stale saved `scale_filter` (6/7) to the default.
 - **Web occlusion culling (2026-11-28)**: it is now **compiled in** (patch
   `0003` overrides `platform/web/detect.py` to `module_raycast_enabled: True`),
   so web builds honour `rendering/occlusion_culling/use_occlusion_culling` and
