@@ -5,7 +5,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta and the 2026-12-02 SDFGI/VoxelGI parity work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 951,946 B, `0005` 6,589,441 B, `0007` 3,558,999 B, 1,816 changed paths covered by the 1,819-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-01 pmndrs-temporal milestone-2b delta and the 2026-12-02 SDFGI/VoxelGI parity work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 52,689 B, `0004` 952,254 B, `0005` 6,592,696 B, `0007` 3,558,999 B, 1,816 changed paths covered by the 1,819-path layer union). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
 GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
@@ -686,6 +686,29 @@ layer with its `patches/layers/*.files` list reproduces all 8 patches
 **byte-identically**; and the applied tree is byte-identical to the
 `/tmp/godot48-rc1` build/verification tree (rsync `--checksum` dry run: 0
 differences).
+
+## 2026-12-02: WebGPU positional shadow-atlas fix (multi-light spot/omni shadows)
+
+WebGPU render passes have no render area, so a `loadOp = Clear` clears the whole
+attachment. The positional shadow atlas renders one cell per light/pass and the
+renderer cleared on every pass, wiping every earlier light's shadow cell (only
+the last positional light survived; OmniLight3D unshadowed entirely), which the
+per-light verification never caught because a one-light scene only has one pass.
+The WebGPU driver also never reported the forced dual-paraboloid omni path as
+"used", so no DP shadow pipeline was precompiled.
+
+- `0004` (webgpu driver): **951,946 -> 952,254 B** — new driver trait
+  `API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED` (WebGPU returns 1).
+- `0005` (engine/renderer): **6,589,441 -> 6,592,696 B** —
+  `RenderingDevice::render_pass_region_clear_supported()`,
+  `RenderForwardClustered::_render_shadows()` only requests a positional-pass
+  clear on backends that support region clears (first pass still clears the
+  whole atlas), and `LightStorage` marks/coerces the dual-paraboloid path when
+  the driver forces DP so the DP shadow pipelines are compiled.
+- Verification and hashes: see `WEBGPU_HANDOFF.md` 2026-12-02 "WebGPU positional
+  shadow fix". Round-trip re-verified byte-identical; editor/templates/site
+  rebuilt 2026-12-02 11:29-11:34 (`BUILD.txt` refreshed). Owner browser check of
+  in-level shadows on the published site pending.
 
 ## 2026-12-02 (round 7): VoxelGI multi-instance bindings
 

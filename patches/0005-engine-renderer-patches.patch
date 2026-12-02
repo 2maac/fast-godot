@@ -93739,7 +93739,7 @@ index 496e7ac3594..b4c668c2a26 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..5752f3705b1 100644
+index 028f18de6bc..4c4b3e2b6f9 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -30,7 +30,10 @@
@@ -93815,6 +93815,15 @@ index 028f18de6bc..5752f3705b1 100644
  		if (p_render_list == RENDER_LIST_OPAQUE) {
  			// Opaque fills motion and alpha lists.
  			render_list[RENDER_LIST_MOTION].clear();
+@@ -1671,7 +1705,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
+ 		}
+ 		//render positional shadows
+ 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
+-			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform);
++			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, RD::get_singleton()->render_pass_region_clear_supported(), p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform);
+ 		}
+ 
+ 		_render_shadow_process();
 @@ -1863,11 +1897,39 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		SCALE_NONE,
  		SCALE_FSR2,
@@ -96627,19 +96636,42 @@ index 8348f33f336..2eacdebbe2a 100644
  			skin_offset += params.skin_weight_offset;
  
 diff --git a/servers/rendering/renderer_rd/storage_rd/light_storage.cpp b/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
-index 9904926b30f..6c2f82fd5ac 100644
+index 9904926b30f..f91570395b1 100644
 --- a/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
 +++ b/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
-@@ -48,6 +48,8 @@ LightStorage *LightStorage::get_singleton() {
+@@ -48,6 +48,17 @@ LightStorage *LightStorage::get_singleton() {
  LightStorage::LightStorage() {
  	singleton = this;
  
 +	force_omni_dual_paraboloid = RD::get_singleton()->force_omni_dual_paraboloid_shadows();
++	if (force_omni_dual_paraboloid) {
++		// The driver cannot render cube shadow maps (WebGPU), so every omni light is
++		// rendered with the dual-paraboloid atlas path. The renderer's shadow pipeline
++		// set is chosen from these "used" flags, not from the per-light mode getter,
++		// so mark DP as used here or no DP shadow pipeline is ever compiled and omni
++		// shadows silently rasterize nothing (this was the WebGPU "no omni shadows"
++		// bug: OmniLight3D defaults to SHADOW_CUBE and only set the cubemap flag).
++		shadow_dual_paraboloid_used = true;
++	}
 +
  	TextureStorage *texture_storage = TextureStorage::get_singleton();
  
  	directional_shadow.size = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/size");
-@@ -394,6 +396,9 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
+@@ -378,6 +389,13 @@ void LightStorage::light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowM
+ 	Light *light = light_owner.get_or_null(p_light);
+ 	ERR_FAIL_NULL(light);
+ 
++	if (force_omni_dual_paraboloid) {
++		// Keep the per-light mode consistent with light_omni_get_shadow_mode(), which
++		// always reports dual paraboloid on such drivers, and never flag the cubemap
++		// path as used there.
++		p_mode = RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID;
++	}
++
+ 	light->omni_shadow_mode = p_mode;
+ 
+ 	light->version++;
+@@ -394,6 +412,9 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
  	const Light *light = light_owner.get_or_null(p_light);
  	ERR_FAIL_NULL_V(light, RSE::LIGHT_OMNI_SHADOW_CUBE);
  
@@ -97297,7 +97329,7 @@ index 60374910e21..faa93df4f6c 100644
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..c2aa5c4fd47 100644
+index eceb8b7ab67..c617c728b48 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -97337,7 +97369,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  				p_staging_buffers.blocks.write[block_idx].frame_used = 0;
  				p_staging_buffers.blocks.write[block_idx].fill_amount = 0;
-@@ -1248,6 +1255,24 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
+@@ -1248,6 +1255,28 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
  	return _buffer_update(buffer, p_buffer, p_offset, p_size, p_data);
  }
  
@@ -97359,10 +97391,14 @@ index eceb8b7ab67..c2aa5c4fd47 100644
 +	return driver->api_trait_get(RDD::API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED) == 0;
 +}
 +
++bool RenderingDevice::render_pass_region_clear_supported() {
++	return driver->api_trait_get(RDD::API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED) == 0;
++}
++
  Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void *p_userdata, VectorView<CallbackResource> p_resources) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -1369,6 +1394,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
+@@ -1369,6 +1398,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
  				"Size is larger than the buffer.");
  	}
  
@@ -97378,7 +97414,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	_check_transfer_worker_buffer(buffer);
  
  	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-@@ -1502,12 +1536,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
+@@ -1502,12 +1540,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
  	return driver->buffer_persistent_map_advance(buffer->driver_id, frames_drawn);
  }
  
@@ -97393,7 +97429,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  }
  
  RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
-@@ -1545,15 +1579,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -1545,15 +1583,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  	}
  
  	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -97415,7 +97451,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -1576,7 +1613,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1576,7 +1617,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  	Buffer texture_buffer;
  	texture_buffer.size = size_bytes;
  	BitField<RDD::BufferUsageBits> usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_TEXEL_BIT);
@@ -97428,7 +97464,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	ERR_FAIL_COND_V(!texture_buffer.driver_id, RID());
  
  	// Texture buffers are assumed to be immutable unless they don't have initial data.
-@@ -1591,7 +1632,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1591,7 +1636,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  		ERR_FAIL_V(RID());
  	}
  
@@ -97437,7 +97473,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  		_buffer_initialize(&texture_buffer, p_data);
  	}
  
-@@ -1762,7 +1803,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1762,7 +1807,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	tv.swizzle_a = p_view.swizzle_a;
  
  	// Create.
@@ -97445,7 +97481,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	Texture texture;
  	format.usage_bits |= forced_usage_bits;
  	format.samples = driver->texture_get_nearest_supported_samples(format);
-@@ -1819,15 +1859,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1819,15 +1863,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	if (data.size()) {
  		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
  		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
@@ -97475,7 +97511,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	return id;
  }
  
-@@ -2196,6 +2247,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2196,6 +2251,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -97488,7 +97524,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	// The algorithm operates on two passes, one to figure out the total size the staging buffer will require to allocate and another one where the copy is actually performed.
  	uint32_t staging_worker_offset = 0;
  	uint32_t staging_local_offset = 0;
-@@ -2260,7 +2317,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2260,7 +2321,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
  					uint64_t staging_buffer_offset = staging_worker_offset + staging_local_offset;
  					uint8_t *write_ptr_mipmap_layer = write_ptr + staging_buffer_offset;
@@ -97507,7 +97543,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = staging_buffer_offset;
-@@ -2311,6 +2378,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2311,6 +2382,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	return OK;
  }
  
@@ -97703,7 +97739,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -2354,6 +2610,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2354,6 +2614,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -97719,7 +97755,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	uint32_t region_size = texture_upload_region_size_px;
  
  	const uint8_t *read_ptr = p_data.ptr();
-@@ -2413,7 +2678,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2413,7 +2682,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  					ERR_FAIL_COND_V(region_w % block_w, ERR_BUG);
  					ERR_FAIL_COND_V(region_h % block_h, ERR_BUG);
  
@@ -97739,7 +97775,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = alloc_offset;
-@@ -2753,6 +3029,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
+@@ -2753,6 +3033,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
  
  	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
  		return driver->texture_get_data(tex->driver_id, p_layer);
@@ -97754,7 +97790,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	} else {
  		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
  		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
-@@ -2880,12 +3164,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
+@@ -2880,12 +3168,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
  	get_data_request.depth = tex->depth;
  	get_data_request.format = tex->format;
  	get_data_request.mipmaps = tex->mipmaps;
@@ -97776,7 +97812,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	uint32_t required_align = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
  	uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
  	uint32_t region_size = texture_download_region_size_px;
-@@ -3258,6 +3550,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
+@@ -3258,6 +3554,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
  		RDD::Attachment description;
  		description.format = p_attachments[i].format;
  		description.samples = p_attachments[i].samples;
@@ -97784,7 +97820,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  		// We can setup a framebuffer where we write to our VRS texture to set it up.
  		// We make the assumption here that if our texture is actually used as our VRS attachment.
-@@ -3941,10 +4234,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3941,10 +4238,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -97800,7 +97836,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
-@@ -3953,7 +4248,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3953,7 +4252,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -97809,7 +97845,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4159,10 +4454,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4159,10 +4458,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -97825,7 +97861,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
  
  	// Index buffers are assumed to be immutable unless they don't have initial data.
-@@ -4171,7 +4468,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4171,7 +4472,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
  	}
  
@@ -97834,7 +97870,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  		_buffer_initialize(&index_buffer, p_data);
  	}
  
-@@ -4265,6 +4562,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
+@@ -4265,6 +4566,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
  	Ref<RenderingShaderContainer> shader_container = container_format.create_container();
  	ERR_FAIL_COND_V(shader_container.is_null(), Vector<uint8_t>());
  
@@ -97863,7 +97899,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	// Compile shader binary from SPIR-V.
  	bool code_compiled = shader_container->set_code_from_spirv(p_shader_name, p_spirv);
  	ERR_FAIL_COND_V_MSG(!code_compiled, Vector<uint8_t>(), vformat("Failed to compile code to native for SPIR-V."));
-@@ -4304,6 +4623,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4304,6 +4627,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
  	ERR_FAIL_COND_V(!shader_id, RID());
  
@@ -97876,7 +97912,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	_THREAD_SAFE_METHOD_
  
  	// All good, let's create modules.
-@@ -4318,11 +4643,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4318,11 +4647,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	Shader *shader = shader_owner.get_or_null(id);
  	ERR_FAIL_NULL_V(shader, RID());
  
@@ -97892,7 +97928,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  	for (int i = 0; i < shader->uniform_sets.size(); i++) {
  		uint32_t format = 0; // No format, default.
-@@ -4382,6 +4706,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4382,6 +4710,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	return id;
  }
  
@@ -97966,7 +98002,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  void RenderingDevice::shader_destroy_modules(RID p_shader) {
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL(shader);
-@@ -4425,10 +4816,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4425,10 +4820,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		// stick to the known/intended use cases and scream if we deviate from it.
  		buffer.usage.clear_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT);
  	}
@@ -97982,7 +98018,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Uniform buffers are assumed to be immutable unless they don't have initial data.
-@@ -4437,7 +4830,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4437,7 +4834,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -97991,7 +98027,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -6127,7 +6520,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -6127,7 +6524,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -98000,7 +98036,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6655,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6659,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -98009,7 +98045,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6677,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6681,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -98018,7 +98054,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8369,6 +8762,33 @@ void RenderingDevice::_end_frame() {
+@@ -8369,6 +8766,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -98052,7 +98088,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +8886,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8890,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -98070,7 +98106,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +8908,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8912,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -98117,7 +98153,8 @@ index eceb8b7ab67..c2aa5c4fd47 100644
 +		deferred_downloads.remove_at(0);
 +	}
 +}
-+
+ 
+-				request.callback.call(packed_byte_array);
 +bool RenderingDevice::_download_batch_ready(const DownloadBatch &p_batch) {
 +	for (RDD::BufferID buffer : p_batch.download_buffer_staging_buffers) {
 +		if (!driver->buffer_map_ready(buffer)) {
@@ -98141,8 +98178,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
 +		}
 +	}
 +}
- 
--				request.callback.call(packed_byte_array);
++
 +void RenderingDevice::_download_batch_flush(DownloadBatch &p_batch) {
 +	thread_local PackedByteArray packed_byte_array;
 +
@@ -98284,7 +98320,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	}
  }
  
-@@ -8643,11 +9132,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9136,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	if (is_main_instance) {
  		// Only the singleton instance with a display should print this information.
  		String rendering_method;
@@ -98301,7 +98337,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  
  		// Output our device version.
  		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
-@@ -8812,6 +9306,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8812,6 +9310,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -98317,7 +98353,7 @@ index eceb8b7ab67..c2aa5c4fd47 100644
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..d2f9a570dc2 100644
+index f54a109b61f..baa26563243 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -46,6 +46,7 @@
@@ -98338,7 +98374,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	struct StagingBufferBlock {
  		RDD::BufferID driver_id;
  		uint64_t frame_used = 0;
-@@ -269,12 +273,19 @@ public:
+@@ -269,12 +273,22 @@ public:
  	 * @return				Status result of the operation.
  	 */
  	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
@@ -98349,6 +98385,9 @@ index f54a109b61f..d2f9a570dc2 100644
 +	// False when the backend cannot express shader descriptor arrays (WebGPU):
 +	// shaders must then declare one binding per array element.
 +	bool texture_binding_arrays_supported();
++	// True when a render pass attachment clear only affects the pass's render area.
++	// False on WebGPU, where loadOp=CLEAR clears the whole attachment texture.
++	bool render_pass_region_clear_supported();
  	Error buffer_clear(RID p_buffer, uint32_t p_offset, uint32_t p_size);
  	Vector<uint8_t> buffer_get_data(RID p_buffer, uint32_t p_offset = 0, uint32_t p_size = 0); // This causes stall, only use to retrieve large buffers for saving.
  	Error buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset = 0, uint32_t p_size = 0);
@@ -98359,7 +98398,7 @@ index f54a109b61f..d2f9a570dc2 100644
  
  private:
  	/******************/
-@@ -419,6 +430,7 @@ public:
+@@ -419,6 +433,7 @@ public:
  	uint32_t _texture_layer_count(Texture *p_texture) const;
  	uint32_t _texture_alignment(Texture *p_texture) const;
  	Error _texture_initialize(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data, RDD::TextureLayout p_dst_layout, bool p_immediate_flush);
@@ -98367,7 +98406,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	void _texture_check_shared_fallback(Texture *p_texture);
  	void _texture_update_shared_fallback(RID p_texture_rid, Texture *p_texture, bool p_for_writing);
  	void _texture_free_shared_fallback(Texture *p_texture);
-@@ -439,6 +451,8 @@ public:
+@@ -439,6 +454,8 @@ public:
  		uint32_t depth = 0;
  		uint32_t mipmaps = 0;
  		RDD::DataFormat format = RDD::DATA_FORMAT_MAX;
@@ -98376,7 +98415,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	};
  
  public:
-@@ -958,6 +972,11 @@ private:
+@@ -958,6 +975,11 @@ private:
  
  	RID_Owner<Shader, true> shader_owner;
  
@@ -98388,7 +98427,7 @@ index f54a109b61f..d2f9a570dc2 100644
  #ifndef DISABLE_DEPRECATED
  public:
  	enum BarrierMask {
-@@ -1037,7 +1056,10 @@ public:
+@@ -1037,7 +1059,10 @@ public:
  
  	bool has_feature(const Features p_feature) const;
  
@@ -98400,7 +98439,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	Vector<uint8_t> shader_compile_binary_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
  
  	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
-@@ -1045,6 +1067,43 @@ public:
+@@ -1045,6 +1070,43 @@ public:
  	RID shader_create_placeholder();
  	void shader_destroy_modules(RID p_shader);
  
@@ -98444,7 +98483,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	uint64_t shader_get_vertex_input_attribute_mask(RID p_shader);
  
  	/******************/
-@@ -1568,7 +1627,7 @@ public:
+@@ -1568,7 +1630,7 @@ public:
  	void draw_list_set_line_width(DrawListID p_list, float p_width);
  	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
  
@@ -98453,7 +98492,7 @@ index f54a109b61f..d2f9a570dc2 100644
  	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
  
  	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
-@@ -1799,7 +1858,26 @@ private:
+@@ -1799,7 +1861,26 @@ private:
  	// nature of the GPU. They will get deleted
  	// when the frame is cycled.
  
@@ -98481,7 +98520,7 @@ index f54a109b61f..d2f9a570dc2 100644
  		// List in usage order, from last to free to first to free.
  		List<Buffer> buffers_to_dispose_of;
  		List<Texture> textures_to_dispose_of;
-@@ -1812,17 +1890,6 @@ private:
+@@ -1812,17 +1893,6 @@ private:
  		List<AccelerationStructure> acceleration_structures_to_dispose_of;
  		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
  
@@ -98499,7 +98538,7 @@ index f54a109b61f..d2f9a570dc2 100644
  		// The command pool used by the command buffer.
  		RDD::CommandPoolID command_pool;
  
-@@ -1900,6 +1967,9 @@ public:
+@@ -1900,6 +1970,9 @@ public:
  	void _end_frame();
  	void _execute_frame(bool p_present);
  	void _stall_for_frame(uint32_t p_frame);
@@ -98570,10 +98609,10 @@ index 0e40f754971..68dd484350a 100644
  	static uint32_t get_image_format_required_size(DataFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_mipmaps, uint32_t *r_blockw = nullptr, uint32_t *r_blockh = nullptr, uint32_t *r_depth = nullptr);
  	static uint32_t get_image_required_mipmaps(uint32_t p_width, uint32_t p_height, uint32_t p_depth);
 diff --git a/servers/rendering/rendering_device_driver.cpp b/servers/rendering/rendering_device_driver.cpp
-index 1fc530fa2e8..0200da058c8 100644
+index 1fc530fa2e8..1dae98432f8 100644
 --- a/servers/rendering/rendering_device_driver.cpp
 +++ b/servers/rendering/rendering_device_driver.cpp
-@@ -59,6 +59,17 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
+@@ -59,6 +59,18 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
  			return true;
  		case API_TRAIT_TEXTURE_OUTPUTS_REQUIRE_CLEARS:
  			return false;
@@ -98586,12 +98625,13 @@ index 1fc530fa2e8..0200da058c8 100644
 +		case API_TRAIT_STAGING_BUFFER_MAX_SIZE_MB:
 +		case API_TRAIT_SKELETON_BUFFER_DIRECT_WRITE:
 +		case API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID:
++		case API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED:
 +		case API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY:
 +			return 0;
  		default:
  			ERR_FAIL_V(0);
  	}
-@@ -72,4 +83,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
+@@ -72,4 +84,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
  void RenderingDeviceDriver::command_end_compute_pass(CommandBufferID p_cmd_buffer) {
  }
  
@@ -98605,7 +98645,7 @@ index 1fc530fa2e8..0200da058c8 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..62c3b367f4f 100644
+index e6bb1dfd629..3829a83398d 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -98744,7 +98784,7 @@ index e6bb1dfd629..62c3b367f4f 100644
  	};
  
  	struct AttachmentReference {
-@@ -921,6 +1017,68 @@ public:
+@@ -921,6 +1017,75 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -98801,6 +98841,13 @@ index e6bb1dfd629..62c3b367f4f 100644
 +		// as WebGPU. Dual-paraboloid renders 2 passes directly into the shadow
 +		// atlas, which can then be merged into a single render pass.
 +		API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID,
++		// If non-zero, render pass attachment clears are NOT limited to the pass's
++		// render area (Vulkan/Vulkan-derived semantics): WebGPU has no render area
++		// and loadOp=CLEAR always clears the whole attachment. Renderers that clear
++		// sub-regions of a shared attachment in consecutive passes (the positional
++		// shadow atlas: one cell per light/pass) must then clear once and LOAD later
++		// passes, or every pass would wipe the shadow cells already rendered.
++		API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED,
 +		// If non-zero, buffer_map() returns a CPU shadow copy rather than GPU-visible
 +		// memory (e.g. WebGPU, where mapAsync/getMappedRange only expose a JS-side
 +		// shadow). RenderingDevice::_end_frame() must call buffer_unmap() on every
@@ -98813,7 +98860,7 @@ index e6bb1dfd629..62c3b367f4f 100644
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1101,9 @@ public:
+@@ -943,6 +1108,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;

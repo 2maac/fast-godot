@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..167e6c67d62
+index 00000000000..5a6b49298b2
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11397 @@
+@@ -0,0 +1,11401 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -13372,6 +13372,10 @@ index 00000000000..167e6c67d62
 +		// light; dual-paraboloid uses 2 passes directly into the atlas,
 +		// saving ~80% of shadow encoder overhead for typical scenes.
 +		case API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID: return 1;
++		// WebGPU render passes have no render area: loadOp=CLEAR always clears the
++		// whole attachment, so clearing a sub-rect (shadow atlas cell) in a pass is
++		// impossible. Tell the renderer to clear the atlas once and LOAD later passes.
++		case API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED: return 1;
 +		// buffer_map() returns a CPU shadow copy; RenderingDevice::_end_frame() must
 +		// unmap every upload staging block every frame to flush it via wgpuQueueWriteBuffer.
 +		case API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY: return 1;

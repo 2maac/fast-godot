@@ -26,11 +26,87 @@
 > [`docs/GI_PARITY.md`](GI_PARITY.md),
 > [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](WEBGPU_GI_PIPELINE_AUDIT.md).
 >
-> **Artifact refresh (2026-12-02 09:00):** the editor, both staged web templates and the
-> published site were rebuilt from this parity stack. The site re-export is deterministic
-> (byte-identical wasm/pck to the 08:38 export); the demo now offers LightmapGI/VoxelGI/SDFGI
-> on WebGPU and SDFGI renders at 60 fps with 0 GPU/shader errors. Current hashes are in the
-> Environment snapshot rows below.
+> **Artifact refresh (2026-12-02 11:34):** the editor, both staged web templates and the
+> published site were rebuilt, now including the **WebGPU positional-shadow fix** described in
+> the 2026-12-02 section below (multi-light spot/omni shadows; see also the scissor-fix
+> follow-up note). The site keeps the deterministic GI-parity PCK (`43f8b50f…`) and gets a new
+> engine wasm (`a7a8410b…`); the demo still offers LightmapGI/VoxelGI/SDFGI on WebGPU and
+> SDFGI renders at 60 fps with 0 GPU/shader errors. Current hashes are in the Environment
+> snapshot rows below.
+
+## 2026-12-02: WebGPU positional shadow fix — every spot/omni light casts shadows again (and OmniLight3D at all)
+
+**Symptoms.** On the WebGPU web build the level only ever showed realtime shadows
+from *one* positional light: the TPS menu (a handful of lights) had the
+character/menu shadows, but in the level (26 lights) the player had no shadow;
+`OmniLight3D` lights never produced a visible shadow at all, while directional
+and spot lights looked correct in isolation. Independently of the GI method
+(LightmapGI, SDFGI, VoxelGI) and of the pmndrs upscaler.
+
+**Root cause — two WebGPU-specific bugs in the positional shadow path:**
+
+1. **The whole positional shadow atlas was cleared on every shadow pass.** Each
+   positional light renders its shadow into its own cell of a shared atlas
+   attachment, and the renderer issues every one of those passes with
+   `DRAW_CLEAR_DEPTH` so the cell starts fresh. Vulkan-derived backends restrict
+   the load-op clear to the pass's *render area* (the atlas cell), so earlier
+   cells survive. WebGPU render passes have no render area: `loadOp = Clear`
+   always clears the **entire attachment**, so each positional pass wiped the
+   shadow cells rendered by all previous lights — only the last positional
+   light's shadow survived. A scene with a single positional light (the menu, or
+   a one-light test) therefore looked correct, which is why this survived
+   previous shadow verification.
+2. **The forced dual-paraboloid omni path never flagged itself as used.**
+   `OmniLight3D` defaults to the `Cube` shadow mode; the WebGPU driver cannot
+   render cube shadow maps, so it forces the dual-paraboloid atlas path via
+   `API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID`. That trait only changed
+   `light_omni_get_shadow_mode()`, never the `shadow_dual_paraboloid_used` /
+   `shadow_cubemaps_used` flags that select the shadow pipeline set, and the
+   default `Cube` mode kept marking the cubemap path as used. The DP shadow
+   passes were queued but no DP shadow pipeline was precompiled, and the scene
+   shader's shadow handling was wired for the cube path.
+
+**Fix.**
+
+- New driver API trait `API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED` (WebGPU
+  returns 1, every other backend inherits 0) and
+  `RenderingDevice::render_pass_region_clear_supported()`.
+- `RenderForwardClustered::_render_shadows()` now passes
+  `render_pass_region_clear_supported()` as the positional shadow passes'
+  `clear_region` flag. On WebGPU only the *first* positional pass clears (it
+  clears the whole atlas, which is exactly what is wanted), later passes use
+  LOAD, so every light's cell survives. Native backends keep the per-cell
+  clear behaviour unchanged.
+- `LightStorage` now marks the dual-paraboloid pipeline set as used when the
+  driver forces DP, and coerces `light_omni_set_shadow_mode()` to dual
+  paraboloid on those drivers, so the DP shadow pipelines are compiled and the
+  cube path is never flagged.
+
+**Verification (minimal per-light test scene, one page load → full matrix;
+shadow-on vs shadow-off deltas, WebGPU vs native Metal on the same machine):**
+
+| GI | light | WebGPU fixed | native (unchanged) |
+|---|---|---|---|
+| none | directional | 0.52 / 0.26 % | 0.52 / 0.26 % |
+| none | spot | 0.10 / 0.06 % | 0.10 / 0.06 % |
+| none | **omni** | **0.74 / 0.57 %** (was 0.00) | 0.75 / 0.59 % |
+| sdfgi | directional | 1.41 / 0.26 % | 1.41 / 0.26 % |
+| sdfgi | spot | 1.61 / 0.06 % | 1.60 / 0.06 % |
+| sdfgi | **omni** | **0.56 / 0.57 %** (was 0.12) | 0.57 / 0.58 % |
+| voxelgi | directional | 0.45 / 0.26 % | 0.45 / 0.26 % |
+| voxelgi | spot | 0.11 / 0.07 % | 0.11 / 0.07 % |
+| voxelgi | **omni** | **0.91 / 0.58 %** (was 0.25) | 0.92 / 0.60 % |
+
+The omni shadow-on images are now WebGPU-vs-native identical to 0.016 mean
+diff, and a two-spot-light scene (the case that exposed bug 1) is pixel-identical
+between WebGPU and native. The published TPS web build carries the fix; its
+in-level shadows are visually hard to measure automatically (the level is very
+dark and the player spawn is random), so the remaining check is the owner's
+browser review of the rebuilt site.
+
+Bundle: `0004` 952,254 B, `0005` 6,592,696 B (other layers unchanged),
+1,816 changed paths / 1,819 layer paths, all 8 patches round-trip
+byte-identically from a pristine `7c97c29779` checkout.
 
 ## 2026-12-01 (pragmatic fallback, **SUPERSEDED 2026-12-02**): WebGPU SDFGI does not match native — the web demo uses the baked LightmapGI instead
 
@@ -674,7 +750,7 @@ already have a toolchain are unaffected).
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`** ("webgpu: fix realtime shadows — clamp the scissor to the attachment, not the render area"), above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`); the demo/docs commits `a60866af110`/`41c817344df`/`ff3eaffb0c5` sit above the engine stack, and the **pmndrs-temporal milestone-2b delta (+ F1/F2/F3 review fixes) is integrated as uncommitted working-tree changes** carried by the regenerated bundle. The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-02 final, SDFGI/VoxelGI parity): `0001` **506,374 B**, `0002` 203,698 B, `0003` **52,689 B**, `0004` **951,946 B**, `0005` **6,589,441 B**, `0006` 15,133,768 B, `0007` **3,558,999 B**, `0099` **78,585 B**; **1,816 tracked changed paths** are covered by **1,819 layer paths** (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **171**, `0006` 1,217, `0007` 257, `0099` 30), 0 uncovered. `0004`/`0005` were regenerated for the shadow-atlas scissor fix and then for the milestone-2b mode-7 delta; the other patches are byte-identical across those regenerations, and the final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`** ("webgpu: fix realtime shadows — clamp the scissor to the attachment, not the render area"), above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e` (baked WGSL `@id(N)` overrides + web ubershader gate), the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`); the demo/docs commits `a60866af110`/`41c817344df`/`ff3eaffb0c5` sit above the engine stack, and the **pmndrs-temporal milestone-2b delta (+ F1/F2/F3 review fixes) is integrated as uncommitted working-tree changes** carried by the regenerated bundle. The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`, so nothing was lost); the repo default branch is now `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-02 final, SDFGI/VoxelGI parity): `0001` **506,374 B**, `0002` 203,698 B, `0003` **52,689 B**, `0004` **952,254 B**, `0005` **6,592,696 B**, `0006` 15,133,768 B, `0007` **3,558,999 B**, `0099` **78,585 B**; **1,816 tracked changed paths** are covered by **1,819 layer paths** (`0001` 39, `0002` 53, `0003` 18, `0004` 34, `0005` **171**, `0006` 1,217, `0007` 257, `0099` 30), 0 uncovered. `0004`/`0005` were regenerated for the shadow-atlas scissor fix and then for the milestone-2b mode-7 delta; the other patches are byte-identical across those regenerations, and the final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
 | build worktree | **`/tmp/godot48-rc1`** — the pristine stack build tree, **holding the final shipping stack**: rebuilt 2026-12-01 from the `patches/` bundle, extended with the pmndrs-temporal milestone-2b delta + F1/F2/F3 review fixes and then the 2026-12-02 SDFGI/VoxelGI parity work (SDFGI per-cascade bindings, geometry-facing atomic buffer, occlusion SSBO/packed volume, VoxelGI per-instance bindings, `[GIPAR]` instrumentation) — detached at upstream `7c97c297793`; whole stack applied as working-tree changes: **1,816 changed paths**, covered by the **1,819**-path `patches/layers/*.files` union with **0 uncovered**; no untracked files. It built the 2026-12-02 parity editor, both web templates and published site; re-create it with a fresh `7c97c29779` checkout + `tools/apply.sh` if `/tmp` is wiped. The old `/tmp/godot48` (4.8-beta5) and `/tmp/ref472` trees are gone with the 2026-12-01 `/tmp` prune (see "other worktrees") |
@@ -685,11 +761,11 @@ already have a toolchain are unaffected).
 | other worktrees | **the previous build/verification trees were pruned with `/tmp` on 2026-12-01** (`/tmp/godot48` history, `/tmp/ref472`, `/tmp/applytest*`, `/tmp/node-test`, `/tmp/chrome-test`, the old site backups). `/tmp` now holds what this cycle needs: **`/tmp/godot48-rc1`** (pristine stack build tree), **`/tmp/godot48-shadow`** and **`/tmp/godot48-temporal`** (the two concurrent engine-fix worktrees), **`/tmp/fg-verify/`** (verification harness: `cdp.mjs` Chrome DevTools driver, `serve_coop.py` COOP/COEP static server, `w1-refresh.sh` rebuild script, logs and screenshots under `/tmp/fg-verify/out`, `bin/flock` lock shim) and **`/tmp/site-pre-refresh`** (pre-refresh site for rollback); the owner-review build adds **`/tmp/tps-review-demo`** (demo copy with the mode-7 Settings button) and **`/tmp/site-review7`** (the mode-7 review export, served on :8321) |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
 | toolchain (single SDK) | `~/fast_godot_toolchain`, **19 GB** (engine source + 5.8 GB SCons cache + Grit profile trees): Emscripten 6.0.12, Python 3.12.16 (+ zstandard 0.25.0), SCons 4.11.1, MoltenVK 1.4.2, `engine/source` = 4.8-rc1 + the current (final) stack (**re-synced from `/tmp/godot48-rc1` inside the build lock before every build/export**; last sync 2026-12-02 09:00 for the GI-parity artifact refresh). It is the single source Grit builds editor and web templates from, so concurrent agents each rsync their variant in inside the lock and a build only reflects the stack synced in that window. Also `scons-cache`, `engine/source/out/grit-profiles/*` (seeded per profile on export) and `tint-cli-cache`. **Host dependency of the final stack:** Grit per-project web builds need `glslangValidator` on PATH (`/opt/homebrew/bin/glslangValidator`; `GLSLANG=` honoured) for the new `drivers/webgpu/wgsl_precompile.py` step. Heavy work serialises on `/tmp/fast-godot-build.lock` (macOS has no `flock(1)`; shim `/tmp/fg-verify/bin/flock`) |
-| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 08:56** from the final parity stack in `/tmp/godot48-rc1` (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`). `Contents/MacOS/Godot` **111,454,016 B**, sha256 **`a9785593…`** (= `a9785593cc41311b30f4eec58c45890e7df4788a5e3eb8ca0659f3d9dfa1e720`; raw `bin/` output is 112,105,656 B sha256 `d43d09b2…`). `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 08:56 (**58,464,260 B**, sha256 `c3626af8…`). This is the final shipping build for the SDFGI/VoxelGI parity stack; the 2026-12-01 builds are history |
-| installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 08:56 build** (`Contents/MacOS/Godot` 111,454,016 B, sha256 `a9785593…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 09:00, GI-enabled + threads=yes). The web renderer setting has the single `webgpu(forward_plus)` option; legacy `gl_compatibility`/`mobile`/labelled-enum values are migrated to `forward_plus` |
-| web template | **Rebuilt 2026-12-02 08:58/08:59 from the final parity stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **14,054,218 B**, zip sha256 **`047a5992…`** (`godot.wasm` 50,199,870 B sha256 `391814ee…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **14,028,398 B**, zip sha256 **`457291c8…`** (`godot.wasm` 49,705,432 B sha256 `cf28b2c2…`). Both string-checked: `SceneForwardClusteredShaderRD` present, 0 `Forward Mobile` / 0 `SceneForwardMobileShaderRD` / 0 `disable_batching`; both scons builds exit 0. On-demand per-project templates are built by Grit from `~/fast_godot_toolchain/engine/source`, re-synced per export (see the toolchain row) |
-| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-02 09:00, SDFGI/VoxelGI parity + GI-enabled demo)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable (the demo-side `LightmapGI` fallback is removed; `docs/tps_webgpu_gi_enabled.patch`): `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,999,914 B** sha256 **`ed2f03ba…`**, `index.pck` **596,858,528 B** sha256 **`43f8b50f…`**. The wasm/pck are **byte-identical** to the 2026-12-02 08:38 export, i.e. the rebuild is deterministic and the published site already carried the parity stack. Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[DEMO] WebGPU: SDFGI/VoxelGI are selectable`, `[BENCH] SUMMARY fps=60.0 mean=16.66 ms over40ms=0`, SDFGI selected via Settings renders the level at 60 fps (`draws/f` ~5 430), 0 GPU validation / 0 shader errors. `/tmp/site-pre-refresh-20261202` holds the pre-refresh copy for rollback |
-| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **refreshed 2026-12-02 09:04** (**72,899 B**): header "state at 2026-12-02 09:00: SDFGI/VoxelGI WebGPU parity (GI-enabled web demo)" with the editor raw/staged/zip sha256, both template zips + inner wasm, the published site html/wasm/pck, the 1,816-path/1,819-union stack stamp and the verification summary; the 2026-12-01 cycles and earlier sections follow as history. Not part of `patches/` |
+| staged editor | `out/editor-staging/Fast_Godot_4.8.app` = **`4.8.rc.custom_build.7c97c2977`**, **rebuilt 2026-12-02 11:29** from the final stack in `/tmp/godot48-rc1` (GI parity + positional-shadow fix) (`tools/build-editor.sh` with `STAGE_EDITOR=0`, then the bundle copy + `xattr -cr` + ad-hoc `codesign`, then install into `~/Applications`). `Contents/MacOS/Godot` **111,454,016 B**, sha256 **`489b63fd…`** (= `489b63fd4066750d5cc6aaccc81e3d9d7349f6644bdf1c73a423b5a2c33ba119`; raw `bin/` output is 112,105,656 B sha256 `751b41c6…`). `Fast_Godot_4.8-macos.zip` rebuilt 2026-12-02 11:29 (**58,462,767 B**, sha256 `aa9a9459…`). Current shipping build; earlier 2026-12-02 / 2026-12-01 builds are history |
+| installed editor | `~/Applications/Fast_Godot_4.8.app` is **updated to the 2026-12-02 11:29 build** (`Contents/MacOS/Godot` 111,454,016 B, sha256 `489b63fd…`, boots `4.8.rc.custom_build.7c97c2977`). It staged, installed and exported the refreshed published site (2026-12-02 11:34, GI-enabled + threads=yes + positional-shadow fix). The web renderer setting has the single `webgpu(forward_plus)` option; legacy `gl_compatibility`/`mobile`/labelled-enum values are migrated to `forward_plus` |
+| web template | **Rebuilt 2026-12-02 11:31/11:33 from the final stack** (`/tmp/godot48-rc1`, `platform=web target=template_release webgpu=yes opengl3=no optimize=speed module_cffi_enabled=no forward_mobile_renderer=no`, `threads=no` / `threads=yes`, toolchain SCons cache). **Nothreads (default):** `out/editor-staging/godot.web.template_release.wasm32.nothreads.zip` **14,054,250 B**, zip sha256 **`99324836…`** (`godot.wasm` 50,199,931 B sha256 `bde5ef2d…`). **Threaded (opt-in):** `out/editor-staging/godot.web.template_release.wasm32.zip` **14,028,030 B**, zip sha256 **`6f9088d9…`** (`godot.wasm` 49,705,502 B sha256 `518d0d87…`). Both string-checked: `SceneForwardClusteredShaderRD` present, 0 `Forward Mobile` / 0 `SceneForwardMobileShaderRD` / 0 `disable_batching`; both scons builds exit 0. On-demand per-project templates are built by Grit from `~/fast_godot_toolchain/engine/source`, re-synced per export (see the toolchain row) |
+| export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-02 11:34, GI parity + positional-shadow fix)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable (the demo-side `LightmapGI` fallback is removed; `docs/tps_webgpu_gi_enabled.patch`) and `rendering/driver/depth_prepass/enable=false` (the demo's web tuning): `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,999,984 B** sha256 **`a7a8410b…`**, `index.pck` **596,858,528 B** sha256 **`43f8b50f…`** (the PCK is unchanged from the 09:00 export — only the engine wasm changed). Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[DEMO] WebGPU: SDFGI/VoxelGI are selectable`, `[BENCH] SUMMARY fps=60.0 mean=16.66 ms`, SDFGI via Settings renders the level at 60 fps (`draws/f` ~5 450), 0 GPU validation / 0 shader errors; in-level positional shadows now rasterize (see the 2026-12-02 positional-shadow section). `/tmp/site-pre-refresh-20261202` holds the pre-fix copy for rollback |
+| build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **refreshed 2026-12-02 11:45** (**76,055 B**): header "state at 2026-12-02 11:34: GI parity + WebGPU positional-shadow fix" with the editor raw/staged/zip sha256, both template zips + inner wasm, the published site html/wasm/pck, the 1,816-path/1,819-union stack stamp and the verification summary; the 2026-12-02 GI-parity section and earlier cycles follow as history. Not part of `patches/` |
 | source release | **removed 2026-11-26** (was tag `4.8-beta5-source` = `35e42f7d` + `fast-godot-4.8-beta5-src.zip`). New builds bootstrap from Godot's repo + the current patch **branch** (`4.8-rc1`; all tags are gone since 2026-11-28); editors built before the removal can no longer provision a fresh toolchain |
 
 ## 4.8 layer map
@@ -2245,7 +2321,11 @@ atlas/mip copies now have real depth writes to refresh.
 **Note.** The earlier perf workaround "turn Shadow Mapping off on web" (see
 `TPS_WEBGPU_VS_NATIVE_PERF.md`) is no longer a visual no-op: shadows-on now
 shows shadows, so the ~1.35-1.6 ms shadow-atlas cost is a real quality/perf
-trade-off.
+trade-off. **Follow-up (2026-12-02):** this scissor fix only made a *single*
+positional light's shadow visible; with several positional lights the whole
+atlas was being cleared per pass (WebGPU has no render area) and OmniLight3D's
+forced dual-paraboloid path never flagged its pipeline set. Both are fixed in
+the "WebGPU positional shadow fix" section at the top of this file.
 
 ## TPS demo settings fixes — upscaler default and reversible shadow toggle (2026-12-01)
 
