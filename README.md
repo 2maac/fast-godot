@@ -18,7 +18,7 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 |---|---|
 | repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `84ff6984705` (own `[<stack commit>]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
-| patch stack | 8 patches, `patches/0001…0099`; **1,818 changed files** in the pinned tree, covered by the **1,824-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
+| patch stack | 8 patches, `patches/0001…0099`; **1,819 changed files** in the pinned tree, covered by the **1,825-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
 | round-trip | **re-verified 2026-12-03 19:52 at `84ff6984705`**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
@@ -96,7 +96,7 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0003-web-html5-fast-export` | 19 | HTML5 Fast export platform and web hooks: Forward+ only, no web shader baking, occlusion culling (Embree), threads fix, Safari limits, measured refresh-rate probe |
 | `0004-webgpu-driver` | 34 | WebGPU driver (komm64/4.7 rebased to 4.8): push-constant ring, readback/upload conversions, SDFGI/VoxelGI resource paths, comparison samplers, per-binding sampler types, submission batching, GPU frame-time measurement, shader/Tint bake pipeline |
 | `0005-engine-renderer-patches` | 173 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption with the V2 authenticated streaming decode + GMAC tags, driver traits |
-| `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
+| `0006-thirdparty-vendored` | 1221 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
 | `0007-tools-fixtures-docs` | 252 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
 | `0099-misc` | 34 | remaining touched files, the `[<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
 

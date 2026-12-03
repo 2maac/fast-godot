@@ -399,6 +399,7 @@ thirdparty/tint/patches/0003-decompose-strided-array-stride-guard.patch
 thirdparty/tint/patches/0004-accept-non-constant-point-size.patch
 thirdparty/tint/patches/0005-size-emission-and-capability.patch
 thirdparty/tint/patches/0006-remove-abseil-dependency.patch
+thirdparty/tint/patches/0007-omit-redundant-unreachable-return.patch
 thirdparty/tint/patches/README.md
 thirdparty/tint/src/tint/api/common/binding_point.h
 thirdparty/tint/src/tint/api/common/bindings.h

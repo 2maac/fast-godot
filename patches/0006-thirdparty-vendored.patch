@@ -157684,12 +157684,160 @@ index 00000000000..169b3d046ee
 +         if (result.ec == std::errc::result_out_of_range) {
 +             return ParseNumberError::kResultOutOfRange;
 +         }
+diff --git a/thirdparty/tint/patches/0007-omit-redundant-unreachable-return.patch b/thirdparty/tint/patches/0007-omit-redundant-unreachable-return.patch
+new file mode 100644
+index 00000000000..1672991bbca
+--- /dev/null
++++ b/thirdparty/tint/patches/0007-omit-redundant-unreachable-return.patch
+@@ -0,0 +1,142 @@
++--- a/thirdparty/tint/src/tint/lang/wgsl/writer/ir_to_program/ir_to_program.cc
+++++ b/thirdparty/tint/src/tint/lang/wgsl/writer/ir_to_program/ir_to_program.cc
++@@ -80,6 +80,16 @@
++ #include "src/tint/lang/core/type/sampler.h"
++ #include "src/tint/lang/core/type/storage_texture.h"
++ #include "src/tint/lang/core/type/type.h"
+++#include "src/tint/lang/wgsl/ast/block_statement.h"
+++#include "src/tint/lang/wgsl/ast/break_if_statement.h"
+++#include "src/tint/lang/wgsl/ast/break_statement.h"
+++#include "src/tint/lang/wgsl/ast/case_statement.h"
+++#include "src/tint/lang/wgsl/ast/continue_statement.h"
+++#include "src/tint/lang/wgsl/ast/discard_statement.h"
+++#include "src/tint/lang/wgsl/ast/if_statement.h"
+++#include "src/tint/lang/wgsl/ast/loop_statement.h"
+++#include "src/tint/lang/wgsl/ast/return_statement.h"
+++#include "src/tint/lang/wgsl/ast/switch_statement.h"
++ #include "src/tint/lang/wgsl/ast/type.h"
++ #include "src/tint/lang/wgsl/ir/builtin_call.h"
++ #include "src/tint/lang/wgsl/program/program_builder.h"
++@@ -401,12 +411,112 @@
++             [&](const core::ir::Unreachable* u) { Unreachable(u); },                //
++             [&](const core::ir::Var* i) { Var(i); },                                //
++             TINT_ICE_ON_NO_MATCH);
+++    }
+++
+++    /// The control-flow behaviours a statement can produce, mirroring the WGSL behaviour
+++    /// analysis closely enough to decide whether a function body can fall off its end.
+++    using Behavior = uint32_t;
+++    static constexpr Behavior kNext = 1;
+++    static constexpr Behavior kBreak = 2;
+++    static constexpr Behavior kContinue = 4;
+++    static constexpr Behavior kReturn = 8;
+++    static constexpr Behavior kDiscard = 16;
+++
+++    /// Returns the behaviours of a statement list (NEXT when it can complete normally).
+++    static Behavior ListBehavior(const StatementList& stmts) {
+++        Behavior seq = kNext;
+++        for (auto* s : stmts) {
+++            if (!(seq & kNext)) {
+++                // Everything after this point is unreachable; its behaviours cannot happen.
+++                break;
+++            }
+++            seq = (seq & ~kNext) | StatementBehavior(s);
+++        }
+++        return seq;
++     }
++ 
+++    /// Returns the behaviours of a single statement.
+++    static Behavior StatementBehavior(const ast::Statement* s) {
+++        if (s == nullptr) {
+++            return kNext;
+++        }
+++        if (s->Is<ast::ReturnStatement>()) {
+++            return kReturn;
+++        }
+++        if (s->Is<ast::DiscardStatement>()) {
+++            return kDiscard;
+++        }
+++        if (s->Is<ast::BreakStatement>()) {
+++            return kBreak;
+++        }
+++        if (s->Is<ast::ContinueStatement>()) {
+++            return kContinue;
+++        }
+++        if (s->Is<ast::BreakIfStatement>()) {
+++            // `break if (cond)`: breaks out of the loop or continues with the next statement.
+++            return kNext | kBreak;
+++        }
+++        if (auto* block = s->As<ast::BlockStatement>()) {
+++            return ListBehavior(block->statements);
+++        }
+++        if (auto* if_ = s->As<ast::IfStatement>()) {
+++            Behavior result = StatementBehavior(if_->body);
+++            result |= if_->else_statement ? StatementBehavior(if_->else_statement) : kNext;
+++            return result;
+++        }
+++        if (auto* loop = s->As<ast::LoopStatement>()) {
+++            // A loop repeats, so NEXT inside the body/continuing block does not leave it; only
+++            // BREAK does. RETURN/DISCARD propagate out of the loop, CONTINUE just repeats.
+++            Behavior body = StatementBehavior(loop->body);
+++            if (body & kNext) {
+++                body = (body & ~kNext) | StatementBehavior(loop->continuing);
+++            }
+++            Behavior result = body & (kReturn | kDiscard);
+++            if (body & kBreak) {
+++                result |= kNext;
+++            }
+++            return result;
+++        }
+++        if (auto* switch_ = s->As<ast::SwitchStatement>()) {
+++            // Clauses run in order and fall through to the next clause when they complete
+++            // normally; BREAK leaves the switch, RETURN/DISCARD leave the function, and a missing
+++            // default means the switch can be skipped entirely.
+++            Behavior result = 0;
+++            Behavior flow = kNext;
+++            bool has_default = false;
+++            for (auto* clause : switch_->body) {
+++                has_default = has_default || clause->ContainsDefault();
+++                if (!(flow & kNext)) {
+++                    break;
+++                }
+++                Behavior body = ListBehavior(clause->body->statements);
+++                result |= body & (kReturn | kDiscard | kContinue);
+++                if (body & kBreak) {
+++                    result |= kNext;
+++                }
+++                flow = (body & kNext) ? kNext : 0;
+++            }
+++            if (flow & kNext) {
+++                result |= kNext;
+++            }
+++            if (!has_default) {
+++                result |= kNext;
+++            }
+++            return result;
+++        }
+++        return kNext;
+++    }
+++
++     // In the case of an `unreachable` as the last statement in a non-void function, swap it to a
++     // `return` of the zero value for the return type. This is to satisfy the requirement for WGSL
++     // to always end in a `return` but `unreachable` really only meaning undefined behaviour if you
++     // get here.
+++    //
+++    // Only do this when the emitted body could otherwise fall through. When every path through the
+++    // body already ends in `return`/`discard` (a common result of the SPIR-V reader's structured
+++    // control-flow reconstruction), the appended zero-value return is dead code that downstream
+++    // WGSL compilers report as "code is unreachable" for every such function; leaving it out keeps
+++    // the generated WGSL free of unreachable statements without changing behaviour.
++     void Unreachable(const core::ir::Unreachable* u) {
++         if (current_function_->ReturnType()->Is<core::type::Void>()) {
++             return;
++@@ -414,6 +524,9 @@
++         if (u != current_function_->Block()->Terminator()) {
++             return;
++         }
+++        if (statements_ != nullptr && !(ListBehavior(*statements_) & kNext)) {
+++            return;
+++        }
++ 
++         Append(b.Return(b.Call(Type(current_function_->ReturnType()))));
++     }
 diff --git a/thirdparty/tint/patches/README.md b/thirdparty/tint/patches/README.md
 new file mode 100644
-index 00000000000..f5c564de191
+index 00000000000..1c711439447
 --- /dev/null
 +++ b/thirdparty/tint/patches/README.md
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,62 @@
 +# Tint Patches for Godot WebGPU
 +
 +These patches modify the vendored Tint source for Godot's WebGPU backend.
@@ -157715,6 +157863,7 @@ index 00000000000..f5c564de191
 +| 0004 | shader_io.cc | Point size | Accept non-constant `point_size` stores |
 +| 0005 | ir_to_program.cc | Spec constants | `@size` emission guard + capability |
 +| 0006 | parse_num.cc | Vendoring | Replace `absl::from_chars` with `std::from_chars` |
++| 0007 | ir_to_program.cc | Dead code | Omit the redundant zero-value `return` appended after all-paths terminating bodies |
 +
 +## Logical Groups
 +
@@ -157733,6 +157882,18 @@ index 00000000000..f5c564de191
 +
 +**Group D — Vendoring (0006)**: Replaces Abseil dependency with C++17 `std::from_chars`.
 +Always necessary when vendoring without Abseil.
++
++**Group E — Generated WGSL quality (0007)**: For a non-void function whose SPIR-V body ends
++in `unreachable`, the writer appended a zero-value `return` so the WGSL never falls through.
++When the emitted statements already end in `return`/`discard` on every path (the common
++result of the SPIR-V reader's structured control-flow reconstruction), that return is
++dead code and every WGSL compiler downstream (Chrome's Tint) reports it as
++`code is unreachable` once per function. The patch runs the WGSL behaviour analysis over
++the generated statements (sequence, `if`/`else`, `loop`/`continuing`, `break if`, and
++`switch` with fall-through/default) and only emits the return when the body can actually
++fall through, so generated WGSL contains no unreachable statements. The precompiled
++ubershader table must be regenerated after any Tint change (`drivers/webgpu/SCsub` now
++depends on these patch files).
 +
 +## Upstream Source
 +
@@ -342618,10 +342779,10 @@ index 00000000000..b38e2ac3309
 +#endif  // SRC_TINT_LANG_WGSL_WRITER_COMMON_OPTIONS_H_
 diff --git a/thirdparty/tint/src/tint/lang/wgsl/writer/ir_to_program/ir_to_program.cc b/thirdparty/tint/src/tint/lang/wgsl/writer/ir_to_program/ir_to_program.cc
 new file mode 100644
-index 00000000000..2e774de4711
+index 00000000000..440a2900f90
 --- /dev/null
 +++ b/thirdparty/tint/src/tint/lang/wgsl/writer/ir_to_program/ir_to_program.cc
-@@ -0,0 +1,1422 @@
+@@ -0,0 +1,1535 @@
 +// Copyright 2023 The Dawn & Tint Authors
 +//
 +// Redistribution and use in source and binary forms, with or without
@@ -342704,6 +342865,16 @@ index 00000000000..2e774de4711
 +#include "src/tint/lang/core/type/sampler.h"
 +#include "src/tint/lang/core/type/storage_texture.h"
 +#include "src/tint/lang/core/type/type.h"
++#include "src/tint/lang/wgsl/ast/block_statement.h"
++#include "src/tint/lang/wgsl/ast/break_if_statement.h"
++#include "src/tint/lang/wgsl/ast/break_statement.h"
++#include "src/tint/lang/wgsl/ast/case_statement.h"
++#include "src/tint/lang/wgsl/ast/continue_statement.h"
++#include "src/tint/lang/wgsl/ast/discard_statement.h"
++#include "src/tint/lang/wgsl/ast/if_statement.h"
++#include "src/tint/lang/wgsl/ast/loop_statement.h"
++#include "src/tint/lang/wgsl/ast/return_statement.h"
++#include "src/tint/lang/wgsl/ast/switch_statement.h"
 +#include "src/tint/lang/wgsl/ast/type.h"
 +#include "src/tint/lang/wgsl/ir/builtin_call.h"
 +#include "src/tint/lang/wgsl/program/program_builder.h"
@@ -343027,15 +343198,118 @@ index 00000000000..2e774de4711
 +            TINT_ICE_ON_NO_MATCH);
 +    }
 +
++    /// The control-flow behaviours a statement can produce, mirroring the WGSL behaviour
++    /// analysis closely enough to decide whether a function body can fall off its end.
++    using Behavior = uint32_t;
++    static constexpr Behavior kNext = 1;
++    static constexpr Behavior kBreak = 2;
++    static constexpr Behavior kContinue = 4;
++    static constexpr Behavior kReturn = 8;
++    static constexpr Behavior kDiscard = 16;
++
++    /// Returns the behaviours of a statement list (NEXT when it can complete normally).
++    static Behavior ListBehavior(const StatementList& stmts) {
++        Behavior seq = kNext;
++        for (auto* s : stmts) {
++            if (!(seq & kNext)) {
++                // Everything after this point is unreachable; its behaviours cannot happen.
++                break;
++            }
++            seq = (seq & ~kNext) | StatementBehavior(s);
++        }
++        return seq;
++    }
++
++    /// Returns the behaviours of a single statement.
++    static Behavior StatementBehavior(const ast::Statement* s) {
++        if (s == nullptr) {
++            return kNext;
++        }
++        if (s->Is<ast::ReturnStatement>()) {
++            return kReturn;
++        }
++        if (s->Is<ast::DiscardStatement>()) {
++            return kDiscard;
++        }
++        if (s->Is<ast::BreakStatement>()) {
++            return kBreak;
++        }
++        if (s->Is<ast::ContinueStatement>()) {
++            return kContinue;
++        }
++        if (s->Is<ast::BreakIfStatement>()) {
++            // `break if (cond)`: breaks out of the loop or continues with the next statement.
++            return kNext | kBreak;
++        }
++        if (auto* block = s->As<ast::BlockStatement>()) {
++            return ListBehavior(block->statements);
++        }
++        if (auto* if_ = s->As<ast::IfStatement>()) {
++            Behavior result = StatementBehavior(if_->body);
++            result |= if_->else_statement ? StatementBehavior(if_->else_statement) : kNext;
++            return result;
++        }
++        if (auto* loop = s->As<ast::LoopStatement>()) {
++            // A loop repeats, so NEXT inside the body/continuing block does not leave it; only
++            // BREAK does. RETURN/DISCARD propagate out of the loop, CONTINUE just repeats.
++            Behavior body = StatementBehavior(loop->body);
++            if (body & kNext) {
++                body = (body & ~kNext) | StatementBehavior(loop->continuing);
++            }
++            Behavior result = body & (kReturn | kDiscard);
++            if (body & kBreak) {
++                result |= kNext;
++            }
++            return result;
++        }
++        if (auto* switch_ = s->As<ast::SwitchStatement>()) {
++            // Clauses run in order and fall through to the next clause when they complete
++            // normally; BREAK leaves the switch, RETURN/DISCARD leave the function, and a missing
++            // default means the switch can be skipped entirely.
++            Behavior result = 0;
++            Behavior flow = kNext;
++            bool has_default = false;
++            for (auto* clause : switch_->body) {
++                has_default = has_default || clause->ContainsDefault();
++                if (!(flow & kNext)) {
++                    break;
++                }
++                Behavior body = ListBehavior(clause->body->statements);
++                result |= body & (kReturn | kDiscard | kContinue);
++                if (body & kBreak) {
++                    result |= kNext;
++                }
++                flow = (body & kNext) ? kNext : 0;
++            }
++            if (flow & kNext) {
++                result |= kNext;
++            }
++            if (!has_default) {
++                result |= kNext;
++            }
++            return result;
++        }
++        return kNext;
++    }
++
 +    // In the case of an `unreachable` as the last statement in a non-void function, swap it to a
 +    // `return` of the zero value for the return type. This is to satisfy the requirement for WGSL
 +    // to always end in a `return` but `unreachable` really only meaning undefined behaviour if you
 +    // get here.
++    //
++    // Only do this when the emitted body could otherwise fall through. When every path through the
++    // body already ends in `return`/`discard` (a common result of the SPIR-V reader's structured
++    // control-flow reconstruction), the appended zero-value return is dead code that downstream
++    // WGSL compilers report as "code is unreachable" for every such function; leaving it out keeps
++    // the generated WGSL free of unreachable statements without changing behaviour.
 +    void Unreachable(const core::ir::Unreachable* u) {
 +        if (current_function_->ReturnType()->Is<core::type::Void>()) {
 +            return;
 +        }
 +        if (u != current_function_->Block()->Terminator()) {
++            return;
++        }
++        if (statements_ != nullptr && !(ListBehavior(*statements_) & kNext)) {
 +            return;
 +        }
 +

@@ -193,10 +193,10 @@ index 00000000000..24c02bb2792
 +clear error message if the browser doesn't support it.
 diff --git a/drivers/webgpu/SCsub b/drivers/webgpu/SCsub
 new file mode 100644
-index 00000000000..f04ce6e8038
+index 00000000000..81d7b335658
 --- /dev/null
 +++ b/drivers/webgpu/SCsub
-@@ -0,0 +1,763 @@
+@@ -0,0 +1,774 @@
 +#!/usr/bin/env python
 +from misc.utility.scons_hints import *
 +
@@ -955,9 +955,20 @@ index 00000000000..f04ce6e8038
 +
 +# Generate precompiled SPIR-V → WGSL lookup table at build time.
 +# The generated header is #included by rendering_device_driver_webgpu.cpp.
++# It must be regenerated whenever the vendored Tint changes: the conversion is
++# done by the host tint_convert_cli, whose source is thirdparty/tint + the
++# patches applied to it. Depending on the patch files (the source of truth for
++# our Tint changes) keeps a fresh profile tree from silently reusing a table
++# produced by an older writer/reader — which is exactly how stale `code is
++# unreachable` WGSL survived a Tint update.
++wgsl_precompiled_sources = [
++    "#drivers/webgpu/wgsl_precompile.py",
++    "#drivers/webgpu/tint_cli/build.sh",
++]
++wgsl_precompiled_sources += Glob("#thirdparty/tint/patches/*.patch")
 +env.CommandNoCache(
 +    "#drivers/webgpu/wgsl_precompiled.gen.h",
-+    "#drivers/webgpu/wgsl_precompile.py",
++    wgsl_precompiled_sources,
 +    env.Run(wgsl_precompile.build_wgsl_precompiled),
 +)
 diff --git a/drivers/webgpu/pixel_formats_webgpu.h b/drivers/webgpu/pixel_formats_webgpu.h
