@@ -23,8 +23,8 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
 | editor | `4.8.rc.custom_build [12a5eba844c]` — built 2026-12-03 17:31 (HTML5 CFFI pre-flight + bare-hash version identity), staged/installed 17:31 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
-| web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI) |
-| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 16:25 (not touched by the editor-side CFFI change; hashes in the build record) |
+| web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI; these stock zips predate the `[<stack commit>]` label). Exported Grit templates carry it: the TPS demo's `exports/web_fast.zip` was rebuilt 2026-12-03 17:36 with `12a5eba844c` |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 from this stack with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
@@ -162,9 +162,9 @@ Build/export discipline:
 Builds carry **our own revision as a bare hash, `[<stack commit>]`**: the stack
 patches upstream engine code, so the upstream commit hash only names the base the
 stack is applied to. The identity is the short hash of the **Fast Godot commit
-that last changed `patches/`** — the "stack commit" — e.g. `[dc59d608517]`. A
+that last changed `patches/`** — the "stack commit" — e.g. `[12a5eba844c]`. A
 trailing `+` means the patch bundle in the working tree was uncommitted at build
-time (`[dc59d608517+]`); rebuild after committing to drop it. A build tests, then
+time (`[12a5eba844c+]`); rebuild after committing to drop it. A build tests, then
 the committed bundle is rebuilt and staged, so the shipped editor always names a
 commit.
 
@@ -182,8 +182,11 @@ tag is shown in:
 - the startup banner: `Godot Engine v4.8.rc.custom_build [<stack commit>] (base
   <hash>, <commit date> UTC) - https://godotengine.org` — the upstream base is
   labelled as such, so its date is never mistaken for the build date;
-- an exported HTML5 Fast template reports the same tag (the editor passes its
-  stack hash to the Grit build; the project's `exports/` template carries it).
+- an exported HTML5 Fast template reports the same tag: the editor writes its
+  stack hash next to the project's generated sources, the Grit build exports it as
+  `FG_VERSION_HASH`, and the template's wasm carries `GODOT_VERSION_FG_HASH`
+  (verified 2026-12-03: the TPS demo's rebuilt `exports/web_fast.zip` embeds
+  `12a5eba844c` and the exported game's banner prints `[12a5eba844c]`).
 
 Builds made **without** the patch repo (e.g. a toolchain bootstrap from the branch
 archive) have no hash to name and show the plain upstream version string. The
@@ -200,7 +203,7 @@ shasum -a 256 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [12a5eba844c]
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c dynamic_resolution  # 0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCALING_3D_MODE_MABA # >0
-strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "FG Patch \|base "          # >0
+strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "base 7c97c2977"     # >0 (banner base line)
 
 # bundle round-trip (needs /tmp/fg-verify harness; harness lives outside the repo)
 /tmp/fg-verify/roundtrip.sh --from-scratch      # expects "all patches byte-identical"
@@ -218,7 +221,7 @@ NODE=${NODE:-/Users/orangetek/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies
 $NODE /tmp/fg-verify/cdp.mjs \
   --url 'http://127.0.0.1:8325/index.html' \
   --tag web-check --timeout 300 --quiet-console
-# expect: Godot Engine v4.8.rc.custom_build.7c97c2977, "WebGPU 1.0 - Forward+",
+# expect: Godot Engine v4.8.rc.custom_build [12a5eba844c] (base 7c97c2977, ...), "WebGPU 1.0 - Forward+",
 # 60 fps, 0 GPUValidationError / "SPIR-V to WGSL failed" / script errors.
 ```
 
