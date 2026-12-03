@@ -891,8 +891,9 @@ internal scale): it steps down and holds the 0.30 floor, with up-probes revertin
 
 Bundle: `0004` 952,086 → **956,234 B**, `0005` 6,147,478 → **6,149,584 B**; 1,814 changed files /
 1,818-path union / 0 uncovered; all 8 patches round-trip byte-identically from a pristine
-`7c97c29779` checkout (`/tmp/fg-verify/roundtrip.sh --from-scratch`). The staged editor/templates and
-the published site are the pre-change builds; refresh pending.
+`7c97c29779` checkout (`/tmp/fg-verify/roundtrip.sh --from-scratch`). The published site was refreshed
+with this build at 10:38 (`index.wasm` 50,898,673 B sha256 `dadac28f…`; the PCK is unchanged); the
+staged editor and web-template zips are still pre-change and their refresh is pending.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 
