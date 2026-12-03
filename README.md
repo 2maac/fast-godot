@@ -207,7 +207,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`) and engine feature screenshots |
+| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`) |
 | `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
