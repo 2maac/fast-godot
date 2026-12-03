@@ -4819,7 +4819,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..bd6291215bc 100644
+index a1352e6d670..820b8dff1d6 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -5139,13 +5139,24 @@ index a1352e6d670..bd6291215bc 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5260,40 @@ bool Main::iteration() {
+@@ -5160,6 +5260,51 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();
 +	FrameProf::mark(FrameProf::PHASE_TAIL);
 +
-+	if ((FrameProf::enabled && frame_time > FrameProf::SLOW_FRAME_USEC) || frame_time > FrameProf::AUTO_PRINT_USEC) {
++	// Explicit frame profiling (`--frame-profile` / `GODOT_FRAME_PROFILE=1`) always
++	// reports slow frames. The automatic >2 s hitch report is a development aid:
++	// release/production templates compile it out so a shipped game's console only
++	// carries the start-up banner (the `[FRAME]` report otherwise fires on any
++	// multi-second frame, e.g. first-frame shader warm-up on slow machines).
++	const bool report_frame =
++			(FrameProf::enabled && frame_time > FrameProf::SLOW_FRAME_USEC)
++#ifdef DEBUG_ENABLED
++			|| frame_time > FrameProf::AUTO_PRINT_USEC
++#endif
++			;
++	if (report_frame) {
 +		const uint64_t *m = FrameProf::marks;
 +		auto seg = [&](FrameProf::Phase p_from, FrameProf::Phase p_to) {
 +			return double(m[p_to] - m[p_from]) / 1000.0;
