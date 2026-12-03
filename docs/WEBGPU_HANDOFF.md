@@ -430,6 +430,7 @@ current export configuration.
 | `MABA_FRAMEGEN_PLAN.md` (same folder) | MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan — **not implemented** |
 | `../demos/maba_parity/` | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear vs a 2× SSAA reference) |
 | `WEBGPU_GI_PIPELINE_AUDIT.md` (same folder) | SDFGI/VoxelGI pipeline audit notes (built-in buffers, resource usage) |
+| `GDSCRIPT_API_ADDITIONS.md` (same folder) | every GDScript-visible API the stack adds (dynamic-resolution `Viewport`/`RenderingServer` members + MABA enum, the CFFI module classes/methods) |
 | `archive/README.md` + `archive/HISTORY.md` | archived: dated build/port history (the old handoff log), plus the superseded perf research, raw-WGSL port notes and 4.7 driver-migration history |
 | `tps_*.patch`, `*.png` (same folder) | TPS demo-side patches (GI enable, settings/shadow toggle, pointer lock, pmndrs removals, **MABA 3 Settings entry** — `tps_maba3_settings.patch`, and **Dynamic Resolution Settings row + bench hooks** — `tps_dynamic_resolution.patch`) and reference screenshots |
 
