@@ -87521,7 +87521,7 @@ index 9125301c431..d553569cec7 100644
  		just_allocated = true;
  	}
 diff --git a/servers/rendering/renderer_rd/environment/fog.cpp b/servers/rendering/renderer_rd/environment/fog.cpp
-index d55f5c4085a..6c2068a8af6 100644
+index d55f5c4085a..1084a3c2827 100644
 --- a/servers/rendering/renderer_rd/environment/fog.cpp
 +++ b/servers/rendering/renderer_rd/environment/fog.cpp
 @@ -217,6 +217,11 @@ void Fog::init_fog_shader(uint32_t p_max_directional_lights, int p_roughness_lay
@@ -87536,7 +87536,23 @@ index d55f5c4085a..6c2068a8af6 100644
  		// Initialize local fog shader
  		Vector<ShaderRD::VariantDefine> volumetric_fog_modes;
  		volumetric_fog_modes.push_back(ShaderRD::VariantDefine(VolumetricFogShader::SHADER_GROUP_BASE, "", false));
-@@ -908,15 +913,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+@@ -306,6 +311,15 @@ ALBEDO = vec3(1.0);
+ 		if (p_is_using_radiance_octmap_array) {
+ 			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY \n";
+ 		}
++		if (!RD::get_singleton()->texture_binding_arrays_supported()) {
++			// Same binding layout as the fog volume shader above: without texture
++			// arrays the VoxelGI textures are bound one per instance (40..47). The
++			// process uniform set in volumetric_fog_update() already appends the
++			// per-instance bindings on such backends, so the shader must expect
++			// them as well; otherwise every volumetric fog pass fails to create
++			// its uniform set ("binding (13) ... was not provided").
++			defines += "#define VOXEL_GI_PER_INSTANCE_BINDINGS\n";
++		}
+ 		Vector<ShaderRD::VariantDefine> volumetric_fog_modes;
+ 		int shader_group = 0;
+ 		for (int vk_memory_model = 0; vk_memory_model < 2; vk_memory_model++) {
+@@ -908,15 +922,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
  			copy_uniforms.push_back(u);
  		}
  
@@ -87552,7 +87568,7 @@ index d55f5c4085a..6c2068a8af6 100644
  		{
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-@@ -926,7 +922,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+@@ -926,7 +931,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
  			copy_uniforms.push_back(u);
  		}
  
@@ -87561,7 +87577,7 @@ index d55f5c4085a..6c2068a8af6 100644
  			RD::Uniform u;
  			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
  			u.binding = 13;
-@@ -935,6 +931,15 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
+@@ -935,6 +940,15 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
  			}
  			uniforms.push_back(u);
  			copy_uniforms.push_back(u);

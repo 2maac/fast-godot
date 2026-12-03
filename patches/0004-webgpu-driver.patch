@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..3fa6cbc119d
+index 00000000000..f117af2c0c6
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11420 @@
+@@ -0,0 +1,11571 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2769,6 +2769,20 @@ index 00000000000..3fa6cbc119d
 +	if (shader_container_format) {
 +		memdelete(shader_container_format);
 +		shader_container_format = nullptr;
++	}
++
++	// Release the format-converting resolve cache.
++	for (const KeyValue<uint32_t, WGPURenderPipeline> &kv : resolve_convert_pipelines) {
++		wgpuRenderPipelineRelease(kv.value);
++	}
++	resolve_convert_pipelines.clear();
++	if (resolve_convert_module) {
++		wgpuShaderModuleRelease(resolve_convert_module);
++		resolve_convert_module = nullptr;
++	}
++	if (resolve_convert_bgl) {
++		wgpuBindGroupLayoutRelease(resolve_convert_bgl);
++		resolve_convert_bgl = nullptr;
 +	}
 +}
 +
@@ -9382,7 +9396,18 @@ index 00000000000..3fa6cbc119d
 +	ERR_FAIL_NULL(src);
 +	ERR_FAIL_NULL(dst);
 +	ERR_FAIL_COND_MSG(_is_depth_format(src->format), "WebGPU cannot resolve depth/stencil textures.");
-+	ERR_FAIL_COND_MSG(src->format != dst->format, "WebGPU resolve needs the source and destination to share one format.");
++
++	// WebGPU requires the resolve source and destination to have the *same* WGPU
++	// format. They normally do, but the driver's storage-format promotion (see
++	// _promote_storage_format) gives two textures of the same Godot format
++	// different WGPU formats: the Forward+ non-MSAA velocity buffer is created with
++	// storage usage (RG16F promoted to RG32F) while the MSAA velocity buffer is not.
++	// In that case resolve into a temporary of the source format and convert it
++	// into the destination with a fullscreen blit; the Godot formats are identical,
++	// so this is only a width widening.
++	const bool same_format = (src->format == dst->format);
++	ERR_FAIL_COND_MSG(!same_format && src->rd_format != dst->rd_format,
++			vformat("WebGPU resolve needs the source and destination to share one format (source rd=%d, destination rd=%d).", int(src->rd_format), int(dst->rd_format)));
 +
 +	_end_encoder(cmd);
 +
@@ -9397,31 +9422,41 @@ index 00000000000..3fa6cbc119d
 +	view_desc.baseArrayLayer = p_src_layer;
 +	WGPUTextureView src_view = wgpuTextureCreateView(src->gpu_handle(), &view_desc);
 +
++	WGPUTextureViewDescriptor dst_view_desc = view_desc;
++	dst_view_desc.format = dst->format;
++	dst_view_desc.baseMipLevel = p_dst_mipmap;
++	dst_view_desc.baseArrayLayer = p_dst_layer;
++
 +	// A resolve target must be a render attachment. RenderingDevice only asks
 +	// the destination for TEXTURE_USAGE_CAN_COPY_TO_BIT, so resolve into a
-+	// temporary texture and copy when the destination cannot be one.
-+	const bool direct = (dst->usage & WGPUTextureUsage_RenderAttachment) != 0;
++	// temporary texture and copy when the destination cannot be one. A format
++	// conversion also always goes through the temporary.
++	const bool direct = same_format && ((dst->usage & WGPUTextureUsage_RenderAttachment) != 0);
 +	WGPUTexture temp = nullptr;
++	WGPUTextureView temp_view = nullptr;
 +	WGPUTextureView dst_view = nullptr;
 +	if (direct) {
-+		view_desc.baseMipLevel = p_dst_mipmap;
-+		view_desc.baseArrayLayer = p_dst_layer;
-+		dst_view = wgpuTextureCreateView(dst->gpu_handle(), &view_desc);
++		dst_view = wgpuTextureCreateView(dst->gpu_handle(), &dst_view_desc);
++		ERR_FAIL_NULL(dst_view);
 +	} else {
 +		WGPUTextureDescriptor temp_desc = {};
-+		temp_desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
++		temp_desc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding;
 +		temp_desc.dimension = WGPUTextureDimension_2D;
 +		temp_desc.size = { src->width, src->height, 1 };
 +		temp_desc.format = src->format;
 +		temp_desc.mipLevelCount = 1;
 +		temp_desc.sampleCount = 1;
 +		temp = wgpuDeviceCreateTexture(device, &temp_desc);
-+		dst_view = wgpuTextureCreateView(temp, nullptr);
++		ERR_FAIL_NULL(temp);
++		temp_view = wgpuTextureCreateView(temp, nullptr);
++		ERR_FAIL_NULL(temp_view);
++		dst_view = wgpuTextureCreateView(dst->gpu_handle(), &dst_view_desc);
++		ERR_FAIL_NULL(dst_view);
 +	}
 +
 +	WGPURenderPassColorAttachment color_att = {};
 +	color_att.view = src_view;
-+	color_att.resolveTarget = dst_view;
++	color_att.resolveTarget = direct ? dst_view : temp_view;
 +	color_att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 +	color_att.loadOp = WGPULoadOp_Load;
 +	color_att.storeOp = WGPUStoreOp_Store;
@@ -9434,9 +9469,18 @@ index 00000000000..3fa6cbc119d
 +	wgpuRenderPassEncoderEnd(pass);
 +	wgpuRenderPassEncoderRelease(pass);
 +	wgpuTextureViewRelease(src_view);
-+	wgpuTextureViewRelease(dst_view);
++	if (direct) {
++		wgpuTextureViewRelease(dst_view);
++		return;
++	}
++	wgpuTextureViewRelease(temp_view);
 +
-+	if (!direct) {
++	// The source-format temporary now holds the resolved values: either copy it
++	// into a destination of the same format, or convert it into a destination the
++	// driver promoted to a wider format.
++	const uint32_t blit_width = MIN(src->width, MAX(1u, dst->width >> p_dst_mipmap));
++	const uint32_t blit_height = MIN(src->height, MAX(1u, dst->height >> p_dst_mipmap));
++	if (same_format) {
 +		WGPUTexelCopyTextureInfo temp_copy = {};
 +		temp_copy.texture = temp;
 +		temp_copy.aspect = WGPUTextureAspect_All;
@@ -9445,11 +9489,118 @@ index 00000000000..3fa6cbc119d
 +		dst_copy.mipLevel = p_dst_mipmap;
 +		dst_copy.origin = { 0, 0, _texture_copy_origin_z(dst, p_dst_layer, 0) };
 +		dst_copy.aspect = WGPUTextureAspect_All;
-+		const WGPUExtent3D extent = { MIN(src->width, MAX(1u, dst->width >> p_dst_mipmap)), MIN(src->height, MAX(1u, dst->height >> p_dst_mipmap)), 1 };
++		const WGPUExtent3D extent = { blit_width, blit_height, 1 };
 +		wgpuCommandEncoderCopyTextureToTexture(cmd->encoder, &temp_copy, &dst_copy, &extent);
-+		// The encoder keeps the texture alive until the commands finish.
-+		wgpuTextureRelease(temp);
++	} else {
++		_resolve_convert_blit(cmd, temp, src->format, dst_view, dst->format);
 +	}
++	wgpuTextureViewRelease(dst_view);
++	// The encoder keeps the texture alive until the commands finish.
++	wgpuTextureRelease(temp);
++}
++
++void RenderingDeviceDriverWebGPU::_resolve_convert_blit(WGCommandBuffer *p_cmd, WGPUTexture p_src, WGPUTextureFormat p_src_format, WGPUTextureView p_dst_view, WGPUTextureFormat p_dst_format) {
++	ERR_FAIL_NULL(p_cmd);
++	if (resolve_convert_module == nullptr) {
++		// Fullscreen triangle + textureLoad: no vertex buffer and no sampler are
++		// needed, so the blit only needs a texture binding and a render target.
++		static const char *code =
++				"@group(0) @binding(0) var src_tex: texture_2d<f32>;\n"
++				"@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {\n"
++				"  let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));\n"
++				"  return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);\n"
++				"}\n"
++				"@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {\n"
++				"  return textureLoad(src_tex, vec2i(p.xy), 0);\n"
++				"}\n";
++		WGPUShaderSourceWGSL wgsl = {};
++		wgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
++		wgsl.code = { code, WGPU_STRLEN };
++		WGPUShaderModuleDescriptor md = {};
++		md.nextInChain = &wgsl.chain;
++		md.label = { "resolve_format_convert", WGPU_STRLEN };
++		resolve_convert_module = wgpuDeviceCreateShaderModule(device, &md);
++		ERR_FAIL_NULL(resolve_convert_module);
++
++		WGPUBindGroupLayoutEntry entry = {};
++		entry.binding = 0;
++		entry.visibility = WGPUShaderStage_Fragment;
++		entry.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
++		entry.texture.viewDimension = WGPUTextureViewDimension_2D;
++		WGPUBindGroupLayoutDescriptor bgl_desc = {};
++		bgl_desc.entryCount = 1;
++		bgl_desc.entries = &entry;
++		resolve_convert_bgl = wgpuDeviceCreateBindGroupLayout(device, &bgl_desc);
++		ERR_FAIL_NULL(resolve_convert_bgl);
++	}
++
++	WGPURenderPipeline *pipeline = resolve_convert_pipelines.getptr(uint32_t(p_dst_format));
++	if (pipeline == nullptr) {
++		WGPUPipelineLayoutDescriptor pl_desc = {};
++		pl_desc.bindGroupLayoutCount = 1;
++		pl_desc.bindGroupLayouts = &resolve_convert_bgl;
++		WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &pl_desc);
++		ERR_FAIL_NULL(layout);
++		WGPUColorTargetState target = {};
++		target.format = p_dst_format;
++		target.writeMask = WGPUColorWriteMask_All;
++		WGPUFragmentState frag = {};
++		frag.module = resolve_convert_module;
++		frag.entryPoint = { "fs", WGPU_STRLEN };
++		frag.targetCount = 1;
++		frag.targets = &target;
++		WGPURenderPipelineDescriptor desc = {};
++		desc.label = { "resolve_format_convert", WGPU_STRLEN };
++		desc.layout = layout;
++		desc.vertex.module = resolve_convert_module;
++		desc.vertex.entryPoint = { "vs", WGPU_STRLEN };
++		desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
++		desc.multisample.count = 1;
++		desc.multisample.mask = 0xFFFFFFFFu;
++		desc.fragment = &frag;
++		WGPURenderPipeline created = wgpuDeviceCreateRenderPipeline(device, &desc);
++		wgpuPipelineLayoutRelease(layout);
++		ERR_FAIL_NULL(created);
++		resolve_convert_pipelines.insert(uint32_t(p_dst_format), created);
++		pipeline = resolve_convert_pipelines.getptr(uint32_t(p_dst_format));
++	}
++
++	WGPUTextureViewDescriptor src_view_desc = {};
++	src_view_desc.format = p_src_format;
++	src_view_desc.dimension = WGPUTextureViewDimension_2D;
++	src_view_desc.mipLevelCount = 1;
++	src_view_desc.arrayLayerCount = 1;
++	src_view_desc.aspect = WGPUTextureAspect_All;
++	WGPUTextureView src_view = wgpuTextureCreateView(p_src, &src_view_desc);
++	ERR_FAIL_NULL(src_view);
++	WGPUBindGroupEntry bge = {};
++	bge.binding = 0;
++	bge.textureView = src_view;
++	WGPUBindGroupDescriptor bg_desc = {};
++	bg_desc.layout = resolve_convert_bgl;
++	bg_desc.entryCount = 1;
++	bg_desc.entries = &bge;
++	WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device, &bg_desc);
++	wgpuTextureViewRelease(src_view);
++	ERR_FAIL_NULL(bg);
++
++	WGPURenderPassColorAttachment att = {};
++	att.view = p_dst_view;
++	att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
++	att.loadOp = WGPULoadOp_Clear;
++	att.storeOp = WGPUStoreOp_Store;
++	WGPURenderPassDescriptor blit_rp = {};
++	blit_rp.colorAttachmentCount = 1;
++	blit_rp.colorAttachments = &att;
++	WGPURenderPassEncoder blit_pass = wgpuCommandEncoderBeginRenderPass(p_cmd->encoder, &blit_rp);
++	if (blit_pass != nullptr) {
++		wgpuRenderPassEncoderSetPipeline(blit_pass, *pipeline);
++		wgpuRenderPassEncoderSetBindGroup(blit_pass, 0, bg, 0, nullptr);
++		wgpuRenderPassEncoderDraw(blit_pass, 3, 1, 0, 0);
++		wgpuRenderPassEncoderEnd(blit_pass);
++		wgpuRenderPassEncoderRelease(blit_pass);
++	}
++	wgpuBindGroupRelease(bg);
 +}
 +
 +// Return the byte size of a single texel for a given WGPUTextureFormat.
@@ -13474,10 +13625,10 @@ index 00000000000..3fa6cbc119d
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..5e0127fde37
+index 00000000000..dfdf7f58f67
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,906 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13675,6 +13826,17 @@ index 00000000000..5e0127fde37
 +	void _mark_depth_float_copies_dirty(WGCommandBuffer *p_cmd);
 +	void _refresh_depth_float_copies(WGCommandBuffer *p_cmd);
 +	void _free_depth_float_copy(WGPUTexture p_handle);
++	// Format-converting fallback for command_resolve_texture(). WebGPU cannot
++	// resolve between different WGPU formats, but the driver's storage-format
++	// promotion (see `_promote_storage_format`) can give two textures of the same
++	// Godot format different WGPU formats: the non-MSAA velocity buffer is created
++	// with storage usage (RG16F pushed to RG32F) while its MSAA counterpart is not.
++	// Resolve into a temporary in the source format, then blit it into the
++	// destination with a fullscreen format-converting pass.
++	WGPUShaderModule resolve_convert_module = nullptr;
++	WGPUBindGroupLayout resolve_convert_bgl = nullptr;
++	HashMap<uint32_t, WGPURenderPipeline> resolve_convert_pipelines; // Keyed by WGPU destination format.
++	void _resolve_convert_blit(WGCommandBuffer *p_cmd, WGPUTexture p_src, WGPUTextureFormat p_src_format, WGPUTextureView p_dst_view, WGPUTextureFormat p_dst_format);
 +	bool float32_filterable_supported = false;
 +	bool float32_blendable_supported = false;
 +	// Optional texture-compression features (BC, ETC2, ASTC). Requested by the JS
