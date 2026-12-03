@@ -2059,10 +2059,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..cbfa2b35853
+index 00000000000..c4afa979e7d
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11581 @@
+@@ -0,0 +1,11587 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -13275,8 +13275,12 @@ index 00000000000..cbfa2b35853
 +	swapchain_pass_cleared = false;
 +	frames_drawn = p_frames_drawn;
 +
-+	// Performance counter tracking (always-on, 1 log/sec is negligible overhead).
++	// Performance counter tracking. The 1 Hz `[PERF]` summary is a development
++	// aid only: release/production templates compile it out entirely so the
++	// browser console stays clean (the counters themselves are cheap increments).
++#ifdef DEBUG_ENABLED
 +	perf.frames_since_log++;
++#endif
 +	double now = EM_ASM_DOUBLE({ return performance.now(); });
 +
 +	// Wall-clock frame time since the previous segment. In the browser this is
@@ -13317,6 +13321,7 @@ index 00000000000..cbfa2b35853
 +	perf.last_segment_time = now;
 +	perf.reset_frame_churn();
 +
++#ifdef DEBUG_ENABLED
 +	if (perf.last_log_time == 0) {
 +		perf.last_log_time = now;
 +	} else if (now - perf.last_log_time >= 1000.0) {
@@ -13374,6 +13379,7 @@ index 00000000000..cbfa2b35853
 +		perf.frames_since_log = 0;
 +		perf.last_log_time = now;
 +	}
++#endif // DEBUG_ENABLED
 +
 +	// Reset push constant ring buffer offset and shadow buffer tracking at the start of each segment.
 +	push_constant_ring_offset = 0;
