@@ -38,8 +38,8 @@ the adaptive rung controller in GDScript and writes only the normal `Viewport.sc
 (the scale the MABA rescaler consumes), with `video/adaptive_resolution*` settings — patch
 [`docs/tps_adaptive_resolution.patch`](tps_adaptive_resolution.patch). Bundle: `0005`
 6,133,012 -> **6,081,264 B** (−51,748 B); `0003` 59,400 -> 59,412 B, other six patches byte-identical, 172 layer paths,
-the 1,818-path layer union is unchanged; round-trip re-verified 2026-12-03 14:22. The staged
-editor / web templates / site are pre-removal builds and need a rebuild.
+the 1,818-path layer union is unchanged; round-trip re-verified 2026-12-03 14:22. The staged editor, both web templates and the published site were rebuilt from this stack
+(14:21-14:30; hashes in `WEBGPU_HANDOFF.md`).
 
 ## Apply / regenerate
 
