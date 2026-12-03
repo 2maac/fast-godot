@@ -6134,10 +6134,10 @@ index 00000000000..e87f760a74f
 +    ]
 diff --git a/modules/grit/editor/grit_export_plugin.cpp b/modules/grit/editor/grit_export_plugin.cpp
 new file mode 100644
-index 00000000000..daaa834c8a9
+index 00000000000..9b9ddc548ea
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.cpp
-@@ -0,0 +1,1158 @@
+@@ -0,0 +1,1176 @@
 +#include "grit_export_plugin.h"
 +
 +#include "grit_project_compiler.h"
@@ -6683,6 +6683,24 @@ index 00000000000..daaa834c8a9
 +		}
 +		pack_key_file->store_string(pack_key_hex);
 +		pack_key_file->close();
++	}
++	// Fast Godot: the template reports the same [FG-<stack hash>] identity as the
++	// editor that built it. OS::execute does not inherit the editor's environment,
++	// so the hash travels as a file next to the generated sources (grit_build.py
++	// reads it and exports FG_VERSION_HASH for the template build).
++	{
++		const String fg_hash_path = p_generated_dir.path_join("fg_version.txt");
++		if (String(GODOT_VERSION_FG_HASH).is_empty()) {
++			// A build without the patch repo (e.g. a toolchain bootstrap) has no stack
++			// hash; the template then falls back to its manual [FG Patch NN] revision.
++			DirAccess::remove_absolute(fg_hash_path);
++		} else {
++			Ref<FileAccess> fg_hash_file = FileAccess::open(fg_hash_path, FileAccess::WRITE);
++			if (fg_hash_file.is_valid()) {
++				fg_hash_file->store_string(String(GODOT_VERSION_FG_HASH));
++				fg_hash_file->close();
++			}
++		}
 +	}
 +	// The template belongs to the project (<project>/exports), under whichever name the
 +	// target platform resolves. Stock templates are never touched.
@@ -8968,10 +8986,10 @@ index 00000000000..acdfd9a4f7a
 +}
 diff --git a/modules/grit/register_types.cpp b/modules/grit/register_types.cpp
 new file mode 100644
-index 00000000000..40058adfad4
+index 00000000000..cc9695498e3
 --- /dev/null
 +++ b/modules/grit/register_types.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,106 @@
 +#include "register_types.h"
 +
 +#include "runtime/grit_registry.h"
@@ -8988,6 +9006,7 @@ index 00000000000..40058adfad4
 +
 +#include "core/config/project_settings.h"
 +#include "core/version.h"
++#include "core/fast_godot_version.h"
 +#include "core/object/callable_mp.h"
 +#include "core/os/os.h"
 +#include "editor/editor_node.h"
@@ -9037,7 +9056,7 @@ index 00000000000..40058adfad4
 +	if (!OS::get_singleton()->get_environment("GRIT_ENGINE_PROBE").is_empty()) {
 +		callable_mp_static(&GritProvisioner::run_engine_probe).call_deferred();
 +	}
-+	print_line(vformat("Grit: Fast export tools active (build %s %s, base %s).", VERSION_FULL_BUILD, GODOT_VERSION_FG_TAG, String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
++	print_line(vformat("Grit: Fast export tools active (build %s %s, base %s).", VERSION_FULL_BUILD, fast_godot_version_tag(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
 +	for (const Ref<EditorExportPlugin> &plugin : other_plugins) {
 +		editor_export->add_export_plugin(plugin);
 +	}

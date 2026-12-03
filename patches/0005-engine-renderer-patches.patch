@@ -158,7 +158,7 @@ index 1e5c6f1138b..1d8858bdb56 100644
  	int get_order(const String &p_name) const;
  	void set_order(const String &p_name, int p_order);
 diff --git a/core/core_builders.py b/core/core_builders.py
-index b596aa3deb8..6be2725afb9 100644
+index b596aa3deb8..f46da3afe64 100644
 --- a/core/core_builders.py
 +++ b/core/core_builders.py
 @@ -3,6 +3,10 @@
@@ -172,7 +172,12 @@ index b596aa3deb8..6be2725afb9 100644
  import methods
  
  
-@@ -46,6 +50,362 @@ const unsigned long long GODOT_VERSION_TIMESTAMP = {git_timestamp};
+@@ -42,10 +46,367 @@ def version_hash_builder(target, source, env):
+ 
+ const char *const GODOT_VERSION_HASH = "{git_hash}";
+ const unsigned long long GODOT_VERSION_TIMESTAMP = {git_timestamp};
++const char *const GODOT_VERSION_FG_HASH = "{fg_hash}";
+ """.format(**source[0].read())
          )
  
  
@@ -535,7 +540,7 @@ index b596aa3deb8..6be2725afb9 100644
  def encryption_key_builder(target, source, env):
      src = source[0].read() or "0" * 64
      try:
-@@ -60,17 +420,103 @@ def encryption_key_builder(target, source, env):
+@@ -60,17 +421,103 @@ def encryption_key_builder(target, source, env):
          )
          raise
  
@@ -1857,10 +1862,18 @@ index 57618f2eeb1..469504cc7ed 100644
  		</constant>
  		<constant name="MSAA_DISABLED" value="0" enum="MSAA">
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
-index 2fb7e6c4ca8..22fbff59f6b 100644
+index 2fb7e6c4ca8..f346b3a3c1e 100644
 --- a/editor/editor_node.cpp
 +++ b/editor/editor_node.cpp
-@@ -195,6 +195,7 @@
+@@ -49,6 +49,7 @@
+ #include "core/string/print_string.h"
+ #include "core/string/translation_server.h"
+ #include "core/version.h"
++#include "core/fast_godot_version.h"
+ #include "editor/animation/animation_player_editor_plugin.h"
+ #include "editor/asset_library/asset_library_editor_plugin.h"
+ #include "editor/audio/audio_stream_editor_plugin.h"
+@@ -195,6 +196,7 @@
  
  #ifdef VULKAN_ENABLED
  #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.h"
@@ -1868,7 +1881,7 @@ index 2fb7e6c4ca8..22fbff59f6b 100644
  #endif
  
  #ifdef D3D12_ENABLED
-@@ -206,6 +207,10 @@
+@@ -206,6 +208,10 @@
  #endif
  #endif // RD_ENABLED
  
@@ -1879,7 +1892,7 @@ index 2fb7e6c4ca8..22fbff59f6b 100644
  #ifndef PHYSICS_2D_DISABLED
  #include "servers/physics_2d/physics_server_2d.h"
  #endif // PHYSICS_2D_DISABLED
-@@ -1467,11 +1472,17 @@ void EditorNode::_fs_changed() {
+@@ -1467,11 +1473,17 @@ void EditorNode::_fs_changed() {
  					if (export_defer.android_build_template) {
  						export_template_manager->install_android_template(export_preset);
  					}
@@ -1899,17 +1912,17 @@ index 2fb7e6c4ca8..22fbff59f6b 100644
  						err = platform->export_project(export_preset, export_defer.debug, export_path);
  					}
  				}
-@@ -6204,7 +6215,8 @@ String EditorNode::_get_system_info() const {
+@@ -6204,7 +6216,8 @@ String EditorNode::_get_system_info() const {
  	}
  	const String distribution_version = OS::get_singleton()->get_version_alias();
  
 -	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG);
 +	// Fast Godot: our patch revision first, the upstream base it is applied to after.
-+	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG) + " " + GODOT_VERSION_FG_TAG;
++	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG) + " " + fast_godot_version_tag();
  	if (String(GODOT_VERSION_BUILD) != "official") {
  		String hash = String(GODOT_VERSION_HASH);
  		hash = hash.is_empty() ? String("unknown") : vformat("(%s)", hash.left(9));
-@@ -9757,6 +9769,10 @@ EditorNode::EditorNode() {
+@@ -9757,6 +9770,10 @@ EditorNode::EditorNode() {
  	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_metal);
  #endif
  
@@ -3869,7 +3882,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..a1f70ae1b68 100644
+index a1352e6d670..c338b85796f 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -3880,7 +3893,7 @@ index a1352e6d670..a1f70ae1b68 100644
  #include "core/extension/extension_api_dump.h"
  #include "core/extension/gdextension_interface_dump.gen.h"
  #include "core/extension/gdextension_interface_header_generator.h"
-@@ -53,6 +54,7 @@
+@@ -53,12 +54,14 @@
  #include "core/object/script_language.h"
  #include "core/os/os.h"
  #include "core/os/process_id.h"
@@ -3888,7 +3901,14 @@ index a1352e6d670..a1f70ae1b68 100644
  #include "core/os/time.h"
  #include "core/profiling/profiling.h"
  #include "core/register_core_types.h"
-@@ -318,11 +320,50 @@ static String unescape_cmdline(const String &p_str) {
+ #include "core/string/translation_server.h"
+ #include "core/variant/variant_parser.h"
+ #include "core/version.h"
++#include "core/fast_godot_version.h"
+ #include "drivers/register_driver_types.h"
+ #include "main/app_icon.gen.h"
+ #include "main/main_timer_sync.h"
+@@ -318,11 +321,50 @@ static String unescape_cmdline(const String &p_str) {
  }
  
  static String get_full_version_string() {
@@ -3898,7 +3918,7 @@ index a1352e6d670..a1f70ae1b68 100644
 +	// Fast Godot: the engine identity is our patch-stack revision (GODOT_VERSION_FG_PATCH),
 +	// not the upstream commit the stack is applied to; the banner prints that base
 +	// commit separately.
-+	return String(GODOT_VERSION_FULL_BUILD) + " " GODOT_VERSION_FG_TAG;
++	return String(GODOT_VERSION_FULL_BUILD) + " " + fast_godot_version_tag();
 +}
 +
 +// "base 7c97c2977, 2026-11-26 23:52:05 UTC": the upstream commit the patch stack is
@@ -3943,7 +3963,7 @@ index a1352e6d670..a1f70ae1b68 100644
  }
  
  #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
-@@ -382,19 +423,11 @@ void finalize_theme_db() {
+@@ -382,19 +424,11 @@ void finalize_theme_db() {
  #endif
  
  void Main::print_header(bool p_rich) {
@@ -3967,7 +3987,7 @@ index a1352e6d670..a1f70ae1b68 100644
  	}
  }
  
-@@ -592,7 +625,7 @@ void Main::print_help(const char *p_binary) {
+@@ -592,7 +626,7 @@ void Main::print_help(const char *p_binary) {
  #endif // XR_DISABLED
  	print_help_option("--wid <window_id>", "Request parented to window.\n");
  	print_help_option("--accessibility <mode>", "Select accessibility mode ['auto' (when screen reader is running, default), 'always', 'disabled'].\n");
@@ -3976,7 +3996,7 @@ index a1352e6d670..a1f70ae1b68 100644
  
  	print_help_title("Debug options");
  #ifdef DEBUG_ENABLED
-@@ -992,6 +1025,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -992,6 +1026,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  
  	CoreGlobals::print_ready = true;
  
@@ -3991,7 +4011,7 @@ index a1352e6d670..a1f70ae1b68 100644
  #if !defined(OVERRIDE_PATH_ENABLED) && !defined(TOOLS_ENABLED)
  	String old_cwd = OS::get_singleton()->get_cwd();
  #if defined(MACOS_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
-@@ -1183,6 +1224,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -1183,6 +1225,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		} else if (arg == "-v" || arg == "--verbose") { // verbose output
  
  			OS::get_singleton()->_verbose_stdout = true;
@@ -4001,7 +4021,7 @@ index a1352e6d670..a1f70ae1b68 100644
  		} else if (arg == "-q" || arg == "--quiet") { // quieter output
  
  			quiet_stdout = true;
-@@ -2393,6 +2437,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2393,6 +2438,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -4009,7 +4029,7 @@ index a1352e6d670..a1f70ae1b68 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2519,33 +2564,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2565,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	}
  #endif
  
@@ -4048,7 +4068,7 @@ index a1352e6d670..a1f70ae1b68 100644
  	if (!rendering_driver.is_empty()) {
  		// As the rendering drivers available may depend on the display driver and renderer
  		// selected, we can't do an exhaustive check here, but we can look through all
-@@ -2617,6 +2644,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2617,6 +2645,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -4058,7 +4078,7 @@ index a1352e6d670..a1f70ae1b68 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,14 +2689,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,14 +2690,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
@@ -4113,7 +4133,7 @@ index a1352e6d670..a1f70ae1b68 100644
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
  			rendering_driver = "dummy";
-@@ -4020,7 +4089,7 @@ void Main::setup_boot_logo() {
+@@ -4020,7 +4090,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -4122,7 +4142,7 @@ index a1352e6d670..a1f70ae1b68 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +5038,27 @@ bool Main::iteration() {
+@@ -4969,6 +5039,27 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -4150,7 +4170,7 @@ index a1352e6d670..a1f70ae1b68 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5187,7 @@ bool Main::iteration() {
+@@ -5097,6 +5188,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -4158,7 +4178,7 @@ index a1352e6d670..a1f70ae1b68 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5210,11 @@ bool Main::iteration() {
+@@ -5119,8 +5211,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -4170,7 +4190,7 @@ index a1352e6d670..a1f70ae1b68 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5240,12 @@ bool Main::iteration() {
+@@ -5146,6 +5241,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -4183,7 +4203,7 @@ index a1352e6d670..a1f70ae1b68 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5260,40 @@ bool Main::iteration() {
+@@ -5160,6 +5261,40 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();
@@ -12980,13 +13000,19 @@ literal 0
 HcmV?d00001
 
 diff --git a/methods.py b/methods.py
-index 3dca5ad6145..532601b6200 100644
+index 3dca5ad6145..b40288057aa 100644
 --- a/methods.py
 +++ b/methods.py
-@@ -167,6 +167,15 @@ def get_version_info(module_version_string="", silent=False):
+@@ -167,6 +167,21 @@ def get_version_info(module_version_string="", silent=False):
  def get_git_info():
      os.chdir(base_folder)
  
++    # Fast Godot: the stack revision the build reports as "[FG-<hash>]". The build
++    # driver (tools/grit_build.py) computes it from the patch repo; a plain `scons`
++    # build has no way to know it and gets "" (the engine then falls back to the
++    # manual GODOT_VERSION_FG_PATCH revision).
++    fg_hash = os.environ.get("FG_VERSION_HASH", "").strip()
++
 +    # Isolated build trees (e.g. Grit's per-profile copies) do not carry .git, so
 +    # they would otherwise compile an empty GODOT_VERSION_HASH. That value feeds
 +    # ShaderRD's cache keys, so a mismatch makes editor-baked shader caches
@@ -12994,11 +13020,19 @@ index 3dca5ad6145..532601b6200 100644
 +    # exports VERSION_HASH to Grit as "engine_id") pin it here.
 +    pinned_hash = os.environ.get("GODOT_VERSION_HASH_OVERRIDE")
 +    if pinned_hash:
-+        return {"git_hash": pinned_hash, "git_timestamp": 0}
++        return {"git_hash": pinned_hash, "git_timestamp": 0, "fg_hash": fg_hash}
 +
      # Parse Git hash if we're in a Git repo.
      git_hash = ""
      git_folder = ".git"
+@@ -218,6 +233,7 @@ def get_git_info():
+     return {
+         "git_hash": git_hash,
+         "git_timestamp": git_timestamp,
++        "fg_hash": fg_hash,
+     }
+ 
+ 
 diff --git a/misc/dist/html/full-size.html b/misc/dist/html/full-size.html
 index 92b2b82ee7e..d7bfbcdb0a5 100644
 --- a/misc/dist/html/full-size.html

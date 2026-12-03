@@ -112,11 +112,67 @@ index 00000000000..8aaeacf4756
 +Modifications: converted from a GDExtension into an engine module (engine class registration,
 +plain filesystem library paths instead of a custom `.ffilibrary` resource format, system libffi
 +instead of a vendored build).
+diff --git a/core/fast_godot_version.h b/core/fast_godot_version.h
+new file mode 100644
+index 00000000000..9ec67d8ccdb
+--- /dev/null
++++ b/core/fast_godot_version.h
+@@ -0,0 +1,50 @@
++/**************************************************************************/
++/*  fast_godot_version.h                                                  */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/string/ustring.h"
++#include "core/version.h"
++
++// Fast Godot's own version identity.
++//
++// The stack patches upstream engine code, so the upstream commit hash only names
++// the base the stack is applied to. The identity is the patch repo commit that last
++// changed `patches/`: "[FG-dff14cfbaa2]", with a trailing "+" when the bundle was
++// uncommitted at build time ("[FG-dff14cfbaa2+]"). Builds made without the patch
++// repo (e.g. ones from the toolchain's engine copy) fall back to the manual
++// two-digit revision: "[FG Patch NN]".
++inline String fast_godot_version_tag() {
++	const String stack_hash = String(GODOT_VERSION_FG_HASH);
++	if (!stack_hash.is_empty()) {
++		return "[FG-" + stack_hash + "]";
++	}
++	return "[FG Patch " GODOT_VERSION_FG_PATCH "]";
++}
 diff --git a/core/version.h b/core/version.h
-index e34870d1f12..fae893e8ccd 100644
+index e34870d1f12..bdf31f88326 100644
 --- a/core/version.h
 +++ b/core/version.h
-@@ -78,6 +78,19 @@
+@@ -78,9 +78,30 @@
  // Example: "Godot v3.1.4.stable.official.mono.double"
  #define GODOT_VERSION_FULL_NAME GODOT_VERSION_NAME " v" GODOT_VERSION_FULL_BUILD
  
@@ -127,15 +183,26 @@ index e34870d1f12..fae893e8ccd 100644
 +// pinned in `patches/upstream.lock`; it is still compiled in as GODOT_VERSION_HASH,
 +// but that hash only names the base, not our engine.
 +//
-+// Two-digit, bumped on every change to the patch stack: "[FG Patch 01]", "[FG Patch 02]"...
-+// Shown as the engine identity in the editor version button (project manager, About),
-+// the editor output log, `--version` and the startup banner.
++// Two-digit fallback, bumped on every change to the patch stack. Builds that can
++// see the patch repo report its commit hash instead (see GODOT_VERSION_FG_HASH and
++// core/fast_godot_version.h); this revision is what they fall back to when the
++// engine tree carries no repository (e.g. a toolchain bootstrap).
 +#define GODOT_VERSION_FG_PATCH "01"
 +#define GODOT_VERSION_FG_TAG "[FG Patch " GODOT_VERSION_FG_PATCH "]"
 +
  // Git commit hash, generated at build time in `core/version_hash.gen.cpp`.
  extern const char *const GODOT_VERSION_HASH;
  
++// Fast Godot stack revision, generated at build time in `core/version_hash.gen.cpp`
++// from FG_VERSION_HASH (set by tools/grit_build.py): the short hash of the patch
++// repo commit that last changed `patches/`, with a trailing "+" when the bundle was
++// uncommitted at build time. Empty for builds made without the patch repo (e.g. the
++// toolchain's engine copy), which fall back to GODOT_VERSION_FG_PATCH.
++extern const char *const GODOT_VERSION_FG_HASH;
++
+ // Git commit date UNIX timestamp (in seconds), generated at build time in `core/version_hash.gen.cpp`.
+ // Set to 0 if unknown.
+ extern const unsigned long long GODOT_VERSION_TIMESTAMP;
 diff --git a/doc/classes/SoftBody3D.xml b/doc/classes/SoftBody3D.xml
 index 148eb5c63e6..fb4953a754b 100644
 --- a/doc/classes/SoftBody3D.xml
@@ -149,15 +216,23 @@ index 148eb5c63e6..fb4953a754b 100644
  	</members>
  	<constants>
 diff --git a/editor/editor_log.cpp b/editor/editor_log.cpp
-index 63934c70b7b..e7618a75658 100644
+index 63934c70b7b..5c2564bdc07 100644
 --- a/editor/editor_log.cpp
 +++ b/editor/editor_log.cpp
-@@ -586,7 +586,7 @@ EditorLog::EditorLog() {
+@@ -37,6 +37,7 @@
+ #include "core/os/keyboard.h"
+ #include "core/os/os.h"
+ #include "core/version.h"
++#include "core/fast_godot_version.h"
+ #include "editor/docks/editor_dock.h"
+ #include "editor/editor_node.h"
+ #include "editor/editor_string_names.h"
+@@ -586,7 +587,7 @@ EditorLog::EditorLog() {
  	hbox->add_child(editor_filter->toggle_button);
  	type_filter_map.insert(MSG_TYPE_EDITOR, editor_filter);
  
 -	add_message(GODOT_VERSION_FULL_NAME " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
-+	add_message(GODOT_VERSION_FULL_NAME " " GODOT_VERSION_FG_TAG " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
++	add_message(GODOT_VERSION_FULL_NAME " " + fast_godot_version_tag() + " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
  
  	eh.errfunc = _error_handler;
  	eh.userdata = this;
@@ -207,15 +282,19 @@ index 9fd3528aaa0..61ed976d8fd 100644
 -	}
  };
 diff --git a/editor/gui/editor_version_button.cpp b/editor/gui/editor_version_button.cpp
-index 1e72106ebb4..fc00bbc8833 100644
+index 1e72106ebb4..f8d98f54c01 100644
 --- a/editor/gui/editor_version_button.cpp
 +++ b/editor/gui/editor_version_button.cpp
-@@ -35,11 +35,25 @@
+@@ -32,14 +32,29 @@
+ 
+ #include "core/os/time.h"
+ #include "core/version.h"
++#include "core/fast_godot_version.h"
  #include "editor/gui/editor_toaster.h"
  #include "servers/display/display_server.h"
  
 +// The upstream commit the patch stack is applied to: "7c97c2977, 2026-11-26 23:52:05 UTC".
-+// The version label itself names our patch revision (GODOT_VERSION_FG_TAG), so this
++// The version label itself names our patch revision (fast_godot_version_tag()), so this
 +// only appears in the tooltip.
 +String _get_upstream_base_string() {
 +	String hash = String(GODOT_VERSION_HASH).left(9);
@@ -237,7 +316,7 @@ index 1e72106ebb4..fc00bbc8833 100644
  		} break;
  		case EditorVersionButton::FORMAT_WITH_BUILD: {
  			main = "v" GODOT_VERSION_FULL_BUILD;
-@@ -52,11 +66,9 @@ String _get_version_string(EditorVersionButton::VersionFormat p_format) {
+@@ -52,11 +67,9 @@ String _get_version_string(EditorVersionButton::VersionFormat p_format) {
  		} break;
  	}
  
@@ -248,11 +327,11 @@ index 1e72106ebb4..fc00bbc8833 100644
 -	return main + hash;
 +	// Fast Godot: the engine identity is our patch-stack revision, because the stack
 +	// changes upstream code and the upstream hash only names the base.
-+	return main + " " + GODOT_VERSION_FG_TAG;
++	return main + " " + fast_godot_version_tag();
  }
  
  void EditorVersionButton::_notification(int p_what) {
-@@ -68,13 +80,7 @@ void EditorVersionButton::_notification(int p_what) {
+@@ -68,13 +81,7 @@ void EditorVersionButton::_notification(int p_what) {
  		} break;
  
  		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -263,7 +342,7 @@ index 1e72106ebb4..fc00bbc8833 100644
 -				build_date = TTR("(unknown)");
 -			}
 -			set_tooltip_text(vformat(TTR("Git commit date: %s\nClick to copy the version information."), build_date));
-+			set_tooltip_text(vformat(TTR("Fast Godot %s, based on upstream Godot %s.\nClick to copy the version information."), String(GODOT_VERSION_FG_TAG), _get_upstream_base_string()));
++			set_tooltip_text(vformat(TTR("Fast Godot %s, based on upstream Godot %s.\nClick to copy the version information."), fast_godot_version_tag(), _get_upstream_base_string()));
  		} break;
  	}
  }

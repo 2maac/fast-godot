@@ -2,6 +2,7 @@
 GODOT_README.md
 NOTICE.md
 core/version.h
+core/fast_godot_version.h
 doc/classes/SoftBody3D.xml
 modules/ALLOWED
 modules/gdscript/gdscript.h

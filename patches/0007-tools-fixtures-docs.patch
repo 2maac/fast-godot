@@ -22609,10 +22609,10 @@ index 00000000000..5607002b10a
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..7bdff65cdb7
+index 00000000000..f0319da95fc
 --- /dev/null
 +++ b/tools/grit_build.py
-@@ -0,0 +1,973 @@
+@@ -0,0 +1,1038 @@
 +#!/usr/bin/env python3
 +"""The one build script for Fast_Godot: editor, native export and HTML5 export.
 +
@@ -22687,6 +22687,50 @@ index 00000000000..7bdff65cdb7
 +        return ""
 +    candidate = os.path.join(toolchain, "scons", "4.11.1", "scons-4.11.1")
 +    return candidate if os.path.isdir(candidate) else ""
++
++
++def fg_version_hash(engine):
++    """Fast Godot stack revision for the engine tree, or "" when unknown.
++
++    The engine tree is a worktree of the patch repo at the pinned upstream commit,
++    so its own HEAD is the upstream base, not our stack. The identity is the patch
++    repo commit that last changed `patches/`, with a trailing "+" when the bundle has
++    uncommitted changes at build time. Trees without the repo (the toolchain's engine
++    copy) return "", and the engine falls back to its manual [FG Patch NN] revision.
++    """
++    try:
++        common = subprocess.check_output(
++            ["git", "-C", engine, "rev-parse", "--git-common-dir"],
++            stderr=subprocess.DEVNULL,
++            text=True,
++        ).strip()
++    except (OSError, subprocess.CalledProcessError):
++        return ""
++    if not common:
++        return ""
++    if not os.path.isabs(common):
++        common = os.path.join(engine, common)
++    repo = os.path.dirname(os.path.normpath(common))
++    if not os.path.isdir(os.path.join(repo, "patches")):
++        return ""
++
++    def git(*args):
++        return subprocess.check_output(
++            ["git", "-C", repo] + list(args), stderr=subprocess.DEVNULL, text=True
++        ).strip()
++
++    try:
++        commit = git("log", "-1", "--format=%h", "--", "patches")
++    except (OSError, subprocess.CalledProcessError):
++        return ""
++    if not commit:
++        return ""
++    try:
++        if git("status", "--porcelain", "--", "patches"):
++            commit += "+"
++    except (OSError, subprocess.CalledProcessError):
++        pass
++    return commit
 +
 +
 +def find_engine(start=None):
@@ -23195,6 +23239,23 @@ index 00000000000..7bdff65cdb7
 +    child_env.pop("GODOT_VERSION_HASH_OVERRIDE", None)
 +    if env.get("engine_id"):
 +        child_env["GODOT_VERSION_HASH_OVERRIDE"] = str(env["engine_id"])
++    # The template reports the same [FG-<hash>] as the editor that exported it.
++    # OS::execute does not inherit the editor's environment, so the exporting editor
++    # leaves the hash next to the generated sources; a direct grit_build.py run can
++    # pass FG_VERSION_HASH in the environment instead.
++    fg_hash = os.environ.get("FG_VERSION_HASH", "").strip()
++    if not fg_hash:
++        fg_hash_path = os.path.join(generated, "fg_version.txt")
++        if os.path.isfile(fg_hash_path):
++            try:
++                with open(fg_hash_path, encoding="utf-8") as handle:
++                    fg_hash = handle.read().strip()
++            except OSError:
++                fg_hash = ""
++    if fg_hash:
++        child_env["FG_VERSION_HASH"] = fg_hash
++    else:
++        child_env.pop("FG_VERSION_HASH", None)
 +    if extra_paths:
 +        child_env["PATH"] = os.pathsep.join(extra_paths + [child_env.get("PATH", "")])
 +    # core/SCsub reads this environment variable and compiles the key into the
@@ -23541,7 +23602,11 @@ index 00000000000..7bdff65cdb7
 +        env["PATH"] = os.pathsep.join(paths + [env.get("PATH", "")])
 +    command = [python, "-m", "SCons", "platform=" + platform, "target=editor",
 +               "-j" + str(options["jobs"])] + extra + options["extra"]
++    # Fast Godot: the editor reports the patch-stack commit it was built from.
++    env["FG_VERSION_HASH"] = fg_version_hash(engine)
 +    announce("Grit: " + " ".join(command))
++    if env["FG_VERSION_HASH"]:
++        announce("Grit: version identity [FG-%s]" % env["FG_VERSION_HASH"])
 +    return subprocess.call(command, cwd=engine, env=env)
 +
 +

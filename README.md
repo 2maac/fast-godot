@@ -18,8 +18,8 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 |---|---|
 | repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `dff14cfbaa2` (own `[FG Patch NN]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
-| patch stack | 8 patches, `patches/0001…0099`; **1,815 changed files** in the pinned tree, covered by the **1,821-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-03 17:23**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| patch stack | 8 patches, `patches/0001…0099`; **1,816 changed files** in the pinned tree, covered by the **1,822-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
+| round-trip | **re-verified 2026-12-03 17:26**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
 | editor | `4.8.rc.custom_build [FG Patch 01]` — built 2026-12-03 17:20–17:23 (HTML5 CFFI pre-flight + own version identity), staged/installed 17:23 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
@@ -91,7 +91,7 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0005-engine-renderer-patches` | 172 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
 | `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
 | `0007-tools-fixtures-docs` | 251 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
-| `0099-misc` | 33 | remaining touched files, the `[FG Patch NN]` version identity, Fast Godot icons/splash, native export plugin cleanups |
+| `0099-misc` | 34 | remaining touched files, the `[FG-<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
 
 The eight layers total the 1,818 layer paths stated above; the bundle is applied
 in this order and regenerated from the build tree with `tools/make-patches.sh`.
@@ -159,26 +159,36 @@ Build/export discipline:
 
 ## Versioning
 
-Builds carry **our own revision, `[FG Patch NN]`**: the stack patches upstream
+Builds carry **our own revision, `[FG-<stack commit>]`**: the stack patches upstream
 engine code, so the upstream commit hash only names the base the stack is applied
-to. The number lives in `GODOT_VERSION_FG_PATCH` in `core/version.h` (patched,
-layer `0099-misc`) — **bump it on every change to the patch stack**, then update
-the [Current state](#current-state-verified-2026-12-03) table and the build record.
+to. The identity is the short hash of the **Fast Godot commit that last changed
+`patches/`** — the "stack commit" — e.g. `[FG-dff14cfbaa2]`. A trailing `+` means
+the patch bundle in the working tree was uncommitted at build time
+(`[FG-dff14cfbaa2+]`); rebuild after committing to drop it. A build tests, then the
+committed bundle is rebuilt and staged, so the shipped editor always names a commit.
 
-It is the engine identity shown in:
+`tools/grit_build.py` computes the hash (`fg_version_hash()`, from the engine
+tree's patch repo), the engine bakes it into `GODOT_VERSION_FG_HASH`
+(`core/version_hash.gen.cpp`, read through `core/fast_godot_version.h`), and the
+tag is shown in:
 
 - the editor version button (Project Manager and About):
-  `v4.8.rc.custom_build [FG Patch NN]`, with the upstream base hash and commit
-  date in the tooltip ("Fast Godot [FG Patch NN], based on upstream Godot ...");
+  `v4.8.rc.custom_build [FG-<stack commit>]`, with the upstream base hash and
+  commit date in the tooltip ("Fast Godot [FG-<hash>], based on upstream Godot ...");
 - the editor output log header and the copied system info
-  (`Godot v4.8.rc [FG Patch NN] (<base hash>)`);
-- `--version`: `4.8.rc.custom_build [FG Patch NN]`;
-- the startup banner: `Godot Engine v4.8.rc.custom_build [FG Patch NN] (base
-  <hash>, <commit date> UTC) - https://godotengine.org` — the upstream base is
-  labelled as such, so its date is never mistaken for the build date.
+  (`Godot v4.8.rc [FG-<hash>] (<base hash>)`);
+- `--version`: `4.8.rc.custom_build [FG-<stack commit>]`;
+- the startup banner: `Godot Engine v4.8.rc.custom_build [FG-<stack commit>]
+  (base <hash>, <commit date> UTC) - https://godotengine.org` — the upstream base
+  is labelled as such, so its date is never mistaken for the build date;
+- an exported HTML5 Fast template reports the same tag (the editor passes its
+  stack hash to the Grit build; the project's `exports/` template carries it).
 
-`[FG Patch 01]` is the first tagged build (2026-12-03). The base commit stays
-pinned in `patches/upstream.lock` and is unaffected by the number.
+Builds made **without** the patch repo (e.g. a toolchain bootstrap from the branch
+archive) cannot name a commit and fall back to the manual two-digit revision
+`[FG Patch NN]` (`GODOT_VERSION_FG_PATCH` in `core/version.h`, layer `0099-misc`) —
+bump it only when such a bundle changes. The upstream base stays pinned in
+`patches/upstream.lock`; neither the hash nor the fallback number touches it.
 
 ## Verification
 
@@ -188,10 +198,10 @@ shasum -a 256 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
   out/editor-staging/Fast_Godot_4.8-macos.zip ~/site/index.wasm ~/site/index.pck
 
 # editor build identity and the API that must/must not be there
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [FG Patch 01]
+~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [FG-<stack commit>]
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c dynamic_resolution  # 0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCALING_3D_MODE_MABA # >0
-strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "\[FG Patch 01\]"      # >0
+strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "FG-\|FG Patch"        # >0
 
 # bundle round-trip (needs /tmp/fg-verify harness; harness lives outside the repo)
 /tmp/fg-verify/roundtrip.sh --from-scratch      # expects "all patches byte-identical"
