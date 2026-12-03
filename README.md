@@ -78,22 +78,23 @@ Then build the editor / web template as usual (see `docs/PATCH_STACK.md`).
 | ref | Godot base |
 |---|---|
 | **`4.8-rc1`** branch — current stack (self-contained bundle in `patches/`) | godot master **`7c97c29779`** (4.8-rc state: `version.py` status `rc`; no upstream `4.8-rc1` git tag — that is our name) |
-| `4.7.2` branch — history only | godot 4.7.2 full-source snapshot (`d8cb1fd77c`) |
+| ~~`4.7.2` branch~~ — **deleted 2026-12-03** | was godot 4.7.2 full-source snapshot (`d8cb1fd77c`), history only, not maintained |
 
-The repository holds **two branches and no tags**. **`4.8-rc1`** is the current
+The repository holds **one branch and no tags**. **`4.8-rc1`** is the current
 stack, created with the 2026-11-28 rebase and the repo default branch since
-2026-11-28; **`4.7.2`** is history only. **All tags were deleted on
-2026-11-28**, so fresh toolchain boots fetch the patch-stack archive from the
-branch:
+2026-11-28. **All tags were deleted on 2026-11-28**, so fresh toolchain boots
+fetch the patch-stack archive from the branch:
 `https://github.com/2maac/fast-godot/archive/refs/heads/4.8-rc1.tar.gz` (the
 provisioner in patch `0001` points at it). The old `4.8-beta5` branch and tag
 were removed the same day — their commits are ancestors of `4.8-rc1`, so
-nothing was lost.
+nothing was lost. The history-only `4.7.2` full-source branch was deleted from
+`origin` on **2026-12-03**; `d8cb1fd77c` is no longer reachable from any remote
+ref (it remains in existing local clones).
 
-The `4.7.2` full-source branch is not maintained. The stale local branches
-(`fresh`, `main`, `webgpu-4.8`, `port48`) were deleted on 2026-11-28; the only
-local branch is `4.8-rc1` (the `/tmp/godot48` history worktree is kept as a
-detached checkout).
+The `4.7.2` full-source branch (deleted from `origin` on 2026-12-03) is not
+maintained. The stale local branches (`fresh`, `main`, `webgpu-4.8`, `port48`)
+were deleted on 2026-11-28; the only local branch is `4.8-rc1` (the `/tmp/godot48`
+history worktree is kept as a detached checkout).
 
 ## Documentation
 

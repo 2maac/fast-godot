@@ -12,10 +12,13 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 952,086 B, `0005` 6,147,478 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only other branch is the history-only `4.7.2`. The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 952,086 B, `0005` 6,147,478 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
+`4.8-rc1` (the history-only `4.7.2` was deleted 2026-12-03). The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
-GitHub). The full-source `4.7.2` branch remains on GitHub for history only.
+GitHub). Its full-source `4.7.2` branch was deleted from `origin` on
+2026-12-03, which leaves `4.8-rc1` as the only branch; commit `d8cb1fd77c` is
+no longer reachable from any remote ref.
 
 ## Apply / regenerate
 
@@ -628,9 +631,9 @@ hosting; baking grows the TPS pck to 987,140,736 B. See `WEBGPU_HANDOFF.md`.
 - **4.8-rc1 is an upstream master rc-state commit, not a tagged release.**
   Upstream has no `4.8-rc1` git tag (its tags stop at `4.7.2-stable`), so
   `4.8-rc1` here is our branch name for `7c97c29779` ("Bump version to
-  4.8-rc"). Our own repo is **tag-free** since 2026-11-28 (branches: the
-  history-only `4.7.2` and the current `4.8-rc1`; the bootstrap fetches the
-  branch archive). When upstream cuts a real tag, re-pin
+  4.8-rc"). Our own repo is **tag-free** since 2026-11-28 (the only branch is
+  the current `4.8-rc1` — the history-only `4.7.2` branch was deleted
+  2026-12-03; the bootstrap fetches the branch archive). When upstream cuts a real tag, re-pin
   `patches/upstream.lock` and regenerate. The repo default branch is
   `4.8-rc1` (switched 2026-11-28). `BUILD.txt` was refreshed for the tag-free
   rebuild (13:25:32) and again at 2026-11-29 ~17:40 after the staged editor was
@@ -908,8 +911,10 @@ the existing SPIR-V→WGSL path). Contract, constants, limits and verification n
 
 The remaining pmndrs upscaler (EASU + RCAS spatial, mode 6) was removed in a
 follow-up step, so the stack has no pmndrs code: the `PmndrsSpatial` effect and
-its WGSL/SPIR-V modules, the mode-6 enum value (`SCALING_3D_MODE_MAX` is 6
-again, doc XMLs and property-hint strings updated), the spatial-upscaler seam in
+its WGSL/SPIR-V modules, the mode-6 enum value (`SCALING_3D_MODE_MAX` was 6 again
+at this point: the MABA 3 temporal upscaler was added as mode 6 later the same
+day, so the current value is 7), doc XMLs and property-hint strings updated, the
+spatial-upscaler seam in
 `renderer_scene_render_rd.{h,cpp}` / `renderer_viewport.cpp` /
 `rendering_server_enums.h`, the `tools/pmndrs_wgsl_to_spirv` generator and the
 TPS demo's "pmndrs Spatial" Settings entry are gone. Bilinear, nearest, FSR 1,

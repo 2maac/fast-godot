@@ -1,7 +1,10 @@
 # MABA 3 temporal upscaler (native + WebGPU)
 
-Status: **2026-12-02 — first-class 3D scaling mode, verified natively (Metal) and on
-WebGPU (Chrome/Dawn), byte-for-byte parity between the two.**
+Status: **2026-12-03 — first-class 3D scaling mode (added 2026-12-02), verified
+natively (Metal) and on WebGPU (Chrome/Dawn); the two outputs are numerically
+identical, not bit-exact (74.8 dB PSNR at scale 0.59, 0.000 % of pixels differing
+by more than 2/255; 74.4 dB at scale 1.0). The dynamic-resolution governor is a
+direct port of the upstream MABA controller (2026-12-03).**
 
 A temporal super-resolution upscaler ported from
 [MABA Upscaler 3](https://github.com/MABA-Studios321/MABA-Upscaler-3)
@@ -146,8 +149,10 @@ interval (display refresh rate when reported, behavioural floor probe otherwise)
   (`Viewport.scaling_3d_scale`) is **ignored while dynamic resolution is enabled** (the demo greys out
   the Resolution Scale buttons and shows Native as the effective starting point); the preset applies
   again once it is disabled.
-* **Explicit target (FPS limit > 0).** The target is the FPS limit. The median frame time above
-  `target * 1.02` for 20 consecutive frames steps the scale down one rung; otherwise it holds.
+* **Explicit target (FPS limit > 0).** The target is `1000 / fps` and the governor runs the same
+  bidirectional controller as the auto target: the EMA-smoothed frame time above `target * 1.02`
+  for 20 consecutive frames steps the scale down one rung, and a step-up probe after 180 good
+  frames climbs back while the target is held.
 * **Auto (FPS limit 0, VSync enabled).** The target is the VSync interval:
   - **Measured refresh target** (macOS/Windows/Linux): the display refresh rate is queried every
     30 frames and its period is the cap directly. It is validated against the floor probe (the
@@ -284,7 +289,7 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, measured display-refresh / behavioural VSync target, 10-frame median control loop, `[DR]` debug) |
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, measured display-refresh / behavioural VSync target, upstream MABA controller: EMA frame time, 20-frame down step, 180-frame up-probe, `[DR]` debug) |
 | `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: startup rAF-cadence measurement + `DisplayServerWeb::screen_get_refresh_rate()` |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |

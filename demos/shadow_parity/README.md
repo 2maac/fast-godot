@@ -21,6 +21,17 @@ Each capture is uploaded as `<tag>_<gi>_<light>_sh<0|1>.png`. Run the same
 matrix natively (see below), then compare `sh1` vs `sh0` deltas: a light type
 that renders no shadow shows a ~0 delta on that platform.
 
+## Judging a run
+
+There is **no numeric pass threshold and no comparison script** — this is a
+delta/visual harness, not a parity metric tool. A run passes when, for every
+light type, `sh1` shows a cast shadow that `sh0` does not (a ~0 delta means that
+light type renders no shadow on that platform) and the WebGPU delta is the same
+cast shadow as native's. The 2026-12-02 verification recorded the per-light
+shadow-on/off deltas in `docs/WEBGPU_HANDOFF.md` (pre-fix omni was 0.00 on
+WebGPU); for numeric native-vs-WebGPU image comparisons use the
+`demos/gi_parity` harness instead.
+
 ## Run natively (ground truth)
 
 ```sh

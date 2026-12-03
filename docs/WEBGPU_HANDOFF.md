@@ -179,9 +179,11 @@ mode 6) was removed as well, so the stack contains no pmndrs code at all.
   `pmndrs_upscaler_wgsl.h` and the generated `pmndrs_upscaler_spirv.h`
   (`RendererRD::PmndrsSpatial`).
 - `Viewport.SCALING_3D_MODE_PMNDRS_SPATIAL` /
-  `RenderingServer.VIEWPORT_SCALING_3D_MODE_PMNDRS_SPATIAL` (mode 6). The enum is
-  contiguous in 0..5 again: `SCALING_3D_MODE_MAX` = 6 (was 7), doc XMLs updated,
-  and the `scaling_3d_mode` property-hint strings no longer list pmndrs modes.
+  `RenderingServer.VIEWPORT_SCALING_3D_MODE_PMNDRS_SPATIAL` (mode 6). The enum was
+  contiguous in 0..5 again: `SCALING_3D_MODE_MAX` = 6 (was 7) **at that point**;
+  `doc/classes/*.xml` and the `scaling_3d_mode` property-hint strings no longer list
+  pmndrs modes. (The MABA 3 temporal upscaler was added as mode 6 later the same day,
+  so the current value is 7 — see the current-state block at the top of this file.)
 - The spatial-upscaler seam in `renderer_scene_render_rd.{h,cpp}`: the
   `pmndrs_spatial` member, its creation/destruction and the mode-6 selection
   branch (with its FSR1 fallback warning); `renderer_viewport.cpp` render-size
@@ -405,8 +407,10 @@ The repo is a **patch stack**, not a Godot fork checkout:
 
 - ~~`patches/4.7.2`~~ — the old 4.7.2 stack, **dropped and deleted 2026-11-26**
   from GitHub (as was `integrate/komm64-webgpu`). The project is consolidated on
-  the 4.8 stack. The full-source `4.7.2` branch remains on the remote for
-  history only (`origin/4.7.2` = `d8cb1fd77c`, a Godot 4.7.2 tree). The stale
+  the 4.8 stack. The full-source `4.7.2` branch was deleted from `origin` on
+  **2026-12-03** (`d8cb1fd77c`, a Godot 4.7.2 tree, is no longer reachable from
+  any remote ref; no local branch existed — only the tracking ref, now pruned).
+  The stale
   local branches `fresh`, `main`, `webgpu-4.8` and `port48` were deleted on
   2026-11-28; only `4.8-rc1` remains locally (and the `/tmp/godot48` worktree
   is kept as a detached checkout at `582d619026`).
@@ -432,7 +436,7 @@ The repo is a **patch stack**, not a Godot fork checkout:
 |---|---|---|
 | branch `4.8-rc1` = `origin/4.8-rc1` | rebase stack commit `76d82e9993`; **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`** ("webgpu: fix realtime shadows — clamp the scissor to the attachment, not the render area"; the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard commit `16728126b2f`/`fb9c20d9253`, the requirement-gate and Safari-support commits, the 2026-11-28 18:31 fix commit `ac4e214f066` and the rebase are below it; the demo/docs commits `a60866af110`/`41c817344df`/`ff3eaffb0c5` sit above) | **current stack branch** and the **only stack ref** — the repo is tag-free since 2026-11-28, so fresh toolchain installs fetch the stack archive from this branch (`refs/heads/4.8-rc1`; patch `0001`'s provisioner names it). Base: upstream master `7c97c29779` (4.8-rc1 rc state). Also the repo default branch (switched 2026-11-28) |
 | ~~branch + tag `4.8-beta5`~~ — **both removed 2026-11-28** | was branch `5da498f468f`, tag `a7a5aefbe2` | previous stack refs (branch + lightweight tag sharing one name), deleted locally and on `origin` on 2026-11-28 because the beta5 stack is fully superseded by `4.8-rc1`. All stack, bootstrap and doc references now point at **`4.8-rc1`**. Their commits are **ancestors of `4.8-rc1`**, so nothing was lost: the threads fix `a7a5aefbe2` (last tag value) plus docs (`ed3dbf540e9`, `5da498f468f`). Earlier history: temporal revert, `cb0aa639c7` (superseded), `91a0a3e8e4` spatial mode 6, `d8b3d583ae` raw-WGSL + pmndrs spatial. Was the repo default branch until 2026-11-28 |
-| `origin/4.7.2` | `d8cb1fd77c` | full-source **Godot 4.7.2** snapshot (single parentless commit), history only, not maintained |
+| ~~`origin/4.7.2`~~ — **deleted 2026-12-03** | `d8cb1fd77c` | full-source **Godot 4.7.2** tree, history only, not maintained; deleting the branch left `4.8-rc1` as the only remote ref |
 | ~~tag `4.8-beta5-source`~~ | — | **release + tag removed 2026-11-26.** It held a parentless 4.8 source snapshot (`35e42f7d`, re-cut from the wrong 4.7.2 tree earlier that day) and the `fast-godot-4.8-beta5-src.zip` asset. Editors built before 2026-11-26 hardcoded that asset URL for first-use provisioning and can no longer bootstrap a fresh toolchain. New builds use Godot's repo + the `4.8-rc1` patch **branch** (the repo is tag-free since 2026-11-28) |
 
 **Toolchain bootstrap (2026-11-26) no longer uses a source release.** New editor
@@ -451,7 +455,7 @@ already have a toolchain are unaffected).
 |---|---|
 | patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the demo/docs commits sit above the engine stack, and the 2026-12-02 parity / positional-shadow / pmndrs-removal work is carried by the regenerated bundle as uncommitted working-tree changes in `/tmp/godot48-rc1`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch is `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-03 final, MABA 3 dynamic resolution + measured-refresh target + web refresh probe + upstream dynamic-resolution control): `0001` **506,374 B**, `0002` 203,698 B, `0003` **58,216 B**, `0004` **952,086 B**, `0005` **6,147,478 B**, `0006` 15,147,616 B, `0007` **3,543,676 B**, `0099` **78,585 B**; **1,814 changed files** are covered by **1,818 layer paths** (`0001` 39, `0002` 53, `0003` 19, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30), with 4 layer paths unmodified in the applied tree and 0 uncovered. The final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
-| object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs are pushed as single parentless snapshots instead (as `origin/4.7.2` is) |
+| object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs were pushed as standalone snapshot branches instead (the deleted `origin/4.7.2` was one) |
 | build worktree | **`/tmp/godot48-rc1`** — the pristine stack build tree holding the final shipping stack: built 2026-12-01 from the `patches/` bundle, then extended with the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-removal work — detached at upstream `7c97c297793`; whole stack applied as working-tree changes: **1,814 changed files**, covered by the **1,818**-path `patches/layers/*.files` union (4 layer paths unmodified) with **0 uncovered**; no untracked files. It built the 2026-12-02 editor, both web templates and published site; re-create with a fresh `7c97c29779` checkout + `tools/apply.sh` if `/tmp` is wiped |
 | patch round-trip (2026-12-02) | the final bundle (GI parity + positional shadows, pmndrs spatial+temporal removed, MABA 3 temporal upscaler + dynamic resolution + measured-refresh DR target + web refresh probe) was round-trip verified with `/tmp/fg-verify/roundtrip.sh --from-scratch`: applying all 8 layers to a pristine `7c97c29779` checkout and re-diffing each layer reproduces every `patches/*.patch` **byte-identically**. Earlier dated re-verifications (rc1 rebase, Safari fix, requirement gate, bake-renderer guard, Forward Mobile removal, perf stack, milestone-2b) are historical and live in `archive/HISTORY.md` |
 | layer completeness (2026-12-02) | all **1,814** changed files in `/tmp/godot48-rc1` are covered by the **1,818**-path union of `patches/layers/*.files` (`0001` 39, `0002` 53, `0003` 19, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30) with 0 uncovered |
@@ -1526,9 +1530,10 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
    (`patches/0004-webgpu-driver.patch` + `patches/0005-engine-renderer-patches.patch`)
    and applied to `/tmp/godot48-rc1` and the toolchain engine source.
 5. The **4.7.2 stack is dropped** (2026-11-26): one toolchain, one engine line.
-   No fixes are mirrored there; `patches/4.7.2` is frozen for history only
-   (`origin/4.7.2` = `d8cb1fd77c`; the stale local `fresh` branch that pointed
-   there was deleted 2026-11-28).
+   No fixes are mirrored there; `patches/4.7.2` is frozen for history only (the
+   full-source `origin/4.7.2` branch, `d8cb1fd77c`, was deleted from `origin` on
+   2026-12-03; the stale local `fresh` branch that pointed there was deleted
+   2026-11-28).
 6. Bake-time noise: `Index p_pass out of bounds (draw_passes.size() = 1)` for
    particle shaders and a few leaked particle shader RIDs at editor exit; the
    exported build is unaffected so far.
@@ -1730,8 +1735,9 @@ cache): baseline `spec_modules=1006/46.2 s`, `tint=580/27.9 s`,
   or a 100 MB app binary gets committed and GitHub rejects the push.
 - **The repository is tag-free since 2026-11-28**: every tag was deleted
   locally and on `origin` (`4.8-rc1`, the Godot reference tags and
-  `up-4.7.2`). Refs are the two branches only — `4.8-rc1` (current) and
-  `4.7.2` (history); verify with `git ls-remote origin`.
+  `up-4.7.2`). **Since 2026-12-03 the only branch is `4.8-rc1`** (the
+  history-only `4.7.2` was deleted from `origin`); verify with
+  `git ls-remote origin`.
 - **Editor builds made before 2026-11-28 ~13:25 embed the deleted tag URL**
   (`…/refs/tags/4.8-rc1.tar.gz`), so their first-use toolchain bootstrap now
   fails. Reinstall from the tag-free build (editor sha256 `9499ffae…`,
@@ -1818,8 +1824,10 @@ with zero mismatches, and the moved tag archive contains
   `origin`), so `4.8-beta5` is no longer a ref at all and the beta5 stack is
   reachable only as history through `4.8-rc1`. **On the same day every other
   tag was deleted too** (`4.8-rc1` and the local Godot reference tags), so the
-  repo now has **two branches and no tags**: `4.8-rc1` (current) and `4.7.2`
-  (history). The remote `HEAD` resolves to the `4.8-rc1` branch tip.
+  repo was left with two branches and no tags: `4.8-rc1` (current) and `4.7.2`
+  (history). **The `4.7.2` branch was then deleted from `origin` on
+  2026-12-03**, leaving `4.8-rc1` as the only ref. The remote `HEAD` resolves
+  to the `4.8-rc1` branch tip.
 - One SDK (Emscripten 6.0.12) serves everything; do not pin a second version.
 - The **current** macOS editor build tree is **`/tmp/godot48-rc1`** — the pristine
   stack tree rebuilt 2026-12-01 from the `patches/` bundle (detached at

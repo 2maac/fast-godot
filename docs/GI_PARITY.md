@@ -516,6 +516,8 @@ cd demos/gi_parity && GODOT=/tmp/godot48-rc1/bin/godot.macos.editor.arm64 \
 python3 tools/gi_parity_cmp.py /tmp/gi-parity-native.log /tmp/gi-parity-runs/gipar-web.console.log
 ```
 
-Current work-in-progress engine files are snapshotted under `out/gi-parity-wip/` (not
-committed; the patch stack will be regenerated from the patched tree once the remaining
-fixes land).
+The 2026-12-02 parity work is **landed**: the patch stack was regenerated from the patched
+tree and round-trip verified (all 8 patches byte-identical from a pristine `7c97c29779`
+checkout — see `PATCH_STACK.md`). `out/gi-parity-wip/` is a historical snapshot of the
+engine files from that cycle; it is **not** a source of truth and must not be used to
+regenerate the stack.
