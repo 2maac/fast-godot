@@ -708,14 +708,14 @@ index d78f1e61fc4..b8cd0624e1a 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..6faddcca4f1 100644
+index 592a97f9e90..9abd8a8cc53 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
 @@ -11,6 +11,107 @@
  const Engine = (function () {
  	const preloader = new Preloader();
  
-+	// Display refresh period measurement for the engine's dynamic-resolution governor.
++	// Display refresh period measurement, exposed through DisplayServer.screen_get_refresh_rate().
 +	// Browsers expose no display refresh-rate API — WebGPU included: GPUAdapter,
 +	// GPUDevice and GPUCanvasContext have no presentation-timing surface — so the
 +	// requestAnimationFrame cadence is the only observable refresh signal. Measure it

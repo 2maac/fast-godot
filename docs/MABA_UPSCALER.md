@@ -3,10 +3,9 @@
 Status: **2026-12-03 — first-class 3D scaling mode (added 2026-12-02), verified
 natively (Metal) and on WebGPU (Chrome/Dawn); the two outputs are numerically
 identical, not bit-exact (74.8 dB PSNR at scale 0.59, 0.000 % of pixels differing
-by more than 2/255; 74.4 dB at scale 1.0). The dynamic-resolution governor is a
-direct port of the upstream MABA controller (2026-12-03). On WebGPU the governor now runs on a
-measured GPU frame time (queue submit -> completion wall clock), so its up-probes jump several rungs
-per probe exactly like native.**
+by more than 2/255; 74.4 dB at scale 1.0). Only the upscaler is engine-side: the engine
+dynamic-resolution port was removed on 2026-12-03, and dynamic resolution is now a demo-side
+GDScript controller in the TPS project (see below).**
 
 A temporal super-resolution upscaler ported from
 [MABA Upscaler 3](https://github.com/MABA-Studios321/MABA-Upscaler-3)
@@ -50,9 +49,9 @@ Not ported, on purpose:
   vectors. It is a separate feature; the temporal upscaler was requested first.
 * the **spatial EASU/RCAS upscaler**. EASU is FSR 1.0-derived and this engine already ships
   real FSR 1.
-* the upstream addon's *GDScript UI plumbing* for the dynamic-resolution controller (the
-  controller itself **is** ported as an engine feature — see
-  [Dynamic resolution](#dynamic-resolution-auto) below).
+* the upstream addon's *dynamic-resolution controller and its GDScript UI plumbing*: the
+  engine port was removed on 2026-12-03, and the demo that wants dynamic resolution ships the
+  controller in GDScript (see [Dynamic resolution](#dynamic-resolution-demo-side) below).
 * the **Colour-adjust/glow/DoF/auto-exposure workarounds**. The addon had to reimplement
   tonemapping because it displays its own texture; an engine mode runs before the normal
   tonemapper, so glow, DoF, colour adjustments and auto-exposure keep working unchanged.
@@ -104,101 +103,38 @@ With the default `rendering/scaling_3d/fsr_sharpness = 0.2` the sharpen is **0.0
 reference project's measured default (their UI 0.5 × 0.12). Raising sharpness to 1.0 gives
 0.3, the top of the useful range.
 
-### Dynamic resolution ("Auto")
+### Dynamic resolution (demo-side, not an engine feature)
 
-The engine implements the upstream MABA **dynamic-resolution controller** as a first-class
-`Viewport` feature: a direct port of `MabaUpdateDynamic()` from
-[`src/maba_upscaler.h`](https://github.com/MABA-Studios321/MABA-Upscaler-3/blob/2e4b7c4/src/maba_upscaler.h)
-(Apache-2.0, Copyright 2026 MABA Studios), kept line-for-line apart from the engine field and helper
-names. The engine-side wrapper follows the reference's own engine integrations:
+The engine no longer ships the MABA dynamic-resolution controller: the
+`Viewport.dynamic_resolution_*` / `RenderingServer.viewport_*dynamic_resolution*` API, the
+`rendering/scaling_3d/dynamic_resolution/*` project settings and the C++ controller (a port of
+`MabaUpdateDynamic()` from the reference `src/maba_upscaler.h`) were removed on 2026-12-03. The
+MABA 3 temporal upscaler itself is unchanged.
 
-* **Ladder:** the upstream ladder, 1 % rungs from **0.35 (rung -15)** to **1.00 (rung 51, native)**
-  (`MabaRungPercent()`: `rung <= 9 ? 50 + rung : 49 + rung`).
-* **Start:** Dynamic starts at the upstream **Balanced rung 10 (scale 0.59)**, clamped into
-  `[dynamic_resolution_min_scale, dynamic_resolution_max_scale]` (`MabaSetMode()`).
-* **Target:** by default (`target_fps` `0`, and `1`) the budget is the display's **VSync interval**
-  — queried from the display server and re-queried periodically (the web display server reports the
-  rAF cadence measured at startup; native platforms query the display directly), with a 60 Hz
-  fallback when the platform cannot report a refresh rate. A value **> 1** is an explicit FPS budget
-  (`MabaSetTargetFps()`). Changing the budget keeps the rung and resets the controller counters.
-* **Range:** `min_scale` defaults to **0.35** (the whole ladder) and `max_scale` to **1.0**.
-  Changing the range clamps the current rung into it and resets the counters (`MabaSetScaleRange()`).
-* **Step rhythm** (`MabaUpdateDynamic()`): EMA-smoothed frame time (weight 0.1; a frame time of 0 or
-  > 1000 ms is ignored as a pause/hitch). **20 consecutive over-budget frames** (`avg > target *
-  1.02`) step the scale **down one 1 % rung**. After the budget has been held, a **step-up probe**
-  climbs at least one rung and up to as many as the headroom prediction allows
-  (`avg * (pct_high / pct_now)²`, fitted to **90 % of the budget**, at most **16 rungs**). A failed
-  probe reverts to the rung it started from in one step and **doubles** the wait (180 → up to 3600
-  good frames); 300 good frames prove a step and halve it back.
-* **Timing input:** the reference's recommended GPU-only frame time (`MabaBeginFrameGpu`): native
-  viewport timestamp queries, or on WebGPU the driver's queue-submit → completion wall clock (see
-  "GPU-time source on the web"). A platform with neither falls back to the presented interval
-  (`MabaBeginFrame()`).
-* While enabled the controller owns the render scale (the viewport's Resolution Scale preset is
-  ignored); the engine remembers the preset and restores it on disable. It only runs when
-  `scaling_3d_mode` is `SCALING_3D_MODE_MABA`, and it is **off by default**.
+Dynamic resolution is now implemented by the project that wants it. The TPS demo does it in
+`main/main.gd::_process()` (patch [`tps_adaptive_resolution.patch`](tps_adaptive_resolution.patch)):
 
-**Settings / API**
+* it only writes the normal 3D render scale (`Viewport.scaling_3d_scale`) — the scale this
+  upscaler consumes — so it works with any Resolution Scale Filter;
+* same controller idea as the reference: the 0.35..1.00 ladder in 1 % rungs, Balanced start
+  (0.59) clamped into the configured min/max, EMA-smoothed frame time, 20 sustained over-budget
+  frames → one rung down, stepped up-probes with revert + exponential back-off;
+* the target is the display's VSync interval from the now-accurate
+  `DisplayServer.screen_get_refresh_rate()` — native platforms query the display, and the web
+  display server reports the requestAnimationFrame cadence measured at startup (60 Hz fallback);
+* the GDScript controller has no GPU-time input: it compares the presented frame interval
+  against the target, uses a VSync tolerance so pacing jitter cannot walk the scale down, probes
+  in fixed small steps while locked to VSync, and uses the pixel-scaled headroom prediction when
+  the interval shows real slack;
+* the demo's Settings rows own it (`video/adaptive_resolution`, `..._min_scale`, `..._max_scale`,
+  `..._target_fps`, `..._debug`); the Resolution Scale presets are greyed out while it runs, the
+  debug overlay shows the live scale, and the bench logs `[AR]` lines and `dscale=`.
 
-| surface | value |
-|---|---|
-| `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
-| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0`/`1` target the display's **VSync interval** (measured display refresh, 60 Hz fallback); `> 1` is an explicit FPS budget (`MabaSetTargetFps()` semantics) |
-| `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the bottom of the ladder (whole ladder by default); values clamp to 0.35..1.0 |
-| `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0`; the top of the ladder (1.00 = native) |
-| `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
-| `Viewport.dynamic_resolution_enabled` / `_target_fps` / `_min_scale` / `_max_scale` | per-viewport properties (initialised from the project settings) |
-| `RenderingServer.viewport_set_dynamic_resolution_enabled()` / `..._target_fps()` / `..._scale_range()` | runtime API |
-| `RenderingServer.viewport_get_dynamic_resolution_scale()` / `Viewport.get_dynamic_resolution_scale()` | read the **current rung's** render scale |
-
-**Verified — native and WebGPU use the same controller and behave the same** (TPS demo, 1280x720,
-`--bench-dr=1 --bench-drmin=0.35`, 2026-12-03 builds):
-
-| backend | start | target (VSync) | GPU frame time | trace |
-|---|---|---|---|---|
-| native Metal (M5, 165 Hz) | rung 10 / **0.59** | `6.06ms(165Hz vsync)` | **3-5 ms** (timestamp queries) | up-probes 26 (**+16**), 42 (**+16**), 51 (**+9**) → **1.00**, holds **165 fps** |
-| WebGPU (Chrome 158 / Dawn-Metal, 60 Hz) | rung 10 / **0.59** | `16.67ms(60Hz vsync)` | **8-9 ms** (queue submit → completion) | 10 → 9 → 8 (first-frame hitch), then up-probes 24 (**+16**), 40 (**+16**), 51 (**+11**) → **1.00**, holds 60 fps, 0 GPU-validation errors |
-
-Both runs use the default target (no explicit budget): native holds its 165 Hz VSync, the browser
-its 60 Hz VSync, and both end at native resolution because their GPU time fits the budget.
-
-The WebGPU GPU-time estimate includes the queue/callback overhead (~0.5-1.5 ms), which makes it
-slightly conservative; the rung decisions are otherwise identical to native's.
-
-**TPS demo.** Settings screen rows:
-
-* **Dynamic Resolution: Disabled / Enabled** — persisted as `video/dynamic_resolution`; enabling it
-  selects the MABA 3 filter automatically and greys out the Resolution Scale presets (the controller
-  owns the scale and starts at the balanced rung); the status label shows
-  `Active (target VSync, scale X.XX, min Y.YY)` or `Inactive: requires the MABA 3 filter`.
-  Disabling it restores the previously saved Resolution Scale preset on Apply.
-* **Dynamic Min Scale: 0.35 / 0.50 / 0.70 / 1.00** — persisted as
-  `video/dynamic_resolution_min_scale` (the TPS project ships **0.35**).
-
-**Current scale / on-screen stats.** The current rung's scale is exposed at runtime as
-`Viewport.get_dynamic_resolution_scale()` (and `RenderingServer.viewport_get_dynamic_resolution_scale()`;
-the demo helper is `Settings.dynamic_resolution_current_scale(window)`). The TPS level's on-screen
-debug overlay (`toggle_debug` action) prints it with the other stats:
-
-```
-FPS: 142.0
-VSync: Enabled
-Render Scale: 0.59
-Dynamic Res: VSync (min 0.35)
-Memory: ...
-Online: ...
-```
-
-and the bench stats carry it too (`[BENCH] t=… fps=… dscale=0.59`, `[BENCH] SUMMARY … dscale=…`).
-
-Patch: [`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch); screenshots:
-[`tps_dynamic_resolution.png`](tps_dynamic_resolution.png) and
-[`tps_dynamic_resolution_overlay.png`](tps_dynamic_resolution_overlay.png) (the screenshots predate
-the 2026-12-03 re-alignment and show the earlier wrapper's labels; the demo code is current). The
-demo's `project.godot` ships the `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`,
-`target_fps=0` = VSync, `min_scale=0.35`, `max_scale=1.0`, `debug=true`), and the bench autoload accepts
-`--bench-dr=1 --bench-drtarget=<fps> --bench-drmin=<floor> --bench-drdebug=1` (web:
-`?bench=1&phases=0.375:6&dr=1&drtarget=…&drmin=0.35`).
+**Verified (TPS demo, native M5 + headless Chrome/WebGPU, 2026-12-03):** the controller seeds at
+0.59, follows the measured target (native `6.06ms`, web `16.67ms`), traverses the ladder (native
+reached 1.00 at 1280x720 with a 165 Hz target; the web run adapted 0.57→0.64 over 10 s while holding
+60 fps) and disables cleanly (scale left at the Settings preset). Bench:
+`--bench --bench-dr=1 --bench-drmin=0.35` (web: `?bench=1&phases=0.375:6&dr=1&drmin=0.35`).
 
 ### History reset
 
@@ -222,11 +158,11 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (upstream MABA ladder 0.35..1.00, Balanced start rung, explicit FPS target, EMA frame time, 20-frame down step, headroom-predicted up-probes, `[DR]` debug) |
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; the engine dynamic-resolution controller was removed 2026-12-03** (upstream MABA ladder 0.35..1.00, Balanced start rung, explicit FPS target, EMA frame time, 20-frame down step, headroom-predicted up-probes, `[DR]` debug) |
 | `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
 | `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through so the viewport can consume the driver's measured GPU time |
 | `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals) + `DisplayServerWeb::screen_get_refresh_rate()` |
-| `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
+| `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | the `dynamic_resolution_*` Viewport properties/API were removed 2026-12-03; existing RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 
 | `servers/rendering/rendering_server_enums.h`, `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server.cpp` | enum value 6, temporal classification, property/project-setting hints |

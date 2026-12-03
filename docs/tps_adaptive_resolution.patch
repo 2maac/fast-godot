@@ -1,0 +1,818 @@
+diff --git a/bench/autobench.gd b/bench/autobench.gd
+index 7e5a0df..32ff76c 100644
+--- a/bench/autobench.gd
++++ b/bench/autobench.gd
+@@ -19,6 +19,10 @@ extends Node
+ ##   settle=<seconds>         settle time after each phase switch (1.5)
+ ##   duration=<seconds>       measurement window per phase (8)
+ ##   tag=<string>             echoed in every [BENCH] line
++##   dr=<0|1>                adaptive resolution (normal 3D render scale)
++##   drtarget=<fps>          adaptive resolution target fps (0/absent = VSync / display refresh)
++##   drmin=<f> drmax=<f>     adaptive resolution scale bounds (0.35..1.0)
++##   drdebug=<0|1>           adaptive-resolution [AR] debug lines
+ ##   quit=<0|1>               quit after measuring (default: 1 native, 0 web)
+ ##
+ ## Output: per-phase one [BENCH] window line per second while measuring, then a
+@@ -58,6 +62,12 @@ var _win_hitch20 := 0
+ var _win_hitch40 := 0
+ 
+ 
++func _dynamic_scale() -> float:
++	# Adaptive resolution is demo-side (main.gd `_process()`): it drives the normal 3D render
++	# scale, which is exactly what the bench reports and averages.
++	return float(get_viewport().scaling_3d_scale)
++
++
+ func _ready() -> void:
+ 	_enabled = _bench_requested()
+ 	if not _enabled:
+@@ -145,10 +155,13 @@ func _ready() -> void:
+ 		get_tree().quit()
+ 		return
+ 	# Let main.gd/menu.gd run their own settings application first, then
+-	# override and start the level.
++	# override and start the level. Use the demo's own scene swap (main.gd
++	# replace_main_scene) instead of change_scene_to_file: the former keeps the
++	# main node alive, which is where the demo-side adaptive-resolution controller
++	# runs (main.gd `_process()`).
+ 	await get_tree().create_timer(1.5).timeout
+ 	_apply_overrides()
+-	get_tree().change_scene_to_file(LEVEL_PATH)
++	_start_level()
+ 	# The level's own _ready() re-applies the demo settings (including the
+ 	# display mode from video/display_mode), so force the requested window after
+ 	# it has run.
+@@ -358,6 +371,24 @@ func _apply_overrides() -> void:
+ 		cfg.set_value("rendering", "fxaa", int(_opts["fxaa"]))
+ 	if _opts.has("gi"):
+ 		cfg.set_value("rendering", "gi_type", int(_opts["gi"]))
++	# Demo-side adaptive resolution (main.gd `_process()`). The --bench-dr* flags write the
++	# saved config the demo controller reads; Settings.apply_graphics_settings() applies it.
++	if _opts.has("dr"):
++		var dr := int(str(_opts["dr"])) != 0
++		cfg.set_value("video", "adaptive_resolution", dr)
++		if _opts.has("drtarget"):
++			cfg.set_value("video", "adaptive_resolution_target_fps", int(str(_opts["drtarget"])))
++		if _opts.has("drmin"):
++			cfg.set_value("video", "adaptive_resolution_min_scale", float(str(_opts["drmin"])))
++		if _opts.has("drmax"):
++			cfg.set_value("video", "adaptive_resolution_max_scale", float(str(_opts["drmax"])))
++		cfg.set_value("video", "adaptive_resolution_debug", _opts.get("drdebug", "1") != "0")
++		print("[BENCH] dr=%s target=%s min=%s max=%s debug=%s" % [
++			dr,
++			str(cfg.get_value("video", "adaptive_resolution_target_fps")),
++			str(cfg.get_value("video", "adaptive_resolution_min_scale")),
++			str(cfg.get_value("video", "adaptive_resolution_max_scale")),
++			str(cfg.get_value("video", "adaptive_resolution_debug"))])
+ 	# Rendering toggles, read by Settings.apply_graphics_settings() at level load.
+ 	var env_map := {
+ 		"shadow": "shadow_mapping", "fxaa": "fxaa", "fog": "volumetric_fog",
+@@ -377,6 +408,25 @@ func _apply_overrides() -> void:
+ 	DisplayServer.window_set_vsync_mode(int(cfg.get_value("video", "vsync")))
+ 
+ 
++func _start_level() -> void:
++	var main_node := get_tree().root.get_node_or_null(^"main")
++	if main_node != null and main_node.has_method(&"replace_main_scene"):
++		main_node.call("replace_main_scene", load(LEVEL_PATH))
++		print("[BENCH] level start via main.replace_main_scene (demo scene swap)")
++	else:
++		get_tree().change_scene_to_file(LEVEL_PATH)
++		print("[BENCH] level start via change_scene_to_file (no main node)")
++
++
++# The demo keeps its main node as the current scene and swaps the menu/level under
++# it, so resolve the actual Level node instead of assuming it is the current scene.
++func _level_root() -> Node:
++	var scene := get_tree().current_scene
++	if scene != null and scene.has_node(^"Level"):
++		return scene.get_node(^"Level")
++	return scene
++
++
+ func _force_windowed() -> void:
+ 	get_window().mode = Window.MODE_WINDOWED
+ 	get_window().size = _windowed
+@@ -394,11 +444,13 @@ func _run_phases() -> void:
+ 
+ func _measure_phase(scale: float, filter: float, shadow: float) -> void:
+ 	get_window().scaling_3d_scale = scale
++	if Settings.adaptive_resolution_enabled():
++		print("[BENCH] phase=%d adaptive resolution active: the demo controller owns the 3D render scale (phase scale %.3f is only a seed)" % [_phase, scale])
+ 	if filter >= 0.0:
+ 		get_window().scaling_3d_mode = int(filter)
+ 	if shadow == 0.0:
+ 		# Same path the demo's Settings screen uses for "shadow mapping: off".
+-		var root := get_tree().current_scene
++		var root := _level_root()
+ 		if root != null:
+ 			root.propagate_call("set", ["shadow_enabled", false])
+ 		print("[BENCH] phase=%d shadow casting disabled for remaining phases" % _phase)
+@@ -452,9 +504,9 @@ func _process(_delta: float) -> void:
+ 	var elapsed := (now - _measure_start_us) / 1000000.0
+ 	if now - _win_start_us >= 1000000:
+ 		_win_start_us = now
+-		print("[BENCH] t=%.1f fps=%d avg=%.2fms max=%.1fms hitch20=%d hitch40=%d" % [
++		print("[BENCH] t=%.1f fps=%d avg=%.2fms max=%.1fms hitch20=%d hitch40=%d dscale=%.2f" % [
+ 			elapsed, _win_frames, (_win_sum_us / _win_frames) / 1000.0,
+-			_win_max_us / 1000.0, _win_hitch20, _win_hitch40,
++			_win_max_us / 1000.0, _win_hitch20, _win_hitch40, _dynamic_scale(),
+ 		])
+ 		_win_frames = 0
+ 		_win_sum_us = 0
+@@ -479,8 +531,8 @@ func _finish_phase() -> void:
+ 			over20 += 1
+ 		if v > 40.0:
+ 			over40 += 1
+-	print("[BENCH] SUMMARY phase=%d tag=%s scale=%.4f frames=%d fps=%.1f mean=%.2fms median=%.2fms p95=%.2fms p99=%.2fms max=%.2fms over20ms=%d over40ms=%d window=%s viewport=%s" % [
+-		_phase, _tag, scale, n, 1000.0 / mean_ms, mean_ms,
++	print("[BENCH] SUMMARY phase=%d tag=%s scale=%.4f dscale=%.2f frames=%d fps=%.1f mean=%.2fms median=%.2fms p95=%.2fms p99=%.2fms max=%.2fms over20ms=%d over40ms=%d window=%s viewport=%s" % [
++		_phase, _tag, scale, _dynamic_scale(), n, 1000.0 / mean_ms, mean_ms,
+ 		_samples[int(floor(0.5 * n))], _samples[int(floor(0.95 * n))], _samples[int(floor(0.99 * n))],
+ 		_samples[n - 1], over20, over40, str(get_window().size),
+ 		str(get_viewport().get_visible_rect().size),
+@@ -564,7 +616,7 @@ func _run_shadow_toggle(p_menu_root: Node) -> void:
+ #   hold=<secs>     web: keep the frozen frame alive this long for a CDP shot
+ 
+ func _run_frozen_capture() -> void:
+-	var level := get_tree().current_scene
++	var level := _level_root()
+ 	if level == null:
+ 		print("[BENCH] frozen: ERROR no current scene")
+ 		return
+diff --git a/level/debug.gd b/level/debug.gd
+index 4bb7b68..2375f83 100644
+--- a/level/debug.gd
++++ b/level/debug.gd
+@@ -7,6 +7,15 @@ func _process(_delta: float) -> void:
+ 
+ 	text = "FPS: " + str(Engine.get_frames_per_second())
+ 	text += "\nVSync: " + ("Enabled" if DisplayServer.window_get_vsync_mode() else "Disabled")
++
++	# Current 3D render scale. The demo-side adaptive-resolution controller (main.gd
++	# `_process()`) writes the normal render scale, so this is the effective scale either way.
++	var vp := get_viewport()
++	text += "\nRender Scale: %.2f" % vp.scaling_3d_scale
++	if Settings.adaptive_resolution_enabled():
++		var explicit_target := Settings.adaptive_resolution_target_fps()
++		var target_text := ("%d fps target" % explicit_target) if explicit_target > 1 else ("VSync %.0f Hz" % (1000.0 / maxf(Settings.adaptive_resolution_target_ms(), 0.001)))
++		text += "\nAdaptive Res: %s (min %.2f)" % [target_text, Settings.adaptive_resolution_min_scale()]
+ 	text += "\nMemory: " + "%3.2f" % (OS.get_static_memory_usage() / 1048576.0) + " MiB"
+ 
+ 	var online: bool = not multiplayer.multiplayer_peer is OfflineMultiplayerPeer
+diff --git a/main/main.gd b/main/main.gd
+index bd99a9d..6fa2a4b 100644
+--- a/main/main.gd
++++ b/main/main.gd
+@@ -1,5 +1,71 @@
+ extends Node
+ 
++# ---------------------------------------------------------------------------
++# Demo-side adaptive resolution.
++#
++# Adaptive resolution scale for the TPS demo, implemented entirely here in GDScript
++# (controller ported from the upstream MABA Upscaler 3 `MabaUpdateDynamic()`).
++# Demo-side implementation only: it writes the normal 3D render scale (the scale the
++# MABA rescaler consumes) and uses no engine resolution feature, so it works with any
++# Resolution Scale Filter (not just MABA 3).
++#
++# It drives the normal `Viewport.scaling_3d_scale` that the MABA rescaler consumes. The demo's Settings screen
++# (`menu/settings.gd` + `menu/menu.gd`) owns the enable flag, the scale range
++# and the target; Settings.apply_graphics_settings() bumps
++# `Settings.adaptive_resolution_generation` on every apply / scene load, which
++# re-seeds the controller at the Balanced rung exactly like the engine
++# controller did.
++#
++# Target frame time: an explicit FPS budget when one is configured (the bench's
++# `drtarget` or the demo's FPS Limit above 1), otherwise the display's VSync
++# interval. The latter now comes from the accurate
++# `DisplayServer.screen_get_refresh_rate()` (the web display server reports the
++# measured rAF cadence), re-queried every 30 frames.
++#
++# Frame-time input: the presented frame interval (`delta`), compared against the
++# measured display VSync interval. This only writes the normal 3D render scale
++# (`Window.scaling_3d_scale`), which is the scale the MABA rescaler consumes.
++# ---------------------------------------------------------------------------
++
++# Controller tuning, verbatim from the upstream MABA reference / the engine port.
++const AR_RUNG_FLOOR := -15  # scale 0.35
++const AR_RUNG_CEIL := 51  # scale 1.00 (native)
++const AR_START_RUNG := 10  # MABA_DYN_START_RUNG: Balanced, scale 0.59
++# Presented-interval mode: VSync pacing jitter and the frame's own overhead sit just
++# around the target period, so only a sustained, clearly-over budget counts as "over".
++const AR_OVER_TOLERANCE := 1.10  # avg above target*1.10 for AR_DOWN_FRAMES -> one rung down
++const AR_LOCK_RATIO := 1.05  # avg within target*1.05 = locked to VSync (no visible headroom)
++const AR_PROBE_RUNGS := 4  # while locked, probe a small fixed step (no headroom data in the interval)
++const AR_SKIP_FRAMES := 2  # ignore frames right after a scale change (render-buffer reconfigure hitch)
++const AR_DOWN_FRAMES := 20
++const AR_UP_FRAMES := 180
++const AR_UP_FRAMES_MAX := 3600
++const AR_PROVEN_FRAMES := 300
++const AR_HEADROOM := 0.90
++const AR_MAX_JUMP := 16
++const AR_EMA := 0.1
++const AR_MAX_FRAME_MS := 1000.0
++const AR_REFRESH_CHECK_FRAMES := 30
++
++var _ar_enabled := false
++var _ar_seeded := false
++var _ar_generation := -1
++var _ar_rung := AR_START_RUNG
++var _ar_rung_lo := AR_RUNG_FLOOR
++var _ar_rung_hi := AR_RUNG_CEIL
++var _ar_probe_from := AR_START_RUNG
++var _ar_avg_ms := 0.0
++var _ar_target_ms := 0.0
++var _ar_frame_ms := 0.0
++var _ar_over_frames := 0
++var _ar_good_frames := 0
++var _ar_up_wait := AR_UP_FRAMES
++var _ar_probing := false
++var _ar_skip_frames := 0
++var _ar_debug_frames := 0
++var _ar_refresh_ms := 0.0
++var _ar_refresh_frames := 0
++
+ 
+ func _ready() -> void:
+ 	multiplayer.server_relay = false
+@@ -31,3 +97,213 @@ func change_scene_to_packed(resource: PackedScene) -> void:
+ 		node.quit.connect(go_to_main_menu)
+ 	if node.has_signal(&"replace_main_scene"):
+ 		node.replace_main_scene.connect(replace_main_scene)
++
++
++func _process(delta: float) -> void:
++	_adaptive_resolution_process(delta)
++
++
++# --- adaptive resolution controller (MabaUpdateDynamic() port) ---------------
++
++
++func _adaptive_resolution_process(delta: float) -> void:
++	var enabled := Settings.adaptive_resolution_enabled()
++	if enabled != _ar_enabled:
++		_ar_enabled = enabled
++		# Changing the enable state resets the controller: no stale rung, counters or
++		# frame-time history carry across a toggle. Enabling seeds at the Balanced rung.
++		_ar_reset()
++		if not enabled:
++			return
++
++	if not enabled:
++		return
++
++	# Settings.apply_graphics_settings() bumps the generation: re-seed at the Balanced
++	# rung whenever the demo re-applies its settings or loads a scene.
++	var generation := Settings.adaptive_resolution_generation
++	if generation != _ar_generation or not _ar_seeded:
++		_ar_generation = generation
++		_ar_update_range()
++		_ar_seed_rung(AR_START_RUNG)
++
++	# MabaSetScaleRange(): the range can also change without a re-apply (bench flags).
++	_ar_update_range()
++
++	# MabaSetTargetFps(): a target change resets the counters but keeps the rung.
++	var target_ms := _target_frame_ms()
++	if not is_equal_approx(target_ms, _ar_target_ms):
++		_ar_target_ms = target_ms
++		_ar_avg_ms = 0.0
++		_ar_over_frames = 0
++		_ar_good_frames = 0
++		_ar_probing = false
++
++	if _ar_skip_frames > 0:
++		_ar_skip_frames -= 1
++		_ar_apply_rung()
++		return
++
++	var frame_ms := delta * 1000.0
++	if frame_ms <= 0.0 or frame_ms > AR_MAX_FRAME_MS:
++		return  # ignore pauses, loading hitches and breakpoints
++
++	_control_step(frame_ms)
++	# The controller owns the render scale while it is enabled: re-assert the rung every
++	# frame so nothing else that writes `scaling_3d_scale` (e.g. the bench's phase seed)
++	# can leave the viewport at a scale the controller did not choose.
++	_ar_apply_rung()
++	_debug_print()
++
++
++func _target_frame_ms() -> float:
++	var explicit_fps := Settings.adaptive_resolution_target_fps()
++	if explicit_fps > 1:
++		return 1000.0 / float(explicit_fps)
++	if _ar_refresh_frames <= 0 or _ar_refresh_ms <= 0.0:
++		var refresh_hz := DisplayServer.screen_get_refresh_rate()
++		_ar_refresh_ms = (1000.0 / refresh_hz) if refresh_hz > 1.0 else (1000.0 / 60.0)
++		_ar_refresh_frames = AR_REFRESH_CHECK_FRAMES
++	_ar_refresh_frames -= 1
++	return _ar_refresh_ms
++
++
++# MabaRungPercent(): render scale of a rung in whole percent (exact).
++func _rung_percent(rung: int) -> int:
++	return 50 + rung if rung <= 9 else 49 + rung
++
++
++func _rung_scale(rung: int) -> float:
++	return float(_rung_percent(rung)) * 0.01
++
++
++# MabaScaleToRung(): the rung closest to a render scale (0.35..1.00).
++func _scale_to_rung(scale: float) -> int:
++	var pct := clampi(int(scale * 100.0 + 0.5), 35, 100)
++	return pct - 50 if pct <= 58 else pct - 49
++
++
++func _ar_reset() -> void:
++	_ar_seeded = false
++	_ar_generation = -1
++	_ar_rung = AR_START_RUNG
++	_ar_probe_from = AR_START_RUNG
++	_ar_avg_ms = 0.0
++	_ar_frame_ms = 0.0
++	_ar_over_frames = 0
++	_ar_good_frames = 0
++	_ar_up_wait = AR_UP_FRAMES
++	_ar_probing = false
++	_ar_skip_frames = 0
++	_ar_debug_frames = 0
++
++
++# MabaSetScaleRange(): restrict the ladder to [min_scale, max_scale]. The current rung is
++# clamped into the new range and the counters reset; the rung is otherwise kept.
++func _ar_update_range() -> void:
++	var lo := clampi(_scale_to_rung(Settings.adaptive_resolution_min_scale()), AR_RUNG_FLOOR, AR_RUNG_CEIL)
++	var hi := maxi(clampi(_scale_to_rung(Settings.adaptive_resolution_max_scale()), AR_RUNG_FLOOR, AR_RUNG_CEIL), lo)
++	if lo == _ar_rung_lo and hi == _ar_rung_hi:
++		return
++	_ar_rung_lo = lo
++	_ar_rung_hi = hi
++	_ar_rung = clampi(_ar_rung, lo, hi)
++	_ar_avg_ms = 0.0
++	_ar_over_frames = 0
++	_ar_good_frames = 0
++	_ar_probing = false
++	_ar_probe_from = _ar_rung
++	_ar_apply_rung()
++
++
++# MabaSetMode()/MabaSeedRung(): place the ladder at a rung inside the range and reset the
++# counters (the back-off wait restarts at its initial value).
++func _ar_seed_rung(rung: int) -> void:
++	_ar_rung = clampi(rung, _ar_rung_lo, _ar_rung_hi)
++	_ar_avg_ms = 0.0
++	_ar_over_frames = 0
++	_ar_good_frames = 0
++	_ar_up_wait = AR_UP_FRAMES
++	_ar_probing = false
++	_ar_probe_from = _ar_rung
++	_ar_seeded = true
++	_ar_skip_frames = AR_SKIP_FRAMES
++	_ar_apply_rung()
++
++
++# The scale is the only engine-facing state: the normal 3D render scale.
++func _ar_apply_rung() -> void:
++	get_window().scaling_3d_scale = _rung_scale(_ar_rung)
++
++
++# Port of MabaUpdateDynamic() from the upstream MABA Upscaler 3 reference
++# implementation (src/maba_upscaler.h, Apache-2.0, Copyright 2026 MABA Studios).
++func _control_step(frame_ms: float) -> void:
++	_ar_frame_ms = frame_ms
++	_ar_avg_ms = frame_ms if _ar_avg_ms <= 0.0 else _ar_avg_ms + (frame_ms - _ar_avg_ms) * AR_EMA
++	var over := _ar_avg_ms > _ar_target_ms * AR_OVER_TOLERANCE
++
++	if over:
++		_ar_good_frames = 0
++		_ar_over_frames += 1
++		if _ar_over_frames >= AR_DOWN_FRAMES and _ar_rung > _ar_rung_lo:
++			var next := _ar_rung - 1
++			if _ar_probing:
++				# A failed step up returns to the rung it started from, in one step.
++				if _ar_probe_from < _ar_rung and _ar_probe_from >= _ar_rung_lo:
++					next = _ar_probe_from
++				_ar_up_wait = mini(_ar_up_wait * 2, AR_UP_FRAMES_MAX)
++				_ar_probing = false
++			_ar_rung = next
++			_ar_over_frames = 0
++			_ar_avg_ms = _ar_target_ms
++			_ar_skip_frames = AR_SKIP_FRAMES
++			_ar_apply_rung()
++	else:
++		_ar_over_frames = 0
++		_ar_good_frames += 1
++		if _ar_probing and _ar_good_frames >= AR_PROVEN_FRAMES:
++			_ar_probing = false
++			_ar_up_wait /= 2  # relax the back-off gradually, not all at once
++			_ar_up_wait = maxi(_ar_up_wait, AR_UP_FRAMES)
++		if not _ar_probing and _ar_good_frames >= _ar_up_wait and _ar_rung < _ar_rung_hi:
++			# While VSync-locked the presented interval hides the real headroom, so probe a
++			# small fixed step and back off if it breaks the budget (the conservative mode the
++			# reference also uses without a GPU-timestamp input). When the interval
++			# actually shows slack (uncapped / lower budget), use the pixel-scaled prediction
++			# of how many rungs fit within AR_HEADROOM of the budget (at most AR_MAX_JUMP).
++			var step := 1
++			if _ar_avg_ms <= _ar_target_ms * AR_LOCK_RATIO:
++				step = AR_PROBE_RUNGS
++			else:
++				var cur := _rung_percent(_ar_rung)
++				var last := mini(_ar_rung + AR_MAX_JUMP, _ar_rung_hi)
++				for r in range(_ar_rung + 2, last + 1):
++					var pct := _rung_percent(r)
++					if _ar_avg_ms * float(pct * pct) / float(cur * cur) > _ar_target_ms * AR_HEADROOM:
++						break
++					step = r - _ar_rung
++			_ar_probe_from = _ar_rung
++			_ar_rung = mini(_ar_rung + step, _ar_rung_hi)
++			_ar_good_frames = 0
++			_ar_probing = true
++			_ar_skip_frames = AR_SKIP_FRAMES
++			_ar_avg_ms = _ar_target_ms
++			_ar_apply_rung()
++
++
++func _debug_print() -> void:
++	if not Settings.adaptive_resolution_debug():
++		return
++	_ar_debug_frames += 1
++	if _ar_debug_frames < 60:
++		return
++	_ar_debug_frames = 0
++	var explicit_fps := Settings.adaptive_resolution_target_fps()
++	var target_source := "%d fps" % explicit_fps if explicit_fps > 1 else "%d Hz vsync" % int(round(1000.0 / maxf(_ar_target_ms, 0.001)))
++	print("[AR] scale=%.2f rung=%d ceil=%.2f lo=%.2f target=%.2fms(%s) frame=%.2fms avg=%.2fms over=%d good=%d upwait=%d probe=%d" % [
++		get_window().scaling_3d_scale, _ar_rung,
++		_rung_scale(_ar_rung_hi), _rung_scale(_ar_rung_lo),
++		_ar_target_ms, target_source, _ar_frame_ms, _ar_avg_ms,
++		_ar_over_frames, _ar_good_frames, _ar_up_wait, 1 if _ar_probing else 0,
++	])
+diff --git a/menu/menu.gd b/menu/menu.gd
+index d51bce5..d54fc86 100644
+--- a/menu/menu.gd
++++ b/menu/menu.gd
+@@ -64,6 +64,16 @@ var metalfx_supported: bool = RenderingServer.get_current_rendering_driver_name(
+ @onready var scale_filter_maba3: Button = scale_filter_menu.get_node(^"MABA3")
+ @onready var scale_filter_metalfx_temporal: Button = scale_filter_menu.get_node(^"MetalFXTemporal")
+ 
++@onready var adaptive_resolution_menu: HBoxContainer = settings_menu.get_node(^"DynamicResolution")
++@onready var adaptive_resolution_disabled: Button = adaptive_resolution_menu.get_node(^"Disabled")
++@onready var adaptive_resolution_enabled: Button = adaptive_resolution_menu.get_node(^"Enabled")
++@onready var adaptive_resolution_status: Label = adaptive_resolution_menu.get_node(^"Status")
++@onready var adaptive_min_scale_menu: HBoxContainer = settings_menu.get_node(^"DynamicMinScale")
++@onready var adaptive_min_scale_030: Button = adaptive_min_scale_menu.get_node(^"Min030")
++@onready var adaptive_min_scale_050: Button = adaptive_min_scale_menu.get_node(^"Min050")
++@onready var adaptive_min_scale_070: Button = adaptive_min_scale_menu.get_node(^"Min070")
++@onready var adaptive_min_scale_100: Button = adaptive_min_scale_menu.get_node(^"Min100")
++
+ @onready var taa_menu: HBoxContainer = settings_menu.get_node(^"TAA")
+ @onready var taa_disabled: Button = taa_menu.get_node(^"Disabled")
+ @onready var taa_enabled: Button = taa_menu.get_node(^"Enabled")
+@@ -179,12 +189,18 @@ func _ready() -> void:
+ 	for menu in [
+ 		display_mode_menu, vsync_menu, max_fps_menu, resolution_scale_menu, scale_filter_menu,
+ 		taa_menu, msaa_menu, fxaa_menu, shadow_mapping_menu, gi_type_menu, gi_quality_menu,
+-		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu,
++		ssao_menu, ssil_menu, bloom_menu, volumetric_fog_menu, adaptive_resolution_menu,
++		adaptive_min_scale_menu,
+ 	]:
+ 		_make_button_group(menu)
+ 
++	adaptive_resolution_disabled.toggled.connect(func(_pressed): _update_resolution_scale_enabled())
++	adaptive_resolution_enabled.toggled.connect(func(_pressed): _update_resolution_scale_enabled())
++
+ 
+ func _process(_delta: float) -> void:
++	if settings_menu.visible:
++		_update_adaptive_resolution_status()
+ 	if loading.visible:
+ 		var progress: Array = []
+ 		var status: ResourceLoader.ThreadLoadStatus = ResourceLoader.load_threaded_get_status(LEVEL_PATH, progress)
+@@ -271,20 +287,7 @@ func _on_settings_pressed() -> void:
+ 	else:
+ 		max_fps_unlimited.button_pressed = true
+ 
+-	if is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 3.0):
+-		resolution_scale_ultra_performance.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 2.0):
+-		resolution_scale_performance.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 0.375):
+-		resolution_scale_performance_1080.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.7):
+-		resolution_scale_balanced.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.5):
+-		resolution_scale_quality.button_pressed = true
+-	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.3):
+-		resolution_scale_ultra_quality.button_pressed = true
+-	else:
+-		resolution_scale_native.button_pressed = true
++	_restore_resolution_scale_selection()
+ 
+ 	if Settings.config_file.get_value("video", "scale_filter") == Viewport.SCALING_3D_MODE_BILINEAR:
+ 		scale_filter_bilinear.button_pressed = true
+@@ -305,6 +308,14 @@ func _on_settings_pressed() -> void:
+ 		# and pressing Apply re-saved it - the setting never stuck.
+ 		scale_filter_bilinear.button_pressed = true
+ 
++	if not Settings.config_file.get_value("video", "adaptive_resolution"):
++		adaptive_resolution_disabled.button_pressed = true
++	else:
++		adaptive_resolution_enabled.button_pressed = true
++	_update_adaptive_min_scale_buttons()
++	_update_adaptive_resolution_status()
++	_update_resolution_scale_enabled()
++
+ 	if Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.LIGHTMAP_GI:
+ 		gi_lightmapgi.button_pressed = true
+ 	elif Settings.config_file.get_value("rendering", "gi_type") == Settings.GIType.VOXEL_GI:
+@@ -368,6 +379,66 @@ func _on_settings_pressed() -> void:
+ 		volumetric_fog_enabled.button_pressed = true
+ 
+ 
++func _update_adaptive_min_scale_buttons() -> void:
++	var min_scale := float(Settings.config_file.get_value("video", "adaptive_resolution_min_scale"))
++	if min_scale <= 0.40:
++		adaptive_min_scale_030.button_pressed = true
++	elif min_scale <= 0.60:
++		adaptive_min_scale_050.button_pressed = true
++	elif min_scale <= 0.85:
++		adaptive_min_scale_070.button_pressed = true
++	else:
++		adaptive_min_scale_100.button_pressed = true
++
++
++func _restore_resolution_scale_selection() -> void:
++	if is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 3.0):
++		resolution_scale_ultra_performance.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 2.0):
++		resolution_scale_performance.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 0.375):
++		resolution_scale_performance_1080.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.7):
++		resolution_scale_balanced.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.5):
++		resolution_scale_quality.button_pressed = true
++	elif is_equal_approx(Settings.config_file.get_value("video", "resolution_scale"), 1.0 / 1.3):
++		resolution_scale_ultra_quality.button_pressed = true
++	else:
++		resolution_scale_native.button_pressed = true
++
++
++# The demo-side adaptive-resolution controller (main.gd `_process()`) owns the normal
++# 3D render scale while it is enabled, so the Resolution Scale presets are overridden:
++# grey them out until it is disabled again.
++func _update_resolution_scale_enabled() -> void:
++	var active := adaptive_resolution_enabled.button_pressed
++	for button: Button in [
++		resolution_scale_ultra_performance, resolution_scale_performance,
++		resolution_scale_performance_1080, resolution_scale_balanced,
++		resolution_scale_quality, resolution_scale_ultra_quality, resolution_scale_native,
++	]:
++		button.disabled = active
++		button.modulate = Color(0.5, 0.5, 0.5) if active else Color(1.0, 1.0, 1.0)
++	if not active:
++		_restore_resolution_scale_selection()
++
++
++func _update_adaptive_resolution_status() -> void:
++	if adaptive_resolution_status == null:
++		return
++	if not bool(Settings.config_file.get_value("video", "adaptive_resolution")):
++		adaptive_resolution_status.text = ""
++		return
++	var explicit_target := Settings.adaptive_resolution_target_fps()
++	var target_text := ("%d fps" % explicit_target) if explicit_target > 1 else ("VSync %d Hz" % Settings.adaptive_resolution_target_hz())
++	adaptive_resolution_status.text = "Active (target %s / %.2f ms, scale %.2f, min %.2f)" % [
++		target_text, Settings.adaptive_resolution_target_ms(),
++		Settings.adaptive_resolution_current_scale(get_window()),
++		Settings.adaptive_resolution_min_scale()]
++	adaptive_resolution_status.modulate = Color(0.5, 1.0, 0.5)
++
++
+ func _on_quit_pressed() -> void:
+ 	get_tree().quit()
+ 
+@@ -377,6 +448,9 @@ func _on_apply_pressed() -> void:
+ 	play_button.grab_focus()
+ 	settings_menu.hide()
+ 
++	var adaptive_requested := adaptive_resolution_enabled.button_pressed
++	var previous_resolution_scale = Settings.config_file.get_value("video", "resolution_scale")
++
+ 	if display_mode_windowed.button_pressed:
+ 		Settings.config_file.set_value("video", "display_mode", Window.MODE_WINDOWED)
+ 	elif display_mode_fullscreen.button_pressed:
+@@ -425,6 +499,11 @@ func _on_apply_pressed() -> void:
+ 	elif resolution_scale_native.button_pressed:
+ 		Settings.config_file.set_value("video", "resolution_scale", 1.0)
+ 
++	# While adaptive resolution runs it ignores the Resolution Scale preset (the controller
++	# owns it), so keep the user's saved preset for when it is disabled again.
++	if adaptive_requested:
++		Settings.config_file.set_value("video", "resolution_scale", previous_resolution_scale)
++
+ 	if scale_filter_bilinear.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_BILINEAR)
+ 	elif scale_filter_fsr1.button_pressed:
+@@ -438,6 +517,18 @@ func _on_apply_pressed() -> void:
+ 	elif scale_filter_metalfx_temporal.button_pressed:
+ 		Settings.config_file.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_METALFX_TEMPORAL)
+ 
++	# The demo controller adapts the normal 3D render scale, so any Resolution Scale Filter
++	# works; enabling adaptive resolution no longer forces the MABA 3 filter.
++	Settings.config_file.set_value("video", "adaptive_resolution", adaptive_requested)
++	if adaptive_min_scale_030.button_pressed:
++		Settings.config_file.set_value("video", "adaptive_resolution_min_scale", 0.35)
++	elif adaptive_min_scale_050.button_pressed:
++		Settings.config_file.set_value("video", "adaptive_resolution_min_scale", 0.50)
++	elif adaptive_min_scale_070.button_pressed:
++		Settings.config_file.set_value("video", "adaptive_resolution_min_scale", 0.70)
++	else:
++		Settings.config_file.set_value("video", "adaptive_resolution_min_scale", 1.00)
++
+ 	if gi_lightmapgi.button_pressed:
+ 		Settings.config_file.set_value("rendering", "gi_type", Settings.GIType.LIGHTMAP_GI)
+ 	elif gi_voxelgi.button_pressed:
+diff --git a/menu/menu.tscn b/menu/menu.tscn
+index f65ab4e..fa4e9fb 100644
+--- a/menu/menu.tscn
++++ b/menu/menu.tscn
+@@ -509,6 +509,71 @@ text = "MetalFX Temporal"
+ [node name="HSeparator2" type="HSeparator" parent="UI/Settings" unique_id=1473408298]
+ layout_mode = 2
+ 
++[node name="DynamicResolution" type="HBoxContainer" parent="UI/Settings" unique_id=1712345678]
++layout_mode = 2
++theme_override_constants/separation = 8
++
++[node name="Label" type="Label" parent="UI/Settings/DynamicResolution" unique_id=1712345679]
++custom_minimum_size = Vector2(400, 0)
++layout_mode = 2
++text = "Dynamic Resolution:"
++
++[node name="Disabled" type="Button" parent="UI/Settings/DynamicResolution" unique_id=1712345680]
++modulate = Color(0.376471, 1, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "Disabled"
++
++[node name="Enabled" type="Button" parent="UI/Settings/DynamicResolution" unique_id=1712345681]
++modulate = Color(1, 1, 0.313726, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "Enabled"
++
++[node name="Status" type="Label" parent="UI/Settings/DynamicResolution" unique_id=1712345682]
++layout_mode = 2
++size_flags_horizontal = 3
++text = ""
++
++[node name="DynamicMinScale" type="HBoxContainer" parent="UI/Settings" unique_id=1712345683]
++layout_mode = 2
++theme_override_constants/separation = 8
++
++[node name="Label" type="Label" parent="UI/Settings/DynamicMinScale" unique_id=1712345684]
++custom_minimum_size = Vector2(400, 0)
++layout_mode = 2
++text = "Dynamic Min Scale:"
++
++[node name="Min030" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345685]
++modulate = Color(0.376471, 1, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.35"
++
++[node name="Min050" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345686]
++modulate = Color(1, 1, 0.313726, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.50"
++
++[node name="Min070" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345687]
++modulate = Color(1, 0.627451, 0.25098, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "0.70"
++
++[node name="Min100" type="Button" parent="UI/Settings/DynamicMinScale" unique_id=1712345688]
++modulate = Color(1, 0.376471, 0.376471, 1)
++layout_mode = 2
++size_flags_horizontal = 3
++toggle_mode = true
++text = "1.00"
++
+ [node name="TAA" type="HBoxContainer" parent="UI/Settings" unique_id=656494943]
+ layout_mode = 2
+ theme_override_constants/separation = 8
+diff --git a/menu/settings.gd b/menu/settings.gd
+index 4ab348f..7bd2743 100644
+--- a/menu/settings.gd
++++ b/menu/settings.gd
+@@ -24,6 +24,11 @@ var DEFAULTS := {
+ 		max_fps = 0,
+ 		resolution_scale = 0.375,  # 3D render 1920x1080 from 5120x2880 (web perf)
+ 		scale_filter = Viewport.SCALING_3D_MODE_BILINEAR,
++		adaptive_resolution = false,  # demo-side adaptive resolution (main.gd _process, any scale filter)
++		adaptive_resolution_min_scale = 0.35,  # lowest internal render scale the adaptive controller may use
++		adaptive_resolution_max_scale = 1.0,  # highest internal render scale the adaptive controller may use
++		adaptive_resolution_target_fps = 0,  # 0 = display VSync (measured refresh), >1 = explicit FPS budget
++		adaptive_resolution_debug = false,  # print the [AR] controller state about once a second
+ 	},
+ 	rendering = {
+ 		taa = false,
+@@ -69,6 +74,67 @@ func is_webgpu() -> bool:
+ 	return RenderingServer.get_current_rendering_driver_name() == "webgpu"
+ 
+ 
++func adaptive_resolution_enabled() -> bool:
++	return bool(config_file.get_value("video", "adaptive_resolution"))
++
++
++func adaptive_resolution_min_scale() -> float:
++	return float(config_file.get_value("video", "adaptive_resolution_min_scale"))
++
++
++func adaptive_resolution_max_scale() -> float:
++	return float(config_file.get_value("video", "adaptive_resolution_max_scale"))
++
++
++func adaptive_resolution_debug() -> bool:
++	return bool(config_file.get_value("video", "adaptive_resolution_debug"))
++
++
++# Bumped by apply_graphics_settings(): the controller re-seeds at the Balanced rung,
++# exactly like the engine controller did on every settings apply / scene load.
++var adaptive_resolution_generation: int = 0
++
++
++# Current effective render scale: the demo controller writes the normal 3D render scale.
++func adaptive_resolution_current_scale(window: Window) -> float:
++	return float(window.scaling_3d_scale)
++
++
++# Explicit target frame rate: the bench/FPS-Limit budget when one is configured, else 0
++# (meaning "target the display VSync interval", see adaptive_resolution_target_ms()).
++func adaptive_resolution_target_fps() -> int:
++	var dr_target := int(config_file.get_value("video", "adaptive_resolution_target_fps"))
++	if dr_target > 1:
++		return dr_target
++	var limit := int(config_file.get_value("video", "max_fps"))
++	if limit > 1:
++		return limit
++	return 0
++
++
++# Budget in ms for the controller: an explicit FPS target, else the display's VSync
++# interval from the (now accurate) DisplayServer.screen_get_refresh_rate() — the web
++# display server returns the measured requestAnimationFrame cadence. Cached for 30 frames.
++var _ar_refresh_ms: float = 0.0
++var _ar_refresh_frames: int = 0
++
++
++func adaptive_resolution_target_ms() -> float:
++	var explicit_fps := adaptive_resolution_target_fps()
++	if explicit_fps > 1:
++		return 1000.0 / float(explicit_fps)
++	if _ar_refresh_frames <= 0 or _ar_refresh_ms <= 0.0:
++		var refresh_hz := DisplayServer.screen_get_refresh_rate()
++		_ar_refresh_ms = (1000.0 / refresh_hz) if refresh_hz > 1.0 else (1000.0 / 60.0)
++		_ar_refresh_frames = 30
++	_ar_refresh_frames -= 1
++	return _ar_refresh_ms
++
++
++func adaptive_resolution_target_hz() -> int:
++	return int(round(1000.0 / maxf(adaptive_resolution_target_ms(), 0.001)))
++
++
+ # SDFGI/VoxelGI are selectable on every driver, including the WebGPU web build.
+ # (The former LightmapGI-only web fallback was removed after the WebGPU SDFGI
+ # parity work; see the Fast Godot docs/GI_PARITY.md in the engine repo.)
+@@ -114,6 +180,19 @@ func apply_graphics_settings(window: Window, environment: Environment, scene_roo
+ 	Engine.max_fps = Settings.config_file.get_value("video", "max_fps")
+ 	window.scaling_3d_scale = Settings.config_file.get_value("video", "resolution_scale")
+ 	window.scaling_3d_mode = Settings.config_file.get_value("video", "scale_filter")
++	# Adaptive resolution is demo-side (main.gd `_process()`): bump the generation so the
++	# controller re-seeds at the Balanced rung on every apply / scene load and report the
++	# wiring. While it runs, the controller owns `window.scaling_3d_scale`; the Resolution
++	# Scale preset (applied just above) is kept saved and takes effect again as soon as
++	# adaptive resolution is disabled.
++	adaptive_resolution_generation += 1
++	var dyn := adaptive_resolution_enabled()
++	var explicit_target := adaptive_resolution_target_fps()
++	print("[TPS] adaptive resolution (demo controller): enabled=%s target=%.2fms (%s) min_scale=%.2f max_scale=%.2f scale=%.2f filter=%d" % [
++		dyn, adaptive_resolution_target_ms(),
++		("%d fps" % explicit_target) if explicit_target > 1 else ("%d Hz vsync" % adaptive_resolution_target_hz()),
++		adaptive_resolution_min_scale(), adaptive_resolution_max_scale(),
++		adaptive_resolution_current_scale(window), window.scaling_3d_mode])
+ 
+ 	window.use_taa = Settings.config_file.get_value("rendering", "taa")
+ 	window.msaa_3d = Settings.config_file.get_value("rendering", "msaa")

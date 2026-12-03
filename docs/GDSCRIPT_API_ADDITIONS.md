@@ -9,7 +9,7 @@ It covers the two patch layers with a GDScript surface:
 
 | layer | what it adds |
 |---|---|
-| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler mode and the dynamic-resolution governor: `Viewport` / `RenderingServer` methods, properties and enum constants |
+| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler scaling mode (mode 6): enum constants only (the engine dynamic-resolution governor was removed 2026-12-03) |
 | `0002-modules-cffi` | the **CFFI** native-FFI module: 14 classes (one engine singleton) with 77 explicit methods and 17 properties |
 
 Everything else in the stack (Grit AOT compiler `0001`, the web/HTML5 Fast platform `0003`, the
@@ -21,70 +21,26 @@ by dumping `ClassDB` from the shipping editor and by diffing every `ClassDB` reg
 stack against the pinned upstream commit (commands in [§5](#5-how-this-list-was-produced)). The
 ClassDB dump is the source of the signatures below; the counts are exact for this build.
 
-**Totals:** 111 GDScript methods (13 engine + 98 CFFI, of which 21 are property accessors), 21
-properties, 2 new enum constants, 14 new classes.
+**Totals:** 98 GDScript methods (all CFFI, of which 21 are property accessors), 17 properties,
+2 new enum constants (both the MABA 3 scaling mode), 14 new classes.
 
 ---
 
-## 1. Engine: dynamic resolution + MABA 3 (patch `0005`)
+## 1. Engine: MABA 3 temporal upscaler (patch `0005`)
 
-The MABA 3 temporal upscaler (scaling mode 6) and the dynamic-resolution ("Auto") governor are both
-stack additions. The upscaler itself is selected through the built-in `Viewport.scaling_3d_mode`
-property; the new API below is the governor's control and readback surface. Behaviour (current code):
+The only engine-layer addition with a GDScript surface is the MABA 3 temporal upscaler
+(scaling mode 6). It is selected through the existing built-in `Viewport.scaling_3d_mode`
+property and uses the normal `Viewport.scaling_3d_scale`; the patch adds **no new engine
+methods or properties**.
 
-- The governor runs only when `scaling_3d_mode == Viewport.SCALING_3D_MODE_MABA`; off by default.
-- **Ladder:** the upstream MABA ladder, 1 % rungs from **0.35 (rung −15)** to **1.00 (rung 51,
-  native)**; `min_scale` defaults to 0.35 (whole ladder) and `max_scale` to 1.0.
-- **Start:** Dynamic starts at the upstream **Balanced rung (10 = 0.59)**, clamped into
-  `[dynamic_resolution_min_scale, dynamic_resolution_max_scale]` (`MabaSetMode()`).
-- **Target:** by default (`dynamic_resolution_target_fps` `0`, and `1`) the budget is the display's
-  **VSync interval** — queried from the display server and re-queried periodically (the web display
-  server reports the rAF cadence measured at startup; 60 FPS fallback when the platform cannot
-  report a refresh rate). A value `> 1` is an explicit FPS budget (`MabaSetTargetFps()`). Changing
-  the target or the range keeps the rung and resets the controller counters.
-- **Timing input** is GPU-only frame time (`MabaBeginFrameGpu`): native timestamp queries, or on
-  WebGPU the driver's queue-submit → completion wall clock; a platform with neither uses the
-  presented interval.
-- **Down:** EMA-smoothed frame time over the target for 20 consecutive frames → −1 rung. **Up:**
-  after the budget has been held, a probe climbs at least 1 rung and as many as the measured
-  headroom predicts (≤ 16 rungs, fitted to 90 % of the budget); a failed probe reverts to the probe's
-  start rung and doubles the wait (up to 3600 good frames), 300 good frames prove a step and halve
-  the wait back.
-- While enabled the user's `Viewport.scaling_3d_scale` preset is ignored and restored on disable;
-  the current rung's scale is read back with `get_dynamic_resolution_scale()`.
+The engine's dynamic-resolution governor (the `Viewport.dynamic_resolution_*` /
+`RenderingServer.viewport_*dynamic_resolution*` API and the
+`rendering/scaling_3d/dynamic_resolution/*` project settings) was **removed on 2026-12-03**.
+Dynamic resolution is now demo-side: the TPS demo implements an adaptive controller in
+GDScript (`main/main.gd::_process()`) that adjusts the normal 3D render scale — see
+[`docs/tps_adaptive_resolution.patch`](tps_adaptive_resolution.patch).
 
-### 1.1 `Viewport` methods (9)
-
-| Method | Signature |
-|---|---|
-| `get_dynamic_resolution_scale` | `get_dynamic_resolution_scale() -> float` — the effective internal 3D scale in use (the adapted value when the governor is active; otherwise `scaling_3d_scale`) |
-| `set_dynamic_resolution_enabled` / `is_dynamic_resolution_enabled` | `set_dynamic_resolution_enabled(enabled: bool)` / `is_dynamic_resolution_enabled() -> bool` |
-| `set_dynamic_resolution_target_fps` / `get_dynamic_resolution_target_fps` | `set_dynamic_resolution_target_fps(target_fps: int)` / `get_dynamic_resolution_target_fps() -> int` |
-| `set_dynamic_resolution_min_scale` / `get_dynamic_resolution_min_scale` | `set_dynamic_resolution_min_scale(min_scale: float)` / `get_dynamic_resolution_min_scale() -> float` |
-| `set_dynamic_resolution_max_scale` / `get_dynamic_resolution_max_scale` | `set_dynamic_resolution_max_scale(max_scale: float)` / `get_dynamic_resolution_max_scale() -> float` |
-
-### 1.2 `Viewport` properties (4)
-
-| Property | Type | Default | Getter | Setter | Project setting |
-|---|---|---|---|---|---|
-| `dynamic_resolution_enabled` | `bool` | `false` | `is_dynamic_resolution_enabled` | `set_dynamic_resolution_enabled` | `rendering/scaling_3d/dynamic_resolution/enabled` |
-| `dynamic_resolution_target_fps` | `int` | `0` (`0`/`1` = VSync; `> 1` = explicit FPS) | `get_dynamic_resolution_target_fps` | `set_dynamic_resolution_target_fps` | `rendering/scaling_3d/dynamic_resolution/target_fps` |
-| `dynamic_resolution_min_scale` | `float` | `0.35` | `get_dynamic_resolution_min_scale` | `set_dynamic_resolution_min_scale` | `rendering/scaling_3d/dynamic_resolution/min_scale` |
-| `dynamic_resolution_max_scale` | `float` | `1.0` | `get_dynamic_resolution_max_scale` | `set_dynamic_resolution_max_scale` | `rendering/scaling_3d/dynamic_resolution/max_scale` |
-
-The property accessor methods above are themselves added ClassDB methods (they are what makes the
-properties scriptable); the four project settings are the defaults for a project's root viewport.
-
-### 1.3 `RenderingServer` methods (4)
-
-| Method | Signature |
-|---|---|
-| `viewport_set_dynamic_resolution_enabled` | `viewport_set_dynamic_resolution_enabled(viewport: RID, enabled: bool)` |
-| `viewport_set_dynamic_resolution_target_fps` | `viewport_set_dynamic_resolution_target_fps(viewport: RID, target_fps: int)` |
-| `viewport_set_dynamic_resolution_scale_range` | `viewport_set_dynamic_resolution_scale_range(viewport: RID, min_scale: float, max_scale: float)` |
-| `viewport_get_dynamic_resolution_scale` | `viewport_get_dynamic_resolution_scale(viewport: RID) -> float` |
-
-### 1.4 Enum constants
+### 1.1 Enum constants
 
 | Constant | Value | Status |
 |---|---|---|
@@ -93,32 +49,22 @@ properties scriptable); the four project settings are the defaults for a project
 | `Viewport.SCALING_3D_MODE_MAX` | `7` | **changed** (was `6`) |
 | `RenderingServer.VIEWPORT_SCALING_3D_MODE_MAX` | `7` | **changed** (was `6`) |
 
-Related, not a method: the `Viewport.scaling_3d_mode` property hint now lists
-`MABA 3 (Temporal - Fast):6`, and a dedicated debug project setting exists:
-`rendering/scaling_3d/dynamic_resolution/debug` (prints `[DR]` lines ~once per second).
+Related, not a method: the `Viewport.scaling_3d_mode` property hint lists
+`MABA 3 (Temporal - Fast):6`.
 
-### 1.5 Example
+### 1.2 Example
 
 ```gdscript
-# Select the MABA 3 temporal upscaler and enable the dynamic-resolution governor.
+# Select the MABA 3 temporal upscaler and its normal render scale.
 var vp := get_viewport()
 vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_MABA
-vp.dynamic_resolution_enabled = true
-vp.dynamic_resolution_target_fps = 0     # 0 = VSync (display refresh); > 1 = explicit FPS
-vp.dynamic_resolution_min_scale = 0.35   # bottom of the 0.35..1.00 ladder (the default)
-vp.dynamic_resolution_max_scale = 1.0    # ceiling (1.00 = native); Dynamic starts at Balanced 0.59
-
-# Read the adapted internal scale (this is not the scaling_3d_scale preset).
-print(vp.get_dynamic_resolution_scale())
-
-# Same thing through RenderingServer, for any viewport RID.
-RenderingServer.viewport_set_dynamic_resolution_enabled(vp.get_viewport_rid(), true)
-RenderingServer.viewport_set_dynamic_resolution_scale_range(vp.get_viewport_rid(), 0.35, 1.0)
-RenderingServer.viewport_set_dynamic_resolution_target_fps(vp.get_viewport_rid(), 0)
-print(RenderingServer.viewport_get_dynamic_resolution_scale(vp.get_viewport_rid()))
+vp.scaling_3d_scale = 0.59
 ```
 
-Behaviour details, configuration and verification numbers:
+Dynamic resolution is not engine API: a project that wants it implements the controller
+(see the TPS demo's `main/main.gd`) and writes `scaling_3d_scale` itself.
+
+Behaviour details and verification numbers:
 [`docs/MABA_UPSCALER.md`](MABA_UPSCALER.md).
 
 ---
@@ -405,12 +351,11 @@ GDScript methods/properties/classes, so they are out of scope for this list.
 
 ## 4. Class-reference text
 
-The shipped class reference (the editor's F1 help) for this API was rewritten with the faithful
-contract: `Viewport.dynamic_resolution_*` / `get_dynamic_resolution_scale()`,
-`RenderingServer.viewport_*dynamic_resolution*()` and the five
-`ProjectSettings.rendering/scaling_3d/dynamic_resolution/*` entries now describe the upstream MABA
-ladder (0.35..1.00), the Balanced start rung, the VSync default target (explicit FPS opt-in) and the
-GPU-only timing input. The CFFI module docs (`modules/cffi/doc_classes/`) match its ClassDB dump exactly.
+The engine dynamic-resolution entries were **removed from the shipped class reference on
+2026-12-03** together with the feature; `doc/classes/{Viewport,RenderingServer,ProjectSettings}.xml`
+no longer document any `dynamic_resolution_*` member. The MABA 3 mode hint
+(`MABA 3 (Temporal - Fast):6`) remains on `Viewport.scaling_3d_mode`. The CFFI module docs
+(`modules/cffi/doc_classes/`) match its ClassDB dump exactly.
 
 ## 5. How this list was produced
 
@@ -435,8 +380,8 @@ git -C /tmp/godot48-rc1 diff 7c97c297793 -- \
     --path /tmp/gd-api-dump --script dump_api.gd
 ```
 
-The dump script filters `ClassDB` for the `Viewport` / `RenderingServer` dynamic-resolution members
-and for every class whose name starts with `CFFI` (plus `StreamPeerCFFIPointer`), then records methods
+The dump script filters `ClassDB` for every class whose name starts with `CFFI` (plus
+`StreamPeerCFFIPointer`), then records methods
 (with args/defaults/return), properties (with getter/setter), signals, integer constants and enums.
 
 ```gdscript
@@ -479,12 +424,7 @@ func _dump_class(cls: String) -> Dictionary:
 func _initialize() -> void:
     var out := {
         "engine": Engine.get_version_info(),
-        "viewport": {
-            "methods": _m("Viewport", "dynamic_resolution"),
-            "properties": _p("Viewport", "dynamic_resolution"),
-        },
         "rendering_server": {
-            "methods": _m("RenderingServer", "viewport_"),
             "constants": ClassDB.class_get_integer_constant_list("RenderingServer", true),
         },
         "cffi": [],

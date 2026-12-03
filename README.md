@@ -41,15 +41,12 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 
 3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
 since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
-(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU, including its upstream
-**dynamic-resolution ("Auto") controller** as an engine-level `Viewport` governor: a faithful port
-of the upstream MABA Upscaler 3 reference — the 0.35..1.00 ladder in 1 % rungs, Dynamic starting at
-the upstream Balanced rung (0.59), a default target of the display's VSync interval (or an explicit
-FPS limit), EMA-smoothed frame time,
-**one 1 % rung down per 20 over-budget frames** and **headroom-predicted step-up probes** (at most
-16 rungs), driven by the GPU-only frame time (native timestamp queries, or the WebGPU driver's
-queue-completion measurement) so both backends behave the same; the Resolution Scale preset is
-greyed out while it is active — see [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
+(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU — see
+[`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md). Dynamic resolution is **demo-side**: the engine
+dynamic-resolution port was removed on 2026-12-03 and the TPS demo now runs an adaptive controller in
+GDScript (`main/main.gd::_process()`) that adjusts the normal 3D render scale (the scale the MABA
+upscaler consumes) against the display's measured refresh rate — see
+[`docs/tps_adaptive_resolution.patch`](docs/tps_adaptive_resolution.patch).
 
 ## Quick start
 
