@@ -73,7 +73,11 @@ Behaviour details and verification numbers:
 CFFI is a native-FFI module: it loads shared libraries and calls their functions from GDScript. It is
 compiled into the **Fast Godot editor and native exports** (macOS, Linux; Windows needs
 `cffi_libffi_path` at build time) — it is **not** in HTML5/WebGPU exports (`modules/cffi/config.py`
-only builds for `macos`, `linuxbsd`, `windows`).
+only builds for `macos`, `linuxbsd`, `windows`). The HTML5 exporter therefore **refuses to export a
+project whose GDScript references CFFI**: the export dialog and `--export-release` both stop before
+any template build or file is written, and the error names the offending scripts and lines. The scan
+is textual (comments and string literals are skipped) and covers every `.gd` file under `res://`, so a
+feature-gated CFFI branch still blocks the export — the exporter cannot prove it is never taken.
 
 Two access styles:
 

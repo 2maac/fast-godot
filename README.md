@@ -19,12 +19,12 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). `HEAD` = `86b79530807` |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
 | patch stack | 8 patches, `patches/0001…0099`; **1,812 changed files** in the pinned tree, covered by the **1,818-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-03 15:30**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| round-trip | **re-verified 2026-12-03 16:51**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build.7c97c2977` — built 2026-12-03 14:21, staged/installed 14:24 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
+| editor | `4.8.rc.custom_build.7c97c2977` — built 2026-12-03 16:52–16:57 (HTML5 CFFI pre-flight), staged/installed 16:57 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
 | web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI) |
-| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=yes, unbaked** Forward+ export, re-exported 2026-12-03 14:30 |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 16:25 (not touched by the editor-side CFFI change; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
@@ -63,11 +63,16 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   enabled in `detect.py`, no build-time warning); `threads=yes` templates fixed
   and verified (opt-in — they need COOP/COEP hosting for `crossOriginIsolated`);
   Safari Forward+ fixes (per-stage storage limits in `engine.js`, 44-texture
-  cluster gate); white-box PCK encryption for HTML5 exports.
+  cluster gate); white-box PCK encryption for HTML5 exports; **the HTML5 exporter
+  refuses a project whose GDScript references CFFI** (the web templates have no
+  CFFI module, so such a project could not run): the export dialog lists the
+  offending scripts, and both the export dialog and `--export-release` stop before
+  any template build or file is written.
 - **GDScript API additions**: the MABA scaling-mode enum value and the **CFFI**
   native-FFI module (`CFFI` engine singleton + 13 related classes, 14 classes in total;
   editor/native builds only — web templates are built with `module_cffi_enabled=no`
-  and contain no CFFI symbols).
+  and contain no CFFI symbols, and the HTML5 exporter refuses a project whose
+  GDScript references them).
   Full list: [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md).
 
 **Not in the stack** (removed; see git history): the
@@ -108,13 +113,18 @@ Regenerate the stack from a patched tree (new/changed files must be listed in
 ./tools/make-patches.sh /tmp/godot48-rc1
 ```
 
-Editor (macOS; same flags the staging recipe uses):
+Editor (macOS — `tools/build-editor.sh` in the stack tree runs `grit_build.py editor`
+and stages the app). The exact scons flags it uses:
 
 ```sh
-scons platform=macos arch=arm64 target=editor \
+scons platform=macos target=editor -j10 production=yes lto=none vulkan=yes \
   vulkan_sdk_path=$HOME/fast_godot_toolchain/moltenvk \
-  tests=no debug_symbols=no angle=no production=yes
+  ccflags=-fmodules-cache-path=$PWD/out/clangmods
 ```
+
+Keep those flags when rebuilding by hand: a different set (adding `arch=arm64`,
+`tests=`, `angle=`, dropping `lto=none`...) changes the build signature and forces
+a full engine rebuild.
 
 Web templates — the flags `tools/grit_build.py` passes when it builds the staged
 zips (`threads=no` then `threads=yes`, toolchain Python + Emscripten 6.0.12):
@@ -161,6 +171,13 @@ strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCAL
 
 # bundle round-trip (needs /tmp/fg-verify harness; harness lives outside the repo)
 /tmp/fg-verify/roundtrip.sh --from-scratch      # expects "all patches byte-identical"
+
+# CFFI pre-flight: an HTML5 export of a project whose GDScript references CFFI
+# must fail before anything is written (exit code 1, lists the offending scripts)
+~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+  --path /path/to/cffi-project --export-release "HTML5 Fast" /tmp/cffi-out/index.html
+# expect: "CFFI is not available in HTML5 exports" + "CFFI is used in: res://...gd:<line>",
+# exit code 1, and no index.html/.pck in /tmp/cffi-out.
 
 # browser check: serve with COOP/COEP on a fresh port, drive headless Chrome
 python3 /tmp/fg-verify/serve_coop.py ~/site 8325 &
