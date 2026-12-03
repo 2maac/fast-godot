@@ -116,9 +116,11 @@ names. The engine-side wrapper follows the reference's own engine integrations:
   (`MabaRungPercent()`: `rung <= 9 ? 50 + rung : 49 + rung`).
 * **Start:** Dynamic starts at the upstream **Balanced rung 10 (scale 0.59)**, clamped into
   `[dynamic_resolution_min_scale, dynamic_resolution_max_scale]` (`MabaSetMode()`).
-* **Target:** an explicit FPS budget, `dynamic_resolution_target_fps` (default **60**); `0` and `1`
-  select 60 (`MabaInit()`/`MabaSetTargetFps()`). Changing the budget keeps the rung and resets the
-  controller counters, exactly like `MabaSetTargetFps()`.
+* **Target:** by default (`target_fps` `0`, and `1`) the budget is the display's **VSync interval**
+  — queried from the display server and re-queried periodically (the web display server reports the
+  rAF cadence measured at startup; native platforms query the display directly), with a 60 Hz
+  fallback when the platform cannot report a refresh rate. A value **> 1** is an explicit FPS budget
+  (`MabaSetTargetFps()`). Changing the budget keeps the rung and resets the controller counters.
 * **Range:** `min_scale` defaults to **0.35** (the whole ladder) and `max_scale` to **1.0**.
   Changing the range clamps the current rung into it and resets the counters (`MabaSetScaleRange()`).
 * **Step rhythm** (`MabaUpdateDynamic()`): EMA-smoothed frame time (weight 0.1; a frame time of 0 or
@@ -141,7 +143,7 @@ names. The engine-side wrapper follows the reference's own engine integrations:
 | surface | value |
 |---|---|
 | `rendering/scaling_3d/dynamic_resolution/enabled` | bool, default `false` |
-| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `60`; the controller's FPS budget. `0`/`1` also select 60 (`MabaSetTargetFps()` semantics) |
+| `rendering/scaling_3d/dynamic_resolution/target_fps` | int, default `0`; `0`/`1` target the display's **VSync interval** (measured display refresh, 60 Hz fallback); `> 1` is an explicit FPS budget (`MabaSetTargetFps()` semantics) |
 | `rendering/scaling_3d/dynamic_resolution/min_scale` | float, default `0.35`; the bottom of the ladder (whole ladder by default); values clamp to 0.35..1.0 |
 | `rendering/scaling_3d/dynamic_resolution/max_scale` | float, default `1.0`; the top of the ladder (1.00 = native) |
 | `rendering/scaling_3d/dynamic_resolution/debug` | bool, prints `[DR]` lines |
@@ -152,10 +154,13 @@ names. The engine-side wrapper follows the reference's own engine integrations:
 **Verified — native and WebGPU use the same controller and behave the same** (TPS demo, 1280x720,
 `--bench-dr=1 --bench-drmin=0.35`, 2026-12-03 builds):
 
-| backend | start | GPU frame time | trace |
-|---|---|---|---|
-| native Metal (M5, uncapped) | rung 10 / **0.59**, target `16.67ms(60fps)` | **4-5 ms** (timestamp queries) | 10 → 9 (first-frame compile hitch), then up-probes 25 (**+16 rungs**), 41 (**+16**), 51 (**+10**) → **1.00**, holds |
-| WebGPU (Chrome 158 / Dawn-Metal, 60 Hz) | rung 10 / **0.59**, target `16.67ms(60fps)` | **8-9 ms** (queue submit → completion) | 10 → 9 → 8 (first-frame hitch), then up-probes 24 (**+16**), 40 (**+16**), 51 (**+11**) → **1.00**, holds 60 fps, 0 GPU-validation errors |
+| backend | start | target (VSync) | GPU frame time | trace |
+|---|---|---|---|---|
+| native Metal (M5, 165 Hz) | rung 10 / **0.59** | `6.06ms(165Hz vsync)` | **3-5 ms** (timestamp queries) | up-probes 26 (**+16**), 42 (**+16**), 51 (**+9**) → **1.00**, holds **165 fps** |
+| WebGPU (Chrome 158 / Dawn-Metal, 60 Hz) | rung 10 / **0.59** | `16.67ms(60Hz vsync)` | **8-9 ms** (queue submit → completion) | 10 → 9 → 8 (first-frame hitch), then up-probes 24 (**+16**), 40 (**+16**), 51 (**+11**) → **1.00**, holds 60 fps, 0 GPU-validation errors |
+
+Both runs use the default target (no explicit budget): native holds its 165 Hz VSync, the browser
+its 60 Hz VSync, and both end at native resolution because their GPU time fits the budget.
 
 The WebGPU GPU-time estimate includes the queue/callback overhead (~0.5-1.5 ms), which makes it
 slightly conservative; the rung decisions are otherwise identical to native's.
@@ -165,7 +170,7 @@ slightly conservative; the rung decisions are otherwise identical to native's.
 * **Dynamic Resolution: Disabled / Enabled** — persisted as `video/dynamic_resolution`; enabling it
   selects the MABA 3 filter automatically and greys out the Resolution Scale presets (the controller
   owns the scale and starts at the balanced rung); the status label shows
-  `Active (target 60 fps, scale X.XX, min Y.YY)` or `Inactive: requires the MABA 3 filter`.
+  `Active (target VSync, scale X.XX, min Y.YY)` or `Inactive: requires the MABA 3 filter`.
   Disabling it restores the previously saved Resolution Scale preset on Apply.
 * **Dynamic Min Scale: 0.35 / 0.50 / 0.70 / 1.00** — persisted as
   `video/dynamic_resolution_min_scale` (the TPS project ships **0.35**).
@@ -179,7 +184,7 @@ debug overlay (`toggle_debug` action) prints it with the other stats:
 FPS: 142.0
 VSync: Enabled
 Render Scale: 0.59
-Dynamic Res: 60 fps target (min 0.35)
+Dynamic Res: VSync (min 0.35)
 Memory: ...
 Online: ...
 ```
@@ -191,7 +196,7 @@ Patch: [`tps_dynamic_resolution.patch`](tps_dynamic_resolution.patch); screensho
 [`tps_dynamic_resolution_overlay.png`](tps_dynamic_resolution_overlay.png) (the screenshots predate
 the 2026-12-03 re-alignment and show the earlier wrapper's labels; the demo code is current). The
 demo's `project.godot` ships the `scaling_3d/dynamic_resolution/*` defaults (`enabled=false`,
-`target_fps=60`, `min_scale=0.35`, `max_scale=1.0`, `debug=true`), and the bench autoload accepts
+`target_fps=0` = VSync, `min_scale=0.35`, `max_scale=1.0`, `debug=true`), and the bench autoload accepts
 `--bench-dr=1 --bench-drtarget=<fps> --bench-drmin=<floor> --bench-drdebug=1` (web:
 `?bench=1&phases=0.375:6&dr=1&drtarget=…&drmin=0.35`).
 

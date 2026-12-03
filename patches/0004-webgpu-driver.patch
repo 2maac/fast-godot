@@ -2048,10 +2048,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..508b3ca22e4
+index 00000000000..3fa6cbc119d
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11467 @@
+@@ -0,0 +1,11420 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2239,6 +2239,16 @@ index 00000000000..508b3ca22e4
 +	}
 +
 +	fence->signaled = true;
++
++	// Wall-clock GPU frame time for dynamic resolution: the fence's submit was timed when it was
++	// armed, so the queue submit -> work-done round trip is the GPU work time (the browser exposes
++	// no usable timestamp writes on normal pages; see _check_capabilities).
++	if (fence->owning_driver != nullptr && fence->submit_usec > 0) {
++		const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
++		if (now_usec > fence->submit_usec) {
++			fence->owning_driver->_set_last_frame_gpu_time_usec(now_usec - fence->submit_usec);
++		}
++	}
 +}
 +
 +// Emscripten 4.x uses the three-argument callback while 5.x adds a message.
@@ -2255,50 +2265,6 @@ index 00000000000..508b3ca22e4
 +	(void)p_message;
 +	(void)p_userdata2;
 +	_fence_work_done(p_userdata1);
-+}
-+
-+// -----------------------------------------------------------------------------
-+// Wall-clock GPU frame time (dynamic resolution's GPU-time input).
-+//
-+// The browser exposes the WebGPU timestamp-query feature but not the timestamp
-+// write methods on normal pages (they need a developer-features flag), so the
-+// driver cannot use timestamp queries. The queue submit -> onSubmittedWorkDone
-+// round trip measures the GPU work wall time instead: ~0.5-1 ms idle and it tracks
-+// real GPU load (verified: 1.0 ms idle -> 6.8 ms under a heavy dispatch, inside a
-+// 60 Hz rAF loop with low jitter). That is the GPU-only frame time dynamic
-+// resolution needs; a VSync-capped presented interval cannot show headroom.
-+// -----------------------------------------------------------------------------
-+struct WGPUFrameTimeSample {
-+	RenderingDeviceDriverWebGPU *driver = nullptr;
-+	uint64_t submit_usec = 0;
-+};
-+
-+// Non-null while the driver is alive, so a late callback never touches a freed driver.
-+static RenderingDeviceDriverWebGPU *s_frame_time_live_driver = nullptr;
-+
-+static void _frame_gpu_time_done(WGPUQueueWorkDoneStatus p_status, void *p_userdata) {
-+	WGPUFrameTimeSample *sample = (WGPUFrameTimeSample *)p_userdata;
-+	if (!sample) {
-+		return;
-+	}
-+	if (p_status == WGPUQueueWorkDoneStatus_Success && sample->driver && sample->driver == s_frame_time_live_driver) {
-+		const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
-+		if (now_usec > sample->submit_usec) {
-+			sample->driver->_set_last_frame_gpu_time_usec(now_usec - sample->submit_usec);
-+		}
-+	}
-+	memdelete(sample);
-+}
-+
-+[[maybe_unused]] static void _frame_gpu_time_callback(WGPUQueueWorkDoneStatus p_status, void *p_userdata1, void *p_userdata2) {
-+	(void)p_userdata2;
-+	_frame_gpu_time_done(p_status, p_userdata1);
-+}
-+
-+[[maybe_unused]] static void _frame_gpu_time_callback(WGPUQueueWorkDoneStatus p_status, WGPUStringView p_message, void *p_userdata1, void *p_userdata2) {
-+	(void)p_message;
-+	(void)p_userdata2;
-+	_frame_gpu_time_done(p_status, p_userdata1);
 +}
 +
 +// Parse "@group(G[u]) @binding(B[u])" from a WGSL string.
@@ -2421,8 +2387,7 @@ index 00000000000..508b3ca22e4
 +static uint32_t _dbg_resolve_cmd = 0;
 +static uint32_t _dbg_ringof = 0;
 +static uint32_t _dbg_pass_flush = 0;
-+static uint32_t _dbg_clears = 0;
-+static uint32_t _spv_to_wgsl_cache_hits = 0;
++[[maybe_unused]] static uint32_t _spv_to_wgsl_cache_hits = 0;
 +
 +// Samplers created with enable_compare=true are already valid WebGPU comparison
 +// samplers (their WGPUCompareFunction is mapped from Godot's CompareOperator,
@@ -2683,7 +2648,6 @@ index 00000000000..508b3ca22e4
 +
 +RenderingDeviceDriverWebGPU::RenderingDeviceDriverWebGPU(RenderingContextDriverWebGPU *p_context_driver) {
 +	context_driver = p_context_driver;
-+	s_frame_time_live_driver = this;
 +	GLOBAL_DEF("rendering/webgpu/debug_frames", false);
 +	// Log a `[HITCH]` line for every frame slower than this many milliseconds.
 +	// 0 disables it. Diagnostic only; the per-second [PERF] line always reports
@@ -2692,9 +2656,6 @@ index 00000000000..508b3ca22e4
 +}
 +
 +RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
-+	if (s_frame_time_live_driver == this) {
-+		s_frame_time_live_driver = nullptr;
-+	}
 +	// Release push constant resources.
 +	if (push_constant_bind_group) {
 +		wgpuBindGroupRelease(push_constant_bind_group);
@@ -3205,8 +3166,8 @@ index 00000000000..508b3ca22e4
 +	// profiler reports "gpu=N/A" — but rendering correctness is preserved.
 +	// TODO: Re-enable once emdawnwebgpu properly implements unmap-cancels-pending-map.
 +	// Dynamic resolution does not depend on timestamp queries: the driver measures the GPU frame
-+	// time as the wall-clock queue submit -> onSubmittedWorkDone round trip instead (see
-+	// _arm_frame_gpu_time_measurement / RenderingDeviceDriver::get_last_frame_gpu_time_usec).
++	// time as the wall-clock queue submit -> work-done round trip instead (see the fence callback
++	// and RenderingDeviceDriver::get_last_frame_gpu_time_usec).
 +	timestamp_supported = false;
 +	if (wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery)) {
 +		print_verbose("WebGPU: Timestamp query feature is available (readback disabled due to buffer mapping issue).");
@@ -5838,18 +5799,6 @@ index 00000000000..508b3ca22e4
 +	return CommandQueueID(cq);
 +}
 +
-+void RenderingDeviceDriverWebGPU::_arm_frame_gpu_time_measurement(uint64_t p_submit_usec) {
-+	WGPUFrameTimeSample *sample = memnew(WGPUFrameTimeSample);
-+	sample->driver = this;
-+	sample->submit_usec = p_submit_usec;
-+	WGPUQueueWorkDoneCallbackInfo cb_info = {};
-+	cb_info.mode = WGPUCallbackMode_AllowSpontaneous;
-+	cb_info.callback = _frame_gpu_time_callback;
-+	cb_info.userdata1 = sample;
-+	cb_info.userdata2 = nullptr;
-+	wgpuQueueOnSubmittedWorkDone(queue, cb_info);
-+}
-+
 +Error RenderingDeviceDriverWebGPU::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
 +	FrameProf::bump(FrameProf::COUNTER_SUBMIT);
 +	// Submit the frame's deferred command buffers (produced by the mid-frame
@@ -5869,6 +5818,7 @@ index 00000000000..508b3ca22e4
 +		}
 +	}
 +
++	uint64_t frame_submit_usec = 0;
 +	if (wgpu_cmd_buffers.size() > 0) {
 +		// Flush batched push constant data to GPU before submitting command buffers.
 +		if (push_constant_shadow_dirty_start < push_constant_shadow_dirty_end) {
@@ -5881,12 +5831,9 @@ index 00000000000..508b3ca22e4
 +		}
 +
 +		_flush_pending_buffer_writes();
-+		const uint64_t frame_submit_usec = OS::get_singleton()->get_ticks_usec();
++		frame_submit_usec = OS::get_singleton()->get_ticks_usec();
 +		wgpuQueueSubmit(queue, wgpu_cmd_buffers.size(), wgpu_cmd_buffers.ptr());
 +		perf.queue_submits++;
-+		// Measure this frame's GPU work wall time for the dynamic-resolution controller
-+		// (timestamp queries are not usable on normal web pages).
-+		_arm_frame_gpu_time_measurement(frame_submit_usec);
 +		// Diagnostic: log submit count for the first few frames.
 +#ifdef WEBGPU_VERBOSE
 +		static int _submit_log = 0;
@@ -5904,6 +5851,10 @@ index 00000000000..508b3ca22e4
 +		if (fence) {
 +			fence->signaled = false;
 +			fence->work_done_pending = true;
++			// Time the submit -> work-done round trip: the GPU-only frame time dynamic resolution
++			// uses on the web (normal pages have no usable timestamp writes).
++			fence->owning_driver = this;
++			fence->submit_usec = frame_submit_usec;
 +			WGPUQueueWorkDoneCallbackInfo cb = {};
 +			cb.mode = WGPUCallbackMode_AllowSpontaneous;
 +			cb.callback = _fence_work_done_callback;
@@ -12402,7 +12353,8 @@ index 00000000000..508b3ca22e4
 +				mask &= ~WGPUColorWriteMask_Alpha;
 +				static int _alpha_strip_log = 0;
 +				if (_alpha_strip_log < 10) {
-+					[[maybe_unused]] const char *sname = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8().get_data() : "?";
++					const CharString sname_str = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8() : CharString("?");
++					[[maybe_unused]] const char *sname = sname_str.get_data();
 +					WEBGPU_DIAG({ console.log('[ALPHA-STRIP] Pipeline #' + $0 + ' fmt=BGRA8Unorm mask=' + $1 + ' blend=' + $2 + ' shader=' + UTF8ToString($3)); },
 +							_alpha_strip_log, (int)mask, ba.enable_blend ? 1 : 0, sname);
 +					_alpha_strip_log++;
@@ -12417,7 +12369,8 @@ index 00000000000..508b3ca22e4
 +				if (!float32_blendable_supported && _is_float32_format(fmt)) {
 +					static int _f32_blend_skip_log = 0;
 +					if (_f32_blend_skip_log < 10) {
-+						[[maybe_unused]] const char *sname = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8().get_data() : "?";
++						const CharString sname_str = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8() : CharString("?");
++						[[maybe_unused]] const char *sname = sname_str.get_data();
 +						WEBGPU_DIAG({ console.log('[FLOAT32-BLEND-SKIP] Pipeline fmt=' + $0 + ' shader=' + UTF8ToString($1) + ' — device lacks float32-blendable, disabling blend'); },
 +								(int)fmt, sname);
 +						_f32_blend_skip_log++;
@@ -13521,10 +13474,10 @@ index 00000000000..508b3ca22e4
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..9e570566dd5
+index 00000000000..5e0127fde37
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,897 @@
+@@ -0,0 +1,895 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13870,8 +13823,6 @@ index 00000000000..9e570566dd5
 +	void _replay_flush(WGCommandBuffer *p_cmd_buf);
 +	void _queue_buffer_write(WGBuffer *p_buf, uint64_t p_offset, uint64_t p_size);
 +	void _flush_pending_buffer_writes();
-+	// Arm one queue-completion measurement for this frame's submit (wall-clock GPU time).
-+	void _arm_frame_gpu_time_measurement(uint64_t p_submit_usec);
 +	void _end_encoder(WGCommandBuffer *p_cmd_buf);
 +	uint32_t *_replay_reserve(WGCommandBuffer *p_cmd_buf, uint32_t p_words);
 +	void _replay_push_float(uint32_t *p_dst, float p_value);
@@ -20558,10 +20509,10 @@ index 00000000000..05f35d7bc43
 +#endif // TINT_WRAPPER_H
 diff --git a/drivers/webgpu/webgpu_objects.h b/drivers/webgpu/webgpu_objects.h
 new file mode 100644
-index 00000000000..34873e28c6a
+index 00000000000..021597c478d
 --- /dev/null
 +++ b/drivers/webgpu/webgpu_objects.h
-@@ -0,0 +1,584 @@
+@@ -0,0 +1,588 @@
 +/**************************************************************************/
 +/*  webgpu_objects.h                                                      */
 +/**************************************************************************/
@@ -21114,8 +21065,12 @@ index 00000000000..34873e28c6a
 +// Fence
 +// =============================================================================
 +
++class RenderingDeviceDriverWebGPU;
++
 +struct WGFence {
 +	bool signaled = false;
++	RenderingDeviceDriverWebGPU *owning_driver = nullptr; // for the frame GPU-time measurement
++	uint64_t submit_usec = 0; // queue submit time, measured when the work-done callback fires
 +	uint64_t submission_id = 0;
 +	bool work_done_pending = false; // True while wgpuQueueOnSubmittedWorkDone callback is in flight.
 +	bool freed = false;             // Freed while callback pending; callback will delete.

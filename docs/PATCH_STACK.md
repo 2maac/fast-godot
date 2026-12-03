@@ -12,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal, MABA-3 temporal-upscaler, the WebGPU dynamic-resolution GPU-time measurement and the upstream-faithful dynamic-resolution re-alignment are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 956,234 B, `0005` 6,130,262 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal, MABA-3 temporal-upscaler, the WebGPU dynamic-resolution GPU-time measurement and the upstream-faithful dynamic-resolution re-alignment and the DR/WebGPU-measurement cleanup pass are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 954,328 B, `0005` 6,132,796 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
 `4.8-rc1` (the history-only `4.7.2` was deleted 2026-12-03). The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
@@ -824,6 +824,12 @@ now measures it at startup and feeds it to the engine.
 
 ## 2026-12-03: dynamic-resolution controller replaced by a direct port of the upstream MABA design
 
+> **Superseded in part.** The `MabaUpdateDynamic()` port in this section is current, but its
+> engine-side wrapper (ceiling start, engine calibration/floor probe, explicit-FPS-only target) was
+> replaced later the same day by the upstream-faithful wrapper (Balanced 0.59 start, 0.35..1.00
+> ladder, display-VSync default target) — see "dynamic resolution re-aligned to the upstream MABA
+> wrapper" below. The controller and GPU-only timing input described here are unchanged.
+
 Our reworked controllers (poll/median loop, then per-frame 1 % steps, then computed jumps) are
 replaced by a **direct port of the upstream MABA Upscaler 3 dynamic controller**
 (`MabaUpdateDynamic()` in
@@ -873,26 +879,41 @@ reference (commit `2e4b7c4`): `MabaUpdateDynamic()` stays line-for-line, and the
 the reference's integrations (`MabaSetMode`/`MabaSetScaleRange`/`MabaSetTargetFps`):
 the ladder is the upstream **0.35..1.00** ladder in 1 % rungs (`MabaRungPercent()`; floor rung -15,
 not our -20/0.30), Dynamic starts at the upstream **Balanced rung 10 (scale 0.59)** clamped into
-`[min_scale, max_scale]` (not at the ceiling), the target is an explicit **FPS budget defaulting to
-60** (`0`/`1` select 60; not the display-refresh/behavioural VSync target, not `Engine.max_fps`),
-and changing the target or range resets the controller counters exactly like the reference (the rung
-is kept). Our startup calibration/floor-probe and the 1.0-ceiling start were removed. The
+`[min_scale, max_scale]` (not at the ceiling), the target defaults to the display's **VSync
+interval** (queried from the display server, re-queried periodically, 60 Hz fallback; the web display
+server reports the rAF cadence measured at startup), an explicit FPS budget is opt-in
+(`target_fps > 1`), and changing the target or range resets the controller counters exactly like the
+reference (the rung is kept). Our startup calibration/floor-probe and the 1.0-ceiling start were removed. The
 GPU-only timing input was kept (native timestamp queries; WebGPU driver queue-completion wall clock;
 presented-interval fallback when neither exists), so native and WebGPU run the same controller with
 the same decisions. The engine class-reference XML descriptions for the dynamic-resolution surface
 were rewritten to this contract (they previously described the downscale-only wrapper).
 
-Verified with the TPS demo (`--bench-dr=1 --bench-drmin=0.35`) on both backends: native Metal starts
-at rung 10/0.59 with target `16.67ms(60fps)` and GPU time 4-5 ms, then climbs 10→9 (first-frame
-hitch) → 25 (+16) → 41 (+16) → 51 (+10) to 1.00; WebGPU (Chrome 158/Dawn-Metal) starts identically
-and climbs 10→9→8 → 24 (+16) → 40 (+16) → 51 (+11) to 1.00 at 60 fps, with a measured GPU time of
-8-9 ms and 0 GPU-validation errors. The TPS demo was updated for the faithful contract (Dynamic Min
-Scale presets 0.35/0.50/0.70/1.00, 60 fps target display, no forced native preset).
+Verified with the TPS demo (`--bench-dr=1 --bench-drmin=0.35`, default VSync target) on both
+backends: native Metal (165 Hz) starts at rung 10/0.59 with target `6.06ms(165Hz vsync)` and GPU time
+3-5 ms, then climbs 10→26 (+16) → 42 (+16) → 51 (+9) to 1.00 and holds 165 fps; WebGPU (Chrome
+158/Dawn-Metal, 60 Hz) starts identically with target `16.67ms(60Hz vsync)` and climbs
+10→9→8 (shader-compile hitches) → 24 (+16) → 40 (+16) → 51 (+11) to 1.00 at 60 fps, measured GPU
+time 8-9 ms, 0 GPU-validation errors. The TPS demo was updated for the faithful contract (Dynamic Min
+Scale presets 0.35/0.50/0.70/1.00, VSync target display, no forced native preset).
 
-Bundle: `0005` 6,149,584 → **6,130,262 B**; 1,814 changed files / 1,818-path union / 0 uncovered;
+Bundle: `0005` 6,149,584 → **6,132,796 B**; 1,814 changed files / 1,818-path union / 0 uncovered;
 all 8 patches round-trip byte-identically from a pristine `7c97c29779` checkout.
 
+A cleanup pass removed the iteration leftovers: the now-unused `_dr_set_rung()` helper and
+`dr_last_debug_usec` field are gone, the stale "starts at the ceiling / explicit 60 FPS budget"
+comments were rewritten, and the WebGPU GPU-time measurement was folded into the existing fence
+work-done callback (no per-frame sample allocation or second `onSubmittedWorkDone` registration).
+The remaining driver warnings in the touched file were fixed too (two dangling `CharString` debug
+names held via a local, and the dead `_dbg_clears` counter removed; `_spv_to_wgsl_cache_hits` is
+`[[maybe_unused]]` because it only feeds a compile-time-disabled diagnostic).
+
 ## 2026-12-03: WebGPU dynamic resolution gets a real GPU-time source (native-like up-probes)
+
+> **Historical numbers, current mechanism.** The verification figures in this section are from the
+> pre-re-alignment build (0.30 ladder floor, `target=16.67ms(display)` label). The timing input it
+> describes is current; the per-frame sample arming it originally used was later folded into the
+> existing fence work-done callback (see the cleanup note above).
 
 The controller's timing input is GPU-only frame time (upstream `MabaBeginFrameGpu`): a VSync-capped
 presented interval cannot show headroom, so with the previous fallback the WebGPU governor probed
@@ -900,10 +921,11 @@ only one 1 % rung per ~5 s (`gpu=0.00ms`). GPU timestamp queries are unusable on
 Chrome 158 advertises `timestamp-query` but has no `GPUCommandEncoder.writeTimestamp` (pass-level
 writes need `chromium-experimental-timestamp-query-inside-passes`; the standard method only appears
 with `--enable-unsafe-webgpu` — verified working there). The driver instead measures each frame's GPU
-work wall-clock time: the frame's single `wgpuQueueSubmit` is timed until
-`wgpuQueueOnSubmittedWorkDone` resolves (`RenderingDeviceDriverWebGPU::_arm_frame_gpu_time_measurement`
-/ `last_frame_gpu_time_usec`; ~0.5-1 ms idle and tracks load — 1.0 ms idle → 6.8 ms under a heavy
-dispatch in a 60 Hz rAF loop), exposed through
+work wall-clock time: the frame's single `wgpuQueueSubmit` is timed from its submit timestamp until
+`wgpuQueueOnSubmittedWorkDone` resolves, and the driver stores the difference in
+`RenderingDeviceDriverWebGPU::_set_last_frame_gpu_time_usec()` from the existing fence work-done
+callback (~0.5-1 ms idle and tracks load — 1.0 ms idle → 6.8 ms under a heavy dispatch in a 60 Hz rAF
+loop; the cleanup pass removed the original per-frame sample arming), exposed through
 `RenderingDeviceDriver::get_last_frame_gpu_time_usec()` /
 `RenderingDevice::get_last_frame_gpu_time_usec()`, and consumed by `RendererViewport::_dr_update()`
 only when timestamp queries report nothing (every other driver returns 0 → native behaviour unchanged;

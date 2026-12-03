@@ -1808,7 +1808,7 @@ index 65f9e9772cf..9920994d55c 100644
  	}
  };
 diff --git a/doc/classes/ProjectSettings.xml b/doc/classes/ProjectSettings.xml
-index 297077ddc86..cbda2daa4e1 100644
+index 297077ddc86..31f500161cb 100644
 --- a/doc/classes/ProjectSettings.xml
 +++ b/doc/classes/ProjectSettings.xml
 @@ -3460,12 +3460,27 @@
@@ -1827,8 +1827,8 @@ index 297077ddc86..cbda2daa4e1 100644
 +		<member name="rendering/scaling_3d/dynamic_resolution/min_scale" type="float" setter="" getter="" default="0.35">
 +			The lowest render scale the dynamic-resolution controller may use. Must be between [code]0.35[/code] and [code]1.0[/code]; [code]0.35[/code] is the bottom of the ladder (the default). See also [member Viewport.dynamic_resolution_min_scale].
 +		</member>
-+		<member name="rendering/scaling_3d/dynamic_resolution/target_fps" type="int" setter="" getter="" default="60">
-+			The frame rate the dynamic-resolution controller holds. Defaults to [code]60[/code]; [code]0[/code] and [code]1[/code] also select the upstream MABA 60 FPS default. See also [member Viewport.dynamic_resolution_target_fps].
++		<member name="rendering/scaling_3d/dynamic_resolution/target_fps" type="int" setter="" getter="" default="0">
++			The frame rate the dynamic-resolution controller holds. A value greater than [code]1[/code] is an explicit FPS budget; the default ([code]0[/code], and [code]1[/code]) targets the display's VSync interval (queried from the display server; 60 FPS only when the platform cannot report a refresh rate). See also [member Viewport.dynamic_resolution_target_fps].
 +		</member>
  		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
  			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
@@ -1913,7 +1913,7 @@ index f373a64a7a3..f0b6524aaec 100644
  		</constant>
  		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">
 diff --git a/doc/classes/Viewport.xml b/doc/classes/Viewport.xml
-index 57618f2eeb1..fcbf38a7a23 100644
+index 57618f2eeb1..a5884a4d041 100644
 --- a/doc/classes/Viewport.xml
 +++ b/doc/classes/Viewport.xml
 @@ -66,6 +66,12 @@
@@ -1947,8 +1947,8 @@ index 57618f2eeb1..fcbf38a7a23 100644
 +			The lowest render scale the dynamic-resolution controller may use. Must be between [code]0.35[/code] and [code]1.0[/code]; [code]0.35[/code] is the bottom of the ladder (the default, i.e. the whole ladder). Only used when [member dynamic_resolution_enabled] is [code]true[/code].
 +			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_resolution/min_scale] project setting.
 +		</member>
-+		<member name="dynamic_resolution_target_fps" type="int" setter="set_dynamic_resolution_target_fps" getter="get_dynamic_resolution_target_fps" default="60">
-+			The frame rate the dynamic-resolution controller holds. Defaults to [code]60[/code]; [code]0[/code] and [code]1[/code] also select the upstream MABA 60 FPS default. Only used when [member dynamic_resolution_enabled] is [code]true[/code].
++		<member name="dynamic_resolution_target_fps" type="int" setter="set_dynamic_resolution_target_fps" getter="get_dynamic_resolution_target_fps" default="0">
++			The frame rate the dynamic-resolution controller holds. A value greater than [code]1[/code] is an explicit FPS budget. The default ([code]0[/code], and [code]1[/code]) targets the display's **VSync interval**: it is queried from the display server (the web display server reports the requestAnimationFrame cadence measured at startup) and re-queried periodically, falling back to 60 FPS when the platform cannot report a refresh rate. Only used when [member dynamic_resolution_enabled] is [code]true[/code].
 +			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_resolution/target_fps] project setting.
 +		</member>
  		<member name="fsr_sharpness" type="float" setter="set_fsr_sharpness" getter="get_fsr_sharpness" default="0.2">
@@ -85696,7 +85696,7 @@ index 12c75ecc6b9..37d998755eb 100644
  	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));
  	set_anisotropic_filtering_level((Viewport::AnisotropicFiltering)(int)GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"));
 diff --git a/scene/main/viewport.h b/scene/main/viewport.h
-index 46d432daab4..e01c4e8de26 100644
+index 46d432daab4..b0a6b8ca01a 100644
 --- a/scene/main/viewport.h
 +++ b/scene/main/viewport.h
 @@ -106,6 +106,7 @@ public:
@@ -85715,7 +85715,7 @@ index 46d432daab4..e01c4e8de26 100644
 +	// the per-viewport configuration; the frame-time controller lives in
 +	// RendererViewport (see Viewport.dynamic_resolution_* in the docs).
 +	bool dynamic_resolution_enabled = false;
-+	int dynamic_resolution_target_fps = 60; // 0/1 = the MABA 60 FPS default
++	int dynamic_resolution_target_fps = 0; // 0/1 = VSync (measured display refresh)
 +	float dynamic_resolution_min_scale = 0.35f;
 +	float dynamic_resolution_max_scale = 1.0f;
  	float fsr_sharpness = 0.2f;
@@ -91868,10 +91868,10 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..48ed8658878 100644
+index 60374910e21..2f39838be79 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -133,6 +133,273 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
+@@ -133,6 +133,306 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
  	return result;
  }
  
@@ -91890,10 +91890,12 @@ index 60374910e21..48ed8658878 100644
 +//     native) in whole-percent steps (MabaRungPercent/MabaRungScale);
 +//   - Dynamic starts at the upstream Balanced rung (10, scale 0.59), clamped into
 +//     the configured [min_scale, max_scale] range (MabaSetMode/MabaSetScaleRange);
-+//   - the target is an explicit FPS budget, defaulting to 60 FPS (MabaInit /
-+//     MabaSetTargetFps: a value <= 1 selects the 60 FPS default); changing the
-+//     target or the range keeps the rung and resets the counters, exactly like the
-+//     reference wrappers;
++//   - the target is the display's VSync interval by default (the caller-side
++//     policy: the reference takes targetMs as an input; the engine queries the
++//     display refresh, falling back to 60 Hz when the platform cannot report it).
++//     `dynamic_resolution_target_fps > 1` is an explicit FPS budget
++//     (MabaSetTargetFps); changing the target or the range keeps the rung and
++//     resets the counters, exactly like the reference wrappers;
 +//   - the timing input is the reference's recommended GPU-only frame time
 +//     (MabaBeginFrameGpu): native timestamp queries, or the WebGPU driver's queue
 +//     submit -> completion wall-clock measurement. A driver with neither uses the
@@ -91917,7 +91919,9 @@ index 60374910e21..48ed8658878 100644
 +static const int DR_MAX_JUMP = 16; // MABA_DYN_MAX_JUMP
 +static const float DR_EMA = 0.1f; // MabaUpdateDynamic() EMA weight
 +static const float DR_MAX_FRAME_MS = 1000.0f; // MabaUpdateDynamic(): pauses/hitches ignored
-+static const int DR_DEFAULT_TARGET_FPS = 60; // MabaInit/MabaSetTargetFps: fps <= 1 -> 60
++static const int DR_REFRESH_FALLBACK_HZ = 60; // VSync target when the platform has no refresh query
++// Frames between VSync/refresh-rate queries (the auto target; ~0.2 s at 165 Hz).
++static const int DR_REFRESH_CHECK_FRAMES = 30;
 +
 +// MabaRungPercent(): render scale of a rung in whole percent (exact).
 +static int _dr_rung_percent(int p_rung) {
@@ -91935,10 +91939,29 @@ index 60374910e21..48ed8658878 100644
 +	return pct <= 58 ? pct - 50 : pct - 49;
 +}
 +
-+// MabaInit()/MabaSetTargetFps(): 1000 / fps, with the reference's 60 FPS fallback.
-+static float _dr_target_ms(int p_target_fps) {
-+	const int fps = p_target_fps > 1 ? p_target_fps : DR_DEFAULT_TARGET_FPS;
-+	return 1000.0f / float(fps);
++// The VSync interval used as the default budget: the display refresh period of the screen the
++// viewport's window is on, or 0 when the platform cannot report it. The web display server reports
++// the rAF cadence measured at startup (browsers expose no refresh-rate API), so on the web this is
++// the browser's VSync rate; native platforms query the display directly. The controller's explicit
++// FPS target (`dynamic_resolution_target_fps > 1`) overrides this.
++float RendererViewport::_dr_get_refresh_ms(Viewport *p_viewport) {
++	DisplayServer *display_server = DisplayServer::get_singleton();
++	if (display_server == nullptr) {
++		return 0.0f;
++	}
++	DisplayServerEnums::WindowID window = _get_containing_window(p_viewport);
++	if (window == DisplayServerEnums::INVALID_WINDOW_ID) {
++		window = DisplayServerEnums::MAIN_WINDOW_ID;
++	}
++	const int screen = display_server->window_get_current_screen(window);
++	if (screen < 0) {
++		return 0.0f;
++	}
++	const float refresh_hz = display_server->screen_get_refresh_rate(screen);
++	if (refresh_hz <= 1.0f) {
++		return 0.0f;
++	}
++	return 1000.0f / refresh_hz;
 +}
 +
 +// MabaClampRung().
@@ -91951,14 +91974,6 @@ index 60374910e21..48ed8658878 100644
 +	// Reconfigure before the 3D draw so this frame renders at the new internal resolution.
 +	// MABA history is preserved across a scale-only reconfigure.
 +	_configure_3d_render_buffers(p_viewport);
-+}
-+
-+void RendererViewport::_dr_set_rung(Viewport *p_viewport, int p_rung) {
-+	p_rung = _dr_clamp_rung(p_rung, p_viewport->dr_rung_lo, p_viewport->dr_rung_hi);
-+	if (p_viewport->dr_rung != p_rung) {
-+		p_viewport->dr_rung = p_rung;
-+		_dr_apply_rung(p_viewport);
-+	}
 +}
 +
 +// MabaSetMode()/MabaSeedRung(): place the ladder at a rung inside the current range and
@@ -92058,12 +92073,14 @@ index 60374910e21..48ed8658878 100644
 +		return;
 +	}
 +	p_viewport->dr_debug_frames = 0;
-+	p_viewport->dr_last_debug_usec = OS::get_singleton()->get_ticks_usec();
-+	const int target_fps = p_viewport->dynamic_resolution_target_fps > 1 ? p_viewport->dynamic_resolution_target_fps : DR_DEFAULT_TARGET_FPS;
-+	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f target=%.2fms(%dfps) frame=%.2fms gpu=%.2fms avg=%.2fms over=%d good=%d upwait=%d probe=%d",
++	const int explicit_fps = p_viewport->dynamic_resolution_target_fps;
++	const String target_source = explicit_fps > 1
++			? vformat("%d fps", explicit_fps)
++			: vformat("%d Hz vsync", int(Math::round(1000.0f / MAX(p_viewport->dr_target_ms, 0.001f))));
++	print_line(vformat("[DR] vp=%d scale=%.2f rung=%d ceil=%.2f lo=%.2f target=%.2fms(%s) frame=%.2fms gpu=%.2fms avg=%.2fms over=%d good=%d upwait=%d probe=%d",
 +			(int)p_viewport->self.get_id(), p_viewport->scaling_3d_scale, p_viewport->dr_rung,
 +			_dr_rung_scale(p_viewport->dr_rung_hi), _dr_rung_scale(p_viewport->dr_rung_lo),
-+			p_viewport->dr_target_ms, target_fps, p_viewport->dr_frame_ms,
++			p_viewport->dr_target_ms, target_source, p_viewport->dr_frame_ms,
 +			p_viewport->dr_gpu_ms, p_viewport->dr_avg_ms, p_viewport->dr_over_frames,
 +			p_viewport->dr_good_frames, p_viewport->dr_up_wait,
 +			p_viewport->dr_probing ? 1 : 0));
@@ -92127,8 +92144,24 @@ index 60374910e21..48ed8658878 100644
 +	p_viewport->dr_gpu_ms = gpu_ms;
 +	const float input_ms = gpu_ms > 0.0f ? gpu_ms : frame_ms;
 +
++	// Target: an explicit FPS budget (`dynamic_resolution_target_fps > 1`) or, by default, the
++	// display's VSync interval (re-queried every ~0.2 s so moving the window to another
++	// display/refresh mode re-learns; 60 Hz only when the platform cannot report it). This is the
++	// caller-side target policy of the reference controller (`MabaBeginFrameGpu(u, gpuMs, ...)`
++	// takes the budget as an input); the controller itself is unchanged.
++	float target_ms;
++	const int explicit_fps = p_viewport->dynamic_resolution_target_fps;
++	if (explicit_fps > 1) {
++		target_ms = 1000.0f / float(explicit_fps);
++	} else {
++		if (p_viewport->dr_refresh_check_frames <= 0) {
++			p_viewport->dr_refresh_ms = _dr_get_refresh_ms(p_viewport);
++			p_viewport->dr_refresh_check_frames = DR_REFRESH_CHECK_FRAMES;
++		}
++		p_viewport->dr_refresh_check_frames--;
++		target_ms = p_viewport->dr_refresh_ms > 0.0f ? p_viewport->dr_refresh_ms : 1000.0f / float(DR_REFRESH_FALLBACK_HZ);
++	}
 +	// MabaSetTargetFps(): a budget change resets the controller counters but keeps the rung.
-+	const float target_ms = _dr_target_ms(p_viewport->dynamic_resolution_target_fps);
 +	if (!Math::is_equal_approx(p_viewport->dr_target_ms, target_ms)) {
 +		p_viewport->dr_target_ms = target_ms;
 +		p_viewport->dr_avg_ms = 0.0f;
@@ -92145,7 +92178,7 @@ index 60374910e21..48ed8658878 100644
  void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  	if (p_viewport->render_buffers.is_valid()) {
  		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
-@@ -156,18 +423,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +456,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
  				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
@@ -92189,7 +92222,7 @@ index 60374910e21..48ed8658878 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
-@@ -230,7 +519,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -230,7 +552,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
  				// Temporal upscalers can't be used with TAA.
  				// Turn it off and prefer using the temporal upscaler.
@@ -92198,7 +92231,7 @@ index 60374910e21..48ed8658878 100644
  				use_taa = false;
  			}
  
-@@ -253,6 +542,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -253,6 +575,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -92206,7 +92239,7 @@ index 60374910e21..48ed8658878 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -314,6 +604,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -314,6 +637,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  
  void RendererViewport::_draw_3d(Viewport *p_viewport) {
  #ifndef _3D_DISABLED
@@ -92215,7 +92248,7 @@ index 60374910e21..48ed8658878 100644
  	RENDER_TIMESTAMP("> Render 3D Scene");
  
  	if (p_viewport->use_occlusion_culling) {
-@@ -1059,6 +1351,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1059,6 +1384,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -92226,7 +92259,7 @@ index 60374910e21..48ed8658878 100644
  		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
-@@ -1082,6 +1378,16 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1082,6 +1411,17 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  	}
  
  	_configure_3d_render_buffers(viewport);
@@ -92236,14 +92269,15 @@ index 60374910e21..48ed8658878 100644
 +		// the controller; the scale is applied before the next 3D draw.
 +		_dr_set_scale_range(viewport);
 +		_dr_seed_rung(viewport, DR_START_RUNG);
-+		viewport->dr_target_ms = _dr_target_ms(viewport->dynamic_resolution_target_fps);
++		viewport->dr_target_ms = 0.0f; // recomputed (VSync or explicit budget) on the next frame
++		viewport->dr_refresh_check_frames = 0;
 +		viewport->dr_has_last = false;
 +		_dr_apply_rung(viewport);
 +	}
  }
  
  void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
-@@ -1108,10 +1414,94 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
+@@ -1108,10 +1448,96 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
  	_configure_3d_render_buffers(viewport);
  }
  
@@ -92260,7 +92294,8 @@ index 60374910e21..48ed8658878 100644
 +		// start rung (clamped into the configured range) and start a fresh controller.
 +		_dr_set_scale_range(viewport);
 +		_dr_seed_rung(viewport, DR_START_RUNG);
-+		viewport->dr_target_ms = _dr_target_ms(viewport->dynamic_resolution_target_fps);
++		viewport->dr_target_ms = 0.0f; // recomputed (VSync or explicit budget) on the next frame
++		viewport->dr_refresh_check_frames = 0;
 +		viewport->dr_has_last = false;
 +		// Remember the user's Resolution Scale and restore it when dynamic resolution is
 +		// turned off again (the reference wrappers do the same).
@@ -92297,7 +92332,8 @@ index 60374910e21..48ed8658878 100644
 +	if (viewport->dynamic_resolution_enabled) {
 +		// MabaSetTargetFps(): keep the rung, reset the counters; _dr_update() applies the new
 +		// budget on the next frame.
-+		viewport->dr_target_ms = _dr_target_ms(p_fps);
++		viewport->dr_target_ms = 0.0f;
++		viewport->dr_refresh_check_frames = 0;
 +		viewport->dr_avg_ms = 0.0f;
 +		viewport->dr_over_frames = 0;
 +		viewport->dr_good_frames = 0;
@@ -92329,16 +92365,16 @@ index 60374910e21..48ed8658878 100644
  	ERR_FAIL_NULL(viewport);
  
 +	if (viewport->dynamic_resolution_enabled) {
-+		// The governor owns the render scale while it is enabled: the ceiling is always
-+		// dynamic_resolution_max_scale and the running scale is controller-driven, so the
-+		// user's Resolution Scale is ignored (the value is dropped, not remembered).
++		// The controller owns the render scale while it is enabled: the user's Resolution
++		// Scale is ignored while active and the engine restores it when dynamic resolution
++		// is disabled.
 +		return;
 +	}
 +
  	// Clamp to reasonable values that are actually useful.
  	// Values above 2.0 don't serve a practical purpose since the viewport
  	// isn't displayed with mipmaps.
-@@ -1244,6 +1634,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
+@@ -1244,6 +1670,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
  	return viewport->update_mode;
  }
  
@@ -92355,10 +92391,10 @@ index 60374910e21..48ed8658878 100644
  	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL_V(viewport, RID());
 diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
-index 2c70de5eb89..9924f8ad88d 100644
+index 2c70de5eb89..51dde7f5cc0 100644
 --- a/servers/rendering/renderer_viewport.h
 +++ b/servers/rendering/renderer_viewport.h
-@@ -57,6 +57,42 @@ public:
+@@ -57,6 +57,43 @@ public:
  
  		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  		float scaling_3d_scale = 1.0;
@@ -92369,7 +92405,7 @@ index 2c70de5eb89..9924f8ad88d 100644
 +		// ladder is 0.35..1.00 (rung -15..51); Dynamic starts at the reference's Balanced
 +		// rung (10 = 0.59) and holds an explicit FPS budget (default 60).
 +		bool dynamic_resolution_enabled = false;
-+		int dynamic_resolution_target_fps = 60;
++		int dynamic_resolution_target_fps = 0; // 0/1 = VSync (measured display refresh)
 +		float dynamic_resolution_min_scale = 0.35f;
 +		float dynamic_resolution_max_scale = 1.0f;
 +
@@ -92380,7 +92416,9 @@ index 2c70de5eb89..9924f8ad88d 100644
 +		// [dr_rung_lo, dr_rung_hi] and holds an explicit FPS budget (default 60).
 +		float dr_frame_ms = 0.0f; // latest timing input (GPU-only time when available)
 +		float dr_gpu_ms = 0.0f; // latest measured GPU-only frame time (0 = unavailable)
-+		float dr_target_ms = 0.0f; // 1000 / target FPS (MabaSetTargetFps)
++		float dr_target_ms = 0.0f; // budget: the VSync interval, or 1000 / explicit target FPS
++		float dr_refresh_ms = 0.0f; // measured VSync interval (0 = platform has no refresh query)
++		int dr_refresh_check_frames = 0; // frames until the VSync interval is re-queried
 +		float dr_avg_ms = 0.0f; // smoothed frame time (EMA weight 0.1)
 +		int dr_over_frames = 0; // consecutive over-budget frames
 +		int dr_good_frames = 0; // consecutive within-budget frames
@@ -92395,18 +92433,17 @@ index 2c70de5eb89..9924f8ad88d 100644
 +		int dr_rung_hi = 51;
 +		bool dr_saved_scale_valid = false; // a Resolution Scale preset was overridden
 +		float dr_saved_scale = 1.0f;
-+		uint64_t dr_last_debug_usec = 0;
 +		int dr_debug_frames = 0;
 +
  		float fsr_sharpness = 0.2f;
  		float texture_mipmap_bias = 0.0f;
  		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
-@@ -208,6 +244,13 @@ private:
+@@ -208,6 +245,13 @@ private:
  	bool _viewport_requires_motion_vectors(Viewport *p_viewport);
  	void _viewport_set_force_motion_vectors(Viewport *p_viewport, bool p_force_motion_vectors);
  	void _configure_3d_render_buffers(Viewport *p_viewport);
++	float _dr_get_refresh_ms(Viewport *p_viewport);
 +	void _dr_apply_rung(Viewport *p_viewport);
-+	void _dr_set_rung(Viewport *p_viewport, int p_rung);
 +	void _dr_seed_rung(Viewport *p_viewport, int p_rung);
 +	void _dr_set_scale_range(Viewport *p_viewport);
 +	void _dr_control_step(Viewport *p_viewport, float p_frame_ms);
@@ -92415,7 +92452,7 @@ index 2c70de5eb89..9924f8ad88d 100644
  	void _draw_3d(Viewport *p_viewport);
  	void _draw_viewport(Viewport *p_viewport);
  	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
-@@ -238,6 +281,11 @@ public:
+@@ -238,6 +282,11 @@ public:
  	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
  	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
  
@@ -94077,7 +94114,7 @@ index 3c0215f14ea..a587552186e 100644
  	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
  	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
-index 319e83c72b3..13f11b5255a 100644
+index 319e83c72b3..96114f5e91c 100644
 --- a/servers/rendering/rendering_server.cpp
 +++ b/servers/rendering/rendering_server.cpp
 @@ -2878,6 +2878,10 @@ void RenderingServer::_bind_methods() {
@@ -94136,7 +94173,7 @@ index 319e83c72b3..13f11b5255a 100644
 +	// upstream MABA Upscaler 3 dynamic controller (src/maba_upscaler.h) chooses the render
 +	// scale from a measured frame time; see RendererViewport::_dr_update().
 +	GLOBAL_DEF("rendering/scaling_3d/dynamic_resolution/enabled", false);
-+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dynamic_resolution/target_fps", PROPERTY_HINT_RANGE, "0,1000,1"), 60);
++	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dynamic_resolution/target_fps", PROPERTY_HINT_RANGE, "0,1000,1"), 0);
 +	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/dynamic_resolution/min_scale", PROPERTY_HINT_RANGE, "0.35,1.0,0.01"), 0.35f);
 +	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/dynamic_resolution/max_scale", PROPERTY_HINT_RANGE, "0.35,1.0,0.01"), 1.0f);
 +	GLOBAL_DEF("rendering/scaling_3d/dynamic_resolution/debug", false);

@@ -37,9 +37,11 @@ property; the new API below is the governor's control and readback surface. Beha
   native)**; `min_scale` defaults to 0.35 (whole ladder) and `max_scale` to 1.0.
 - **Start:** Dynamic starts at the upstream **Balanced rung (10 = 0.59)**, clamped into
   `[dynamic_resolution_min_scale, dynamic_resolution_max_scale]` (`MabaSetMode()`).
-- **Target:** an explicit FPS budget, `dynamic_resolution_target_fps` (default **60**); `0`/`1`
-  select 60 (`MabaSetTargetFps()`). Changing the target or the range keeps the rung and resets the
-  controller counters, exactly like the upstream wrapper.
+- **Target:** by default (`dynamic_resolution_target_fps` `0`, and `1`) the budget is the display's
+  **VSync interval** — queried from the display server and re-queried periodically (the web display
+  server reports the rAF cadence measured at startup; 60 FPS fallback when the platform cannot
+  report a refresh rate). A value `> 1` is an explicit FPS budget (`MabaSetTargetFps()`). Changing
+  the target or the range keeps the rung and resets the controller counters.
 - **Timing input** is GPU-only frame time (`MabaBeginFrameGpu`): native timestamp queries, or on
   WebGPU the driver's queue-submit → completion wall clock; a platform with neither uses the
   presented interval.
@@ -66,7 +68,7 @@ property; the new API below is the governor's control and readback surface. Beha
 | Property | Type | Default | Getter | Setter | Project setting |
 |---|---|---|---|---|---|
 | `dynamic_resolution_enabled` | `bool` | `false` | `is_dynamic_resolution_enabled` | `set_dynamic_resolution_enabled` | `rendering/scaling_3d/dynamic_resolution/enabled` |
-| `dynamic_resolution_target_fps` | `int` | `60` (`0`/`1` also mean 60) | `get_dynamic_resolution_target_fps` | `set_dynamic_resolution_target_fps` | `rendering/scaling_3d/dynamic_resolution/target_fps` |
+| `dynamic_resolution_target_fps` | `int` | `0` (`0`/`1` = VSync; `> 1` = explicit FPS) | `get_dynamic_resolution_target_fps` | `set_dynamic_resolution_target_fps` | `rendering/scaling_3d/dynamic_resolution/target_fps` |
 | `dynamic_resolution_min_scale` | `float` | `0.35` | `get_dynamic_resolution_min_scale` | `set_dynamic_resolution_min_scale` | `rendering/scaling_3d/dynamic_resolution/min_scale` |
 | `dynamic_resolution_max_scale` | `float` | `1.0` | `get_dynamic_resolution_max_scale` | `set_dynamic_resolution_max_scale` | `rendering/scaling_3d/dynamic_resolution/max_scale` |
 
@@ -102,16 +104,16 @@ Related, not a method: the `Viewport.scaling_3d_mode` property hint now lists
 var vp := get_viewport()
 vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_MABA
 vp.dynamic_resolution_enabled = true
-vp.dynamic_resolution_target_fps = 60    # FPS budget (0/1 also select the MABA 60 fps default)
-vp.dynamic_resolution_min_scale = 0.30   # ladder floor is 0.30
-vp.dynamic_resolution_max_scale = 1.0    # ceiling and starting point (native)
+vp.dynamic_resolution_target_fps = 0     # 0 = VSync (display refresh); > 1 = explicit FPS
+vp.dynamic_resolution_min_scale = 0.35   # bottom of the 0.35..1.00 ladder (the default)
+vp.dynamic_resolution_max_scale = 1.0    # ceiling (1.00 = native); Dynamic starts at Balanced 0.59
 
 # Read the adapted internal scale (this is not the scaling_3d_scale preset).
 print(vp.get_dynamic_resolution_scale())
 
 # Same thing through RenderingServer, for any viewport RID.
 RenderingServer.viewport_set_dynamic_resolution_enabled(vp.get_viewport_rid(), true)
-RenderingServer.viewport_set_dynamic_resolution_scale_range(vp.get_viewport_rid(), 0.30, 1.0)
+RenderingServer.viewport_set_dynamic_resolution_scale_range(vp.get_viewport_rid(), 0.35, 1.0)
 RenderingServer.viewport_set_dynamic_resolution_target_fps(vp.get_viewport_rid(), 0)
 print(RenderingServer.viewport_get_dynamic_resolution_scale(vp.get_viewport_rid()))
 ```
@@ -407,8 +409,8 @@ The shipped class reference (the editor's F1 help) for this API was rewritten wi
 contract: `Viewport.dynamic_resolution_*` / `get_dynamic_resolution_scale()`,
 `RenderingServer.viewport_*dynamic_resolution*()` and the five
 `ProjectSettings.rendering/scaling_3d/dynamic_resolution/*` entries now describe the upstream MABA
-ladder (0.35..1.00), the Balanced start rung, the explicit FPS budget (default 60) and the GPU-only
-timing input. The CFFI module docs (`modules/cffi/doc_classes/`) match its ClassDB dump exactly.
+ladder (0.35..1.00), the Balanced start rung, the VSync default target (explicit FPS opt-in) and the
+GPU-only timing input. The CFFI module docs (`modules/cffi/doc_classes/`) match its ClassDB dump exactly.
 
 ## 5. How this list was produced
 

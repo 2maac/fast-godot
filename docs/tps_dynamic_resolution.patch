@@ -7,7 +7,7 @@ index 7e5a0df..1387381 100644
  ##   duration=<seconds>       measurement window per phase (8)
  ##   tag=<string>             echoed in every [BENCH] line
 +##   dr=<0|1>                engine dynamic resolution (MABA internal scale)
-+##   drtarget=<fps>          dynamic resolution target fps (0/absent = the MABA 60 fps default)
++##   drtarget=<fps>          dynamic resolution target fps (0/absent = VSync / display refresh)
 +##   drmin=<f> drmax=<f>     dynamic resolution scale bounds (0.35..1.0, default project settings)
 +##   drdebug=<0|1>           engine [DR] debug lines
  ##   quit=<0|1>               quit after measuring (default: 1 native, 0 web)
@@ -50,7 +50,7 @@ index 7e5a0df..1387381 100644
 +			ProjectSettings.set_setting("rendering/scaling_3d/dynamic_resolution/debug", true)
 +		print("[BENCH] dr=%s target=%s min=%s max=%s debug=%s" % [
 +			dr,
-+			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 60)),
++			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 0)),
 +			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/min_scale", 0.35)),
 +			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/max_scale", 1.0)),
 +			str(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/debug", false))])
@@ -100,7 +100,7 @@ index 4bb7b68..f8278c9 100644
 +	if vp.has_method("get_dynamic_resolution_scale") and bool(vp.get("dynamic_resolution_enabled")):
 +		var dr_target: int = int(vp.get("dynamic_resolution_target_fps"))
 +		var dr_min: float = float(vp.get("dynamic_resolution_min_scale"))
-+		text += "\nDynamic Res: %s (min %.2f)" % [("%d fps target" % dr_target) if dr_target > 1 else "60 fps", dr_min]
++		text += "\nDynamic Res: %s (min %.2f)" % [("%d fps target" % dr_target) if dr_target > 1 else "VSync", dr_min]
  	text += "\nMemory: " + "%3.2f" % (OS.get_static_memory_usage() / 1048576.0) + " MiB"
  
  	var online: bool = not multiplayer.multiplayer_peer is OfflineMultiplayerPeer
@@ -243,7 +243,7 @@ index d51bce5..1e387c4 100644
 +	else:
 +		var target := Settings.dynamic_resolution_target_fps()
 +		dynamic_resolution_status.text = "Active (target %s, scale %.2f, min %.2f)" % [
-+			("%d fps" % target) if target > 1 else "60 fps",
++			("%d fps" % target) if target > 1 else "VSync",
 +			Settings.dynamic_resolution_current_scale(get_window()),
 +			float(Settings.config_file.get_value("video", "dynamic_resolution_min_scale"))]
 +		dynamic_resolution_status.modulate = Color(0.5, 1.0, 0.5)
@@ -408,12 +408,12 @@ index 4ab348f..03deae4 100644
 +
 +
 +# Target frame rate used by dynamic resolution: the demo's FPS Limit when set, else the
-+# engine project setting (default 60 fps; 0 and 1 select the upstream MABA 60 fps default).
++# engine project setting (default 0 = VSync, i.e. the measured display refresh rate).
 +func dynamic_resolution_target_fps() -> int:
 +	var limit := int(config_file.get_value("video", "max_fps"))
 +	if limit > 0:
 +		return limit
-+	return int(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 60))
++	return int(ProjectSettings.get_setting("rendering/scaling_3d/dynamic_resolution/target_fps", 0))
 +
 +
  # SDFGI/VoxelGI are selectable on every driver, including the WebGPU web build.
