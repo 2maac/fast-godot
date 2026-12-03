@@ -22609,7 +22609,7 @@ index 00000000000..5607002b10a
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..f0319da95fc
+index 00000000000..cedc2f4d05f
 --- /dev/null
 +++ b/tools/grit_build.py
 @@ -0,0 +1,1038 @@
@@ -23606,7 +23606,7 @@ index 00000000000..f0319da95fc
 +    env["FG_VERSION_HASH"] = fg_version_hash(engine)
 +    announce("Grit: " + " ".join(command))
 +    if env["FG_VERSION_HASH"]:
-+        announce("Grit: version identity [FG-%s]" % env["FG_VERSION_HASH"])
++        announce("Grit: version identity [%s]" % env["FG_VERSION_HASH"])
 +    return subprocess.call(command, cwd=engine, env=env)
 +
 +

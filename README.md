@@ -91,7 +91,7 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0005-engine-renderer-patches` | 172 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
 | `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
 | `0007-tools-fixtures-docs` | 251 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
-| `0099-misc` | 34 | remaining touched files, the `[FG-<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
+| `0099-misc` | 34 | remaining touched files, the `[<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
 
 The eight layers total the 1,818 layer paths stated above; the bundle is applied
 in this order and regenerated from the build tree with `tools/make-patches.sh`.
@@ -159,13 +159,14 @@ Build/export discipline:
 
 ## Versioning
 
-Builds carry **our own revision, `[FG-<stack commit>]`**: the stack patches upstream
-engine code, so the upstream commit hash only names the base the stack is applied
-to. The identity is the short hash of the **Fast Godot commit that last changed
-`patches/`** — the "stack commit" — e.g. `[FG-dff14cfbaa2]`. A trailing `+` means
-the patch bundle in the working tree was uncommitted at build time
-(`[FG-dff14cfbaa2+]`); rebuild after committing to drop it. A build tests, then the
-committed bundle is rebuilt and staged, so the shipped editor always names a commit.
+Builds carry **our own revision as a bare hash, `[<stack commit>]`**: the stack
+patches upstream engine code, so the upstream commit hash only names the base the
+stack is applied to. The identity is the short hash of the **Fast Godot commit
+that last changed `patches/`** — the "stack commit" — e.g. `[dc59d608517]`. A
+trailing `+` means the patch bundle in the working tree was uncommitted at build
+time (`[dc59d608517+]`); rebuild after committing to drop it. A build tests, then
+the committed bundle is rebuilt and staged, so the shipped editor always names a
+commit.
 
 `tools/grit_build.py` computes the hash (`fg_version_hash()`, from the engine
 tree's patch repo), the engine bakes it into `GODOT_VERSION_FG_HASH`
@@ -173,22 +174,20 @@ tree's patch repo), the engine bakes it into `GODOT_VERSION_FG_HASH`
 tag is shown in:
 
 - the editor version button (Project Manager and About):
-  `v4.8.rc.custom_build [FG-<stack commit>]`, with the upstream base hash and
-  commit date in the tooltip ("Fast Godot [FG-<hash>], based on upstream Godot ...");
+  `v4.8.rc.custom_build [<stack commit>]`, with the upstream base hash and commit
+  date in the tooltip ("Fast Godot [<hash>], based on upstream Godot ...");
 - the editor output log header and the copied system info
-  (`Godot v4.8.rc [FG-<hash>] (<base hash>)`);
-- `--version`: `4.8.rc.custom_build [FG-<stack commit>]`;
-- the startup banner: `Godot Engine v4.8.rc.custom_build [FG-<stack commit>]
-  (base <hash>, <commit date> UTC) - https://godotengine.org` — the upstream base
-  is labelled as such, so its date is never mistaken for the build date;
+  (`Godot v4.8.rc [<hash>] (<base hash>)`);
+- `--version`: `4.8.rc.custom_build [<stack commit>]`;
+- the startup banner: `Godot Engine v4.8.rc.custom_build [<stack commit>] (base
+  <hash>, <commit date> UTC) - https://godotengine.org` — the upstream base is
+  labelled as such, so its date is never mistaken for the build date;
 - an exported HTML5 Fast template reports the same tag (the editor passes its
   stack hash to the Grit build; the project's `exports/` template carries it).
 
 Builds made **without** the patch repo (e.g. a toolchain bootstrap from the branch
-archive) cannot name a commit and fall back to the manual two-digit revision
-`[FG Patch NN]` (`GODOT_VERSION_FG_PATCH` in `core/version.h`, layer `0099-misc`) —
-bump it only when such a bundle changes. The upstream base stays pinned in
-`patches/upstream.lock`; neither the hash nor the fallback number touches it.
+archive) have no hash to name and show the plain upstream version string. The
+upstream base stays pinned in `patches/upstream.lock`.
 
 ## Verification
 

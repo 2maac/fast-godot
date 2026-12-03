@@ -8986,7 +8986,7 @@ index 00000000000..acdfd9a4f7a
 +}
 diff --git a/modules/grit/register_types.cpp b/modules/grit/register_types.cpp
 new file mode 100644
-index 00000000000..cc9695498e3
+index 00000000000..abb94a2dee3
 --- /dev/null
 +++ b/modules/grit/register_types.cpp
 @@ -0,0 +1,106 @@
@@ -9056,7 +9056,7 @@ index 00000000000..cc9695498e3
 +	if (!OS::get_singleton()->get_environment("GRIT_ENGINE_PROBE").is_empty()) {
 +		callable_mp_static(&GritProvisioner::run_engine_probe).call_deferred();
 +	}
-+	print_line(vformat("Grit: Fast export tools active (build %s %s, base %s).", VERSION_FULL_BUILD, fast_godot_version_tag(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
++	print_line(vformat("Grit: Fast export tools active (build %s%s, base %s).", VERSION_FULL_BUILD, fast_godot_version_suffix(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
 +	for (const Ref<EditorExportPlugin> &plugin : other_plugins) {
 +		editor_export->add_export_plugin(plugin);
 +	}
