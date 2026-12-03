@@ -6,14 +6,14 @@ no SDFGI feature is disabled on WebGPU.**
 * **SDFGI**: SDF production is bit-identical (voxelisation/JFA/distance store); the
   direct-light volume, light anisotropy, octahedral lightprobe atlas and occlusion
   volume match native numerically; the rendered comparison frame is pixel-equivalent
-  (§§4.1-4.3). A deterministic fixed-camera A/B on the real TPS level agrees on cascade
+  (§§4.1-4.3). A deterministic fixed-camera A/B on a full real level agrees on cascade
   origins and solid cells, with light/aniso/probe values within 1 % (§4.6).
 * **VoxelGI**: single-instance, multi-instance and the high-quality (45-degree cone
   trace) paths are verified with identical baked-texture hashes and pixel-equivalent
   frames (§§4.2, 4.5, 4.6).
 * **Durability**: the engine/driver changes are in the regenerated, round-trip verified
   patch bundle (`patches/0004`, `0005`).
-* **Demo-level `LightmapGI` fallback removed** (it existed only because of the SDFGI
+* **WebGPU `LightmapGI` fallback removed** (it existed only because of the SDFGI
   divergence; deleted in round 9). The one documented limitation left is runtime
   `VoxelGI.bake()` on WebGPU, which needs synchronous mesh-surface readback that
   WebGPU cannot provide; pre-baked `VoxelGIData` resources are the supported workflow
@@ -21,7 +21,7 @@ no SDFGI feature is disabled on WebGPU.**
 
 ## Why this exists
 
-The 2026-12-01 handoff fallback ("WebGPU SDFGI does not match native — the web demo uses
+The 2026-12-01 handoff fallback ("WebGPU SDFGI does not match native — the web build uses
 the baked LightmapGI instead") was based on screenshot luminance and a single SDF-volume
 mean. That measurement could not say *which* stage diverged, and (see bug 1 below) it was
 not even measuring the same data on both sides. This harness compares the actual GPU
@@ -274,11 +274,10 @@ Verification (occlusion enabled on both sides, `sdfgi_use_occlusion=1`, same sce
 This removes the only intentional SDFGI difference; WebGPU now runs the complete
 SDFGI pipeline with the same features as native.
 
-## 4.4 Round-6: real-scene validation on the TPS demo (WebGPU SDFGI)
+## 4.4 Round-6: real-scene validation (WebGPU SDFGI)
 
-With the full pipeline ported, the third-person-shooter demo was exported to
-WebGPU with `rendering/gi/parity_debug=true` and run headless with its bench
-autoload (`?bench=1&gi=0&giq=1`, SDFGI, 0.375 render scale), with
+With the full pipeline ported, a full third-person level was exported to WebGPU with
+`rendering/gi/parity_debug=true` and run headless (SDFGI, 0.375 render scale) with
 `[GIPAR]` dumps enabled:
 
 - **Runs clean at 60 fps**, `0` GPU validation/shader errors, `0` frames over
@@ -299,10 +298,9 @@ autoload (`?bench=1&gi=0&giq=1`, SDFGI, 0.375 render scale), with
   comparison scene in `demos/gi_parity/` (single-writer geometry) is what
   establishes the numeric light/probe parity.
 
-Consequences: the demo-level `LightmapGI` fallback for WebGPU (which hid
-SDFGI/VoxelGI because SDFGI "converged to a different, time-dependent result") was
-obsolete on engine grounds; it was removed in round 9 after the deterministic
-fixed-camera TPS A/B went green (§4.6).
+Consequences: the WebGPU `LightmapGI` fallback (which hid SDFGI/VoxelGI because SDFGI
+"converged to a different, time-dependent result") was obsolete on engine grounds; it was
+removed in round 9 after the deterministic fixed-camera A/B went green (§4.6).
 
 ## 4.5 Round-7: VoxelGI multi-instance on WebGPU
 
@@ -348,30 +346,30 @@ values stay numerically equal to native and the frame differs by mean \|lum diff
 6.5e-4 (<1 % of pixels above 0.01; probe-history timing at the capture point, not a
 binding difference).
 
-## 4.6 Round-8: creation-relative `[GIPAR]` snapshots and the TPS deterministic harness
+## 4.6 Round-8: creation-relative `[GIPAR]` snapshots and the deterministic A/B harness
 
 **Creation-relative snapshots (landed).** The `[GIPAR]` light snapshots used to fire
 at absolute frame numbers (frame 5 and `parity_light_frame`), which is useless on a
-scene whose level loads late: the TPS demo loads its level around frame ~2300 natively
+scene whose level loads late: the test level loads its scene around frame ~2300 natively
 (the menu runs uncapped) but around frame ~70 on web (wasm shader compilation blocks
 the first frames), so the same frame number meant different SDFGI ages. The stage
 machine now counts from `gipar_creation_frame` (recorded in `SDFGI::create`):
-snapshots fire at `creation+5` and `creation+parity_light_frame`. Verified on the TPS
-frozen runs: native dumped at frames 2290/2465 (creation ~2285), web at 78/253
+snapshots fire at `creation+5` and `creation+parity_light_frame`. Verified on the frozen
+runs: native dumped at frames 2290/2465 (creation ~2285), web at 78/253
 (creation ~73) — same SDFGI ages on both.
 
-**Deterministic TPS harness (green).** The demo's bench autoload has a `frozen=<secs>`
-mode that pauses the tree, removes the randomly spawned robots/player, freezes the level
-animators, places one player at a fixed spawn with a frozen idle pose and renders through
-a fixed camera. Three harness fixes made it usable for a native-vs-web comparison:
+**Deterministic A/B harness (green).** A `frozen=<secs>` bench mode pauses the tree,
+removes randomly spawned actors, freezes the level animators, places one player at a
+fixed spawn with a frozen idle pose and renders through a fixed camera. Three harness
+fixes made it usable for a native-vs-web comparison:
 
 1. **Web viewport capture.** `get_viewport().get_texture().get_image()` returns an empty
    image on the first calls on WebGPU (async readback is frame-deferred). The frozen
    capture now polls it across frames (the tree is paused, so the content is stable) —
    e.g. `shot main -> ... size=(1280,720) OK` on both platforms.
 2. **UI hiding.** Every visible `CanvasItem` under the level (and in `CanvasLayer`s) is
-   hidden after the pause, otherwise the mouse-capture hint and the demo's FPS/Memory
-   overlay end up in the capture.
+   hidden after the pause, otherwise the mouse-capture hint and the FPS/memory overlay
+   end up in the capture.
 3. **SDFGI recreation after the camera is frozen.** SDFGI cascade origins only re-centre
    when the camera moves, so a probe created during the moving pre-pause phase keeps a
    different cascade origin per run/platform — that alone changes voxel sets and lighting.
@@ -412,74 +410,17 @@ pixels > 0.01, max 0.456), while native-vs-native frozen captures are near-ident
 (mean \|lum diff\| 8e-6, max 0.0066, 0 % pixels > 0.01). So it is a non-GI
 emissive/tonemap/tonemap-input difference on this level, outside the GI pipeline.
 
-Consequence: the demo-level `LightmapGI` fallback — whose entire justification was the
-WebGPU SDFGI divergence — is **removed**: `docs/tps_webgpu_lightmap_fallback.patch` is
-deleted, and the demo-side reversal (drop `_sanitize_gi_type()`, stop hiding the
-VoxelGI/SDFGI buttons on WebGPU) is kept as `docs/tps_webgpu_gi_enabled.patch`. It was
-applied to the live TPS demo project and verified in a WebGPU build: the Settings screen
-offers LightmapGI/VoxelGI/SDFGI and both SDFGI and VoxelGI render at 60 fps with zero
-GPU/script errors. The repro recipe is in
-`docs/GI_PARITY.md` above; the two project settings it needs are
-`rendering/gi/parity_debug=true` and `rendering/gi/parity_light_frame=600`.
-
-### Frozen-harness code (for reproducing the TPS A/B)
-
-The demo copy's `bench/autobench.gd` needs three additions on top of its existing
-`frozen=<secs>` mode (`/tmp/tps-shadow-demo` in this session; stock demo + the
-`docs/tps_*.patch` set):
-
-```gdscript
-# in _run_frozen_capture(), after the fixed camera is current and UI is hidden:
-
-# a) hide every visible CanvasItem (level + CanvasLayers) so no HUD/capture-hint
-#    leaks into the capture
-for ui in level.find_children("*", "CanvasItem", true, false):
-    var ci := ui as CanvasItem
-    if ci != null and ci.is_visible_in_tree(): ci.visible = false
-for cl in get_tree().root.find_children("*", "CanvasLayer", true, false):
-    for ci2 in (cl as CanvasLayer).find_children("*", "CanvasItem", true, false):
-        var canvas_item := ci2 as CanvasItem
-        if canvas_item != null and canvas_item.is_visible_in_tree(): canvas_item.visible = false
-
-# b) recreate SDFGI for the frozen camera (cascade origins only recentre when the
-#    camera moves), then let it converge before the capture
-var env := (level.get_node("WorldEnvironment") as WorldEnvironment).environment
-env.sdfgi_enabled = false
-for i in 5: await RenderingServer.frame_post_draw
-env.sdfgi_enabled = true
-for i in 240: await RenderingServer.frame_post_draw
-
-# c) in _frozen_shoot(): poll the viewport image (WebGPU readback is frame-deferred;
-#    the paused tree makes the content stable across polls)
-var img: Image = null
-for attempt in 300:
-    img = get_viewport().get_texture().get_image()
-    if img != null and img.get_width() > 0: break
-    await RenderingServer.frame_post_draw
-```
-
-and in the demo's `project.godot`:
-
-```
-[rendering]
-gi/parity_debug=true
-gi/parity_light_frame=600
-```
-
-Run native with `-- --bench --bench-gi=0 --bench-giq=1 --bench-vsync=1
---bench-maxfps=60 --bench-warmup=8 --bench-frozen=8 --bench-quit=0
---bench-hold=30 --bench-bloom=0 --bench-upload=http://127.0.0.1:8424/` and web with
-`?bench=1&gi=0&giq=1&vsync=1&maxfps=60&warmup=8&frozen=8&hold=60&bloom=0&upload=...`
-(the upload target needs CORS headers; the bench POSTs base64 PNGs of the frozen
-frame). The web page has to stay open for `hold` seconds after the frozen spawn line
-for the `creation+600` snapshot to be taken.
+Consequence: the WebGPU `LightmapGI` fallback — whose entire justification was the
+WebGPU SDFGI divergence — is **removed**. The repro recipe for the A/B needs only the two
+project settings `rendering/gi/parity_debug=true` and
+`rendering/gi/parity_light_frame=600`.
 
 ## 5. Remaining divergences (next work items)
 
 These are documented in `docs/WEBGPU_GI_PIPELINE_AUDIT.md` with file:line evidence.
 
 **All SDFGI/VoxelGI rendering divergences are closed** (occlusion included, §4.3); the
-TPS demo is green (§4.6) and the demo-level `LightmapGI` fallback is gone. What remains
+real-scene validation is green (§4.6) and the WebGPU `LightmapGI` fallback is gone. What remains
 is one functional limitation and optional cleanups:
 
 1. **Runtime `VoxelGI.bake()` on WebGPU** cannot work until `mesh_get_surface()` gets
@@ -494,7 +435,7 @@ is one functional limitation and optional cleanups:
    (32 MB natively); a packed `rgba8` layout with two 4-bit values per channel plus a
    manual decode would halve it, at the cost of exact parity with native's nibble
    interpolation.
-4. **Non-GI residual on the TPS level** (outside the GI pipeline): the deterministic
+4. **Non-GI residual on the real-scene level** (outside the GI pipeline): the deterministic
    frozen-camera A/B (§4.6) leaves a small, localized emissive-strip/tonemap
    difference that is present with GI disabled too, so it does not affect GI parity.
 

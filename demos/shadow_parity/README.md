@@ -3,7 +3,7 @@
 Minimal, all-procedural scene for checking that **realtime shadow mapping** works
 the same on the HTML5/WebGPU build as natively. Built for the 2026-12-02 fix
 (multi-light positional shadow atlas clears + forced dual-paraboloid omni
-shadows), because the TPS demo level is too dark
+shadows), because a real game level is too dark
 to judge shadows by eye.
 
 Contents: a floor, a capsule "character", and one light of each type —

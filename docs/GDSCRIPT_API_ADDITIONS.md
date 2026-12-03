@@ -35,10 +35,9 @@ methods or properties**.
 
 The engine's dynamic-resolution governor (the `Viewport.dynamic_resolution_*` /
 `RenderingServer.viewport_*dynamic_resolution*` API and the
-`rendering/scaling_3d/dynamic_resolution/*` project settings) was **removed on 2026-12-03**.
-Dynamic resolution is now demo-side: the TPS demo implements an adaptive controller in
-GDScript (`main/main.gd::_process()`) that adjusts the normal 3D render scale — see
-[`docs/tps_adaptive_resolution.patch`](tps_adaptive_resolution.patch).
+`rendering/scaling_3d/dynamic_resolution/*` project settings) was **removed on 2026-12-03**
+(git history has it). There is no engine-side dynamic-resolution API: a project that wants
+it drives the normal 3D render scale (`Viewport.scaling_3d_scale`) itself.
 
 ### 1.1 Enum constants
 
@@ -62,7 +61,7 @@ vp.scaling_3d_scale = 0.59
 ```
 
 Dynamic resolution is not engine API: a project that wants it implements the controller
-(see the TPS demo's `main/main.gd`) and writes `scaling_3d_scale` itself.
+and writes `scaling_3d_scale` itself.
 
 Behaviour details and verification numbers:
 [`docs/MABA_UPSCALER.md`](MABA_UPSCALER.md).

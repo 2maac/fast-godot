@@ -4,8 +4,8 @@ Status: **2026-12-03 — first-class 3D scaling mode (added 2026-12-02), verifie
 natively (Metal) and on WebGPU (Chrome/Dawn); the two outputs are numerically
 identical, not bit-exact (74.8 dB PSNR at scale 0.59, 0.000 % of pixels differing
 by more than 2/255; 74.4 dB at scale 1.0). Only the upscaler is engine-side: the engine
-dynamic-resolution port was removed on 2026-12-03, and dynamic resolution is now a demo-side
-GDScript controller in the TPS project (see below).**
+dynamic-resolution port was removed on 2026-12-03 (see
+[Dynamic resolution](#dynamic-resolution-not-an-engine-feature) below).**
 
 A temporal super-resolution upscaler ported from
 [MABA Upscaler 3](https://github.com/MABA-Studios321/MABA-Upscaler-3)
@@ -50,8 +50,8 @@ Not ported, on purpose:
 * the **spatial EASU/RCAS upscaler**. EASU is FSR 1.0-derived and this engine already ships
   real FSR 1.
 * the upstream addon's *dynamic-resolution controller and its GDScript UI plumbing*: the
-  engine port was removed on 2026-12-03, and the demo that wants dynamic resolution ships the
-  controller in GDScript (see [Dynamic resolution](#dynamic-resolution-demo-side) below).
+  engine port was removed on 2026-12-03 (see
+  [Dynamic resolution](#dynamic-resolution-not-an-engine-feature) below).
 * the **Colour-adjust/glow/DoF/auto-exposure workarounds**. The addon had to reimplement
   tonemapping because it displays its own texture; an engine mode runs before the normal
   tonemapper, so glow, DoF, colour adjustments and auto-exposure keep working unchanged.
@@ -103,38 +103,22 @@ With the default `rendering/scaling_3d/fsr_sharpness = 0.2` the sharpen is **0.0
 reference project's measured default (their UI 0.5 × 0.12). Raising sharpness to 1.0 gives
 0.3, the top of the useful range.
 
-### Dynamic resolution (demo-side, not an engine feature)
+### Dynamic resolution (not an engine feature)
 
-The engine no longer ships the MABA dynamic-resolution controller: the
-`Viewport.dynamic_resolution_*` / `RenderingServer.viewport_*dynamic_resolution*` API, the
+Dynamic resolution is **not** an engine feature. The engine's MABA dynamic-resolution
+controller — the `Viewport.dynamic_resolution_*` /
+`RenderingServer.viewport_*dynamic_resolution*` API, the
 `rendering/scaling_3d/dynamic_resolution/*` project settings and the C++ controller (a port of
-`MabaUpdateDynamic()` from the reference `src/maba_upscaler.h`) were removed on 2026-12-03. The
-MABA 3 temporal upscaler itself is unchanged.
+`MabaUpdateDynamic()` from the reference `src/maba_upscaler.h`) — was removed on 2026-12-03
+(git history has it). The MABA 3 temporal upscaler itself is unchanged.
 
-Dynamic resolution is now implemented by the project that wants it. The TPS demo does it in
-`main/main.gd::_process()` (patch [`tps_adaptive_resolution.patch`](tps_adaptive_resolution.patch)):
+A project that wants adaptive resolution implements the controller itself and only writes the
+normal 3D render scale (`Viewport.scaling_3d_scale`) — the scale this upscaler consumes — so it
+works with any Resolution Scale Filter.
 
-* it only writes the normal 3D render scale (`Viewport.scaling_3d_scale`) — the scale this
-  upscaler consumes — so it works with any Resolution Scale Filter;
-* same controller idea as the reference: the 0.35..1.00 ladder in 1 % rungs, Balanced start
-  (0.59) clamped into the configured min/max, EMA-smoothed frame time, 20 sustained over-budget
-  frames → one rung down, stepped up-probes with revert + exponential back-off;
-* the target is the display's VSync interval from the now-accurate
-  `DisplayServer.screen_get_refresh_rate()` — native platforms query the display, and the web
-  display server reports the requestAnimationFrame cadence measured at startup (60 Hz fallback);
-* the GDScript controller has no GPU-time input: it compares the presented frame interval
-  against the target, uses a VSync tolerance so pacing jitter cannot walk the scale down, probes
-  in fixed small steps while locked to VSync, and uses the pixel-scaled headroom prediction when
-  the interval shows real slack;
-* the demo's Settings rows own it (`video/adaptive_resolution`, `..._min_scale`, `..._max_scale`,
-  `..._target_fps`, `..._debug`); the Resolution Scale presets are greyed out while it runs, the
-  debug overlay shows the live scale, and the bench logs `[AR]` lines and `dscale=`.
-
-**Verified (TPS demo, native M5 + headless Chrome/WebGPU, 2026-12-03):** the controller seeds at
-0.59, follows the measured target (native `6.06ms`, web `16.67ms`), traverses the ladder (native
-reached 1.00 at 1280x720 with a 165 Hz target; the web run adapted 0.57→0.64 over 10 s while holding
-60 fps) and disables cleanly (scale left at the Settings preset). Bench:
-`--bench --bench-dr=1 --bench-drmin=0.35` (web: `?bench=1&phases=0.375:6&dr=1&drmin=0.35`).
+Engine-side support that remains: the display refresh rate is reported accurately by
+`DisplayServer.screen_get_refresh_rate()` — native platforms query the display, and the web
+display server reports the requestAnimationFrame cadence measured at startup (60 Hz fallback).
 
 ### History reset
 
@@ -169,7 +153,7 @@ controller** (the upscaler itself does not consume it):
 
 | file | what |
 |---|---|
-| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals); `DisplayServerWeb::screen_get_refresh_rate()` returns it — the TPS demo's GDScript adaptive controller uses this |
+| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals); `DisplayServerWeb::screen_get_refresh_rate()` returns it |
 | `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
 | `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through exposing the driver's measured GPU time. The renderer no longer reads it (the controller that consumed it was removed 2026-12-03), so it is diagnostic-only today |
 
@@ -214,11 +198,10 @@ Temporal stability on this chart (consecutive static frames): MABA 27.8 dB vs FS
 into every shown pixel, so thin high-contrast edges shimmer slightly more than FSR 2's
 fully accumulated history. On normal content the reference measured ~46 dB.
 
-### Real level (TPS demo)
+### Real level
 
-The TPS demo (its own bench autoload, 1920×1080 viewport, 0.375 render scale, 1280×720
-window, shadows on, vsync off, Apple M5) measures MABA 3 through the engine setting
-directly:
+A full third-person level (1920×1080 viewport, 0.375 render scale, 1280×720 window,
+shadows on, vsync off, Apple M5) measures MABA 3 through the engine setting directly:
 
 | scale filter | fps (uncapped) | mean frame |
 |---|---:|---:|
@@ -226,10 +209,9 @@ directly:
 | **MABA 3 (filter 6)** | **114.8** | **8.71 ms** |
 
 So the two added output-resolution passes cost ~1.3 ms/frame on the real level at this
-scale — well inside the 16.6 ms VSync budget, and it is selectable from the demo's
-**Settings → Resolution Scale Filter → "MABA 3 (Temporal)"** entry
-(`docs/tps_maba3_settings.patch`). Run it natively with
-`-- --bench --bench-phases=0.375:6` or on the site with `?bench=1&phases=0.375:6`.
+scale — well inside the 16.6 ms VSync budget, and it is selectable through the engine
+setting `Viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_MABA` (Resolution Scale
+Filter mode 6).
 
 ### Runtime
 
@@ -249,7 +231,7 @@ cd demos/maba_parity
 ./run_native.sh mode=0 scale=1.0  phase=static settle=120 tag=ref   # 1x reference
 ./run_native.sh mode=0 scale=1.0  phase=static settle=120 tag=ssaa res=2560x1440  # SSAA reference
 
-# web: export the demo with the Fast Godot editor, then
+# web: export the parity scene with the Fast Godot editor, then
 python3 /tmp/fg-verify/serve_coop.py demos/maba_parity/exports/web 8398
 NODE=/Users/orangetek/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node
 $NODE /tmp/fg-verify/cdp.mjs \

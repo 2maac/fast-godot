@@ -4,7 +4,8 @@ This repository holds **our changes to Godot as a patch stack**, not an engine
 copy: ordered patches in `patches/`, applied to upstream Godot master at the
 commit pinned in `patches/upstream.lock`. The shipped web backend is
 **Forward+ on WebGPU only**; editor and native builds keep Godot's normal
-renderers.
+renderers. The stack is **engine-side only** — game/demo-side changes are not
+tracked here.
 
 **This README is the single current-state document.** If this file and the
 machine disagree, the machine wins: re-run the [verification](#verification)
@@ -23,7 +24,7 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
 | editor | `4.8.rc.custom_build.7c97c2977` — built 2026-12-03 14:21, staged/installed 14:24 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
 | web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI) |
-| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — TPS demo **threads=yes, unbaked** Forward+ export, re-exported 2026-12-03 14:30 |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=yes, unbaked** Forward+ export, re-exported 2026-12-03 14:30 |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
@@ -35,15 +36,17 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   `RenderForwardClustered` and no `SceneForwardMobileShaderRD`.
 - **HTML5 exports never bake shaders.** `EditorExportPlatformWeb::get_shader_baker_driver()`
   returns an empty string, so the shader-baker feature is omitted for web and
-  shaders compile/translate at runtime on first load (TPS PCK ≈ 597 MB unbaked).
+  shaders compile/translate at runtime on first load (published PCK ≈ 597 MB unbaked).
 - **MABA 3 temporal upscaler** is a first-class scaling mode: `Viewport.SCALING_3D_MODE_MABA`
   = 6 (`SCALING_3D_MODE_MAX` = 7), native + WebGPU. Contract/constants/verification
   numbers: [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md); A/B scene:
   [`demos/maba_parity/`](demos/maba_parity/README.md).
 - **Engine dynamic resolution is not an engine API.** The port was removed
-  2026-12-03; the TPS demo implements adaptive resolution in GDScript
-  (`docs/tps_adaptive_resolution.patch`) and only writes `Viewport.scaling_3d_scale`.
-  The accurate display refresh-rate detection is kept
+  2026-12-03 (git history has it): there is no `Viewport.dynamic_resolution_*` /
+  `RenderingServer.viewport_*dynamic_resolution*` surface and no
+  `rendering/scaling_3d/dynamic_resolution/*` project settings. Dynamic resolution is
+  project-side and only needs the normal `Viewport.scaling_3d_scale`, which the MABA 3
+  mode consumes. The accurate display refresh-rate detection is kept
   (`DisplayServer.screen_get_refresh_rate()`; on web it is measured from the rAF
   cadence in one-second windows by `platform/web/js/engine/engine.js`).
 - **SDFGI and VoxelGI run on WebGPU with full parity**: SDF production is
@@ -126,8 +129,8 @@ web shader-bake options/flags exist any more):
 
 ```sh
 GRIT_JOBS=6 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
-  --path ~/Downloads/tps-demo-4.5-90f2e38 \
-  --export-release "HTML5 Fast" ~/site/index.html
+  --path /path/to/project \
+  --export-release "HTML5 Fast" /path/to/site/index.html
 ```
 
 Build/export discipline:
@@ -163,11 +166,10 @@ strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCAL
 python3 /tmp/fg-verify/serve_coop.py ~/site 8325 &
 NODE=${NODE:-/Users/orangetek/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node}
 $NODE /tmp/fg-verify/cdp.mjs \
-  --url 'http://127.0.0.1:8325/index.html?bench=1&phases=0.375:6&dr=1&drmin=0.35' \
+  --url 'http://127.0.0.1:8325/index.html' \
   --tag web-check --timeout 300 --quiet-console
 # expect: Godot Engine v4.8.rc.custom_build.7c97c2977, "WebGPU 1.0 - Forward+",
-# [AR] controller targeting the measured refresh, 60 fps, 0 GPUValidationError /
-# "SPIR-V to WGSL failed" / script errors.
+# 60 fps, 0 GPUValidationError / "SPIR-V to WGSL failed" / script errors.
 ```
 
 Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
@@ -189,7 +191,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
   point at the build record.
 - The published site is exported straight to `~/site`; browsers cache
   `index.wasm`/`index.pck`, so hard-reload or use a fresh profile before judging
-  a new export. Demo graphics settings persist in the browser's `user://` config.
+  a new export. Graphics settings persist in the browser's `user://` config.
 - Debug project settings that still exist: `rendering/webgpu/debug_frames`
   (per-frame ring/pass counters), `rendering/webgpu/hitch_log_ms`,
   `rendering/gi/parity_debug`; `rendering/webgpu/disable_batching` was removed
@@ -205,7 +207,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | reference contracts (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`), TPS demo-side patches (`tps_*.patch`) and feature screenshots |
+| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`) and engine feature screenshots |
 | `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
@@ -214,4 +216,4 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
 
-TPS demo-side changes are kept as [`docs/tps_*.patch`](docs/tps_adaptive_resolution.patch) with their reference screenshots. Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.
+Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.
