@@ -1857,7 +1857,7 @@ index 57618f2eeb1..469504cc7ed 100644
  		</constant>
  		<constant name="MSAA_DISABLED" value="0" enum="MSAA">
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
-index 2fb7e6c4ca8..19d9aca2700 100644
+index 2fb7e6c4ca8..22fbff59f6b 100644
 --- a/editor/editor_node.cpp
 +++ b/editor/editor_node.cpp
 @@ -195,6 +195,7 @@
@@ -1899,7 +1899,17 @@ index 2fb7e6c4ca8..19d9aca2700 100644
  						err = platform->export_project(export_preset, export_defer.debug, export_path);
  					}
  				}
-@@ -9757,6 +9768,10 @@ EditorNode::EditorNode() {
+@@ -6204,7 +6215,8 @@ String EditorNode::_get_system_info() const {
+ 	}
+ 	const String distribution_version = OS::get_singleton()->get_version_alias();
+ 
+-	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG);
++	// Fast Godot: our patch revision first, the upstream base it is applied to after.
++	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG) + " " + GODOT_VERSION_FG_TAG;
+ 	if (String(GODOT_VERSION_BUILD) != "official") {
+ 		String hash = String(GODOT_VERSION_HASH);
+ 		hash = hash.is_empty() ? String("unknown") : vformat("(%s)", hash.left(9));
+@@ -9757,6 +9769,10 @@ EditorNode::EditorNode() {
  	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_metal);
  #endif
  
@@ -3859,7 +3869,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..77cf8a3055a 100644
+index a1352e6d670..a1f70ae1b68 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -3878,10 +3888,34 @@ index a1352e6d670..77cf8a3055a 100644
  #include "core/os/time.h"
  #include "core/profiling/profiling.h"
  #include "core/register_core_types.h"
-@@ -325,6 +327,31 @@ static String get_full_version_string() {
- 	return String(GODOT_VERSION_FULL_BUILD) + hash;
+@@ -318,11 +320,50 @@ static String unescape_cmdline(const String &p_str) {
  }
  
+ static String get_full_version_string() {
+-	String hash = String(GODOT_VERSION_HASH);
+-	if (!hash.is_empty()) {
+-		hash = "." + hash.left(9);
++	// Fast Godot: the engine identity is our patch-stack revision (GODOT_VERSION_FG_PATCH),
++	// not the upstream commit the stack is applied to; the banner prints that base
++	// commit separately.
++	return String(GODOT_VERSION_FULL_BUILD) + " " GODOT_VERSION_FG_TAG;
++}
++
++// "base 7c97c2977, 2026-11-26 23:52:05 UTC": the upstream commit the patch stack is
++// applied to. Timestamp 0 means the build did not know its revision (e.g. a Grit
++// profile tree with only the hash pinned).
++static String get_version_base_string() {
++	String hash = String(GODOT_VERSION_HASH).left(9);
++	if (hash.is_empty()) {
++		return "base unknown";
++	}
++	String base = "base " + hash;
++	if (GODOT_VERSION_TIMESTAMP > 0) {
++		base += ", " + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC";
++	}
++	return base;
++}
++
 +// A rendering method is only runnable in a build that compiled its renderer.
 +static bool is_rendering_method_available(const String &p_method, const String &p_renderer_hints) {
 +	return p_method == "dummy" || p_renderer_hints.split(",").has(p_method);
@@ -3902,15 +3936,38 @@ index a1352e6d670..77cf8a3055a 100644
 +			OS::get_singleton()->print(", ");
 +		}
 +		OS::get_singleton()->print("'%s'", rendering_method_hints[i].utf8().get_data());
-+	}
+ 	}
+-	return String(GODOT_VERSION_FULL_BUILD) + hash;
 +
 +	OS::get_singleton()->print(".\n");
-+}
-+
+ }
+ 
  #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
- static Vector<String> get_files_with_extension(const String &p_root, const String &p_extension) {
- 	Vector<String> paths;
-@@ -592,7 +619,7 @@ void Main::print_help(const char *p_binary) {
+@@ -382,19 +423,11 @@ void finalize_theme_db() {
+ #endif
+ 
+ void Main::print_header(bool p_rich) {
+-	if (GODOT_VERSION_TIMESTAMP > 0) {
+-		// Version timestamp available.
+-		if (p_rich) {
+-			Engine::get_singleton()->print_header_rich("\u001b[38;5;39m" + String(GODOT_VERSION_NAME) + "\u001b[0m v" + get_full_version_string() + " (" + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC) - \u001b[4m" + String(GODOT_VERSION_WEBSITE));
+-		} else {
+-			Engine::get_singleton()->print_header(String(GODOT_VERSION_NAME) + " v" + get_full_version_string() + " (" + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC) - " + String(GODOT_VERSION_WEBSITE));
+-		}
++	const String base = get_version_base_string();
++	if (p_rich) {
++		Engine::get_singleton()->print_header_rich("\u001b[38;5;39m" + String(GODOT_VERSION_NAME) + "\u001b[0m v" + get_full_version_string() + " (" + base + ") - \u001b[4m" + String(GODOT_VERSION_WEBSITE));
+ 	} else {
+-		if (p_rich) {
+-			Engine::get_singleton()->print_header_rich("\u001b[38;5;39m" + String(GODOT_VERSION_NAME) + "\u001b[0m v" + get_full_version_string() + " - \u001b[4m" + String(GODOT_VERSION_WEBSITE));
+-		} else {
+-			Engine::get_singleton()->print_header(String(GODOT_VERSION_NAME) + " v" + get_full_version_string() + " - " + String(GODOT_VERSION_WEBSITE));
+-		}
++		Engine::get_singleton()->print_header(String(GODOT_VERSION_NAME) + " v" + get_full_version_string() + " (" + base + ") - " + String(GODOT_VERSION_WEBSITE));
+ 	}
+ }
+ 
+@@ -592,7 +625,7 @@ void Main::print_help(const char *p_binary) {
  #endif // XR_DISABLED
  	print_help_option("--wid <window_id>", "Request parented to window.\n");
  	print_help_option("--accessibility <mode>", "Select accessibility mode ['auto' (when screen reader is running, default), 'always', 'disabled'].\n");
@@ -3919,7 +3976,7 @@ index a1352e6d670..77cf8a3055a 100644
  
  	print_help_title("Debug options");
  #ifdef DEBUG_ENABLED
-@@ -992,6 +1019,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -992,6 +1025,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  
  	CoreGlobals::print_ready = true;
  
@@ -3934,7 +3991,7 @@ index a1352e6d670..77cf8a3055a 100644
  #if !defined(OVERRIDE_PATH_ENABLED) && !defined(TOOLS_ENABLED)
  	String old_cwd = OS::get_singleton()->get_cwd();
  #if defined(MACOS_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
-@@ -1183,6 +1218,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -1183,6 +1224,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		} else if (arg == "-v" || arg == "--verbose") { // verbose output
  
  			OS::get_singleton()->_verbose_stdout = true;
@@ -3944,7 +4001,7 @@ index a1352e6d670..77cf8a3055a 100644
  		} else if (arg == "-q" || arg == "--quiet") { // quieter output
  
  			quiet_stdout = true;
-@@ -2393,6 +2431,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2393,6 +2437,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -3952,7 +4009,7 @@ index a1352e6d670..77cf8a3055a 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2519,33 +2558,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2564,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	}
  #endif
  
@@ -3991,7 +4048,7 @@ index a1352e6d670..77cf8a3055a 100644
  	if (!rendering_driver.is_empty()) {
  		// As the rendering drivers available may depend on the display driver and renderer
  		// selected, we can't do an exhaustive check here, but we can look through all
-@@ -2617,6 +2638,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2617,6 +2644,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -4001,7 +4058,7 @@ index a1352e6d670..77cf8a3055a 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,14 +2683,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,14 +2689,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
@@ -4056,7 +4113,7 @@ index a1352e6d670..77cf8a3055a 100644
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
  			rendering_driver = "dummy";
-@@ -4020,7 +4083,7 @@ void Main::setup_boot_logo() {
+@@ -4020,7 +4089,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -4065,7 +4122,7 @@ index a1352e6d670..77cf8a3055a 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +5032,27 @@ bool Main::iteration() {
+@@ -4969,6 +5038,27 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -4093,7 +4150,7 @@ index a1352e6d670..77cf8a3055a 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5181,7 @@ bool Main::iteration() {
+@@ -5097,6 +5187,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -4101,7 +4158,7 @@ index a1352e6d670..77cf8a3055a 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5204,11 @@ bool Main::iteration() {
+@@ -5119,8 +5210,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -4113,7 +4170,7 @@ index a1352e6d670..77cf8a3055a 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5234,12 @@ bool Main::iteration() {
+@@ -5146,6 +5240,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -4126,7 +4183,7 @@ index a1352e6d670..77cf8a3055a 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5254,40 @@ bool Main::iteration() {
+@@ -5160,6 +5260,40 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();

@@ -1,6 +1,7 @@
 .metadata_never_index
 GODOT_README.md
 NOTICE.md
+core/version.h
 doc/classes/SoftBody3D.xml
 modules/ALLOWED
 modules/gdscript/gdscript.h
@@ -19,6 +20,8 @@ platform/macos/export/export_plugin_fast.cpp
 platform/macos/export/export_plugin_fast.h
 editor/export/editor_export_platform.cpp
 editor/export/editor_export_platform_pc.h
+editor/editor_log.cpp
+editor/gui/editor_version_button.cpp
 platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml
 platform/linuxbsd/export/export_plugin.cpp
 platform/linuxbsd/export/export_plugin.h
