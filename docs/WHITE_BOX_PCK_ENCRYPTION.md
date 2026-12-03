@@ -19,7 +19,7 @@ vector. **Verified 2026-12-03** on this port: a `tests=yes` editor build passes 
 and two encrypted exports built from this stack — HTML5 Fast (`threads=no`) and macOS
 Fast — each boot with a **V2 pack**, 0 plaintext resource paths, 0 occurrences of the
 pack key in the shipped files, an O(1) encrypted-file open, and a whole 256 MiB
-encrypted asset read back correctly (native ≈672 MiB/s through the worker pool, web
+encrypted asset read back correctly (native ≈685 MiB/s through the worker pool, web
 ≈111 MiB/s synchronously). Numbers and recipes:
 [Tests and verification](#9-tests-and-verification).
 
@@ -584,17 +584,17 @@ natively and in headless Chrome/WebGPU. Recorded results:
   268,435,456 B payload (header + 64 KiB-chunk tags = 0.024 % overhead, plus padding
   of a non-block-aligned last chunk);
 * **native export** (macOS Fast, encrypted directory and files): pck 268,581,404 B,
-  10 `GDE2GMAC` bodies, 0 `res://` strings, pack key 0 occurrences in both the template
+  9 `GDE2GMAC` bodies, 0 `res://` strings, pack key 0 occurrences in both the template
   binary and the pck; boot:
-  `BIG-PART open_us=28 read64k_us=452`, `BIG-FULL open_us=22 read_us=381423`
-  (268,435,456 B ≈672 MiB/s through the native worker pool), and a seeked
-  4,194,309 B read in 7,783 us;
+  `BIG-PART open_us=140 read64k_us=537`, `BIG-FULL open_us=23 read_us=373706`
+  (268,435,456 B ≈685 MiB/s through the native worker pool), and a seeked
+  4,194,309 B read in 7,315 us;
 * **web export** (HTML5 Fast, `threads=no`, same project and preset): pck
-  268,581,404 B, `index.wasm` 50,614,583 B, same pack/key checks pass; headless
+  268,581,404 B, `index.wasm` 50,614,585 B, same pack/key checks pass; headless
   Chrome/WebGPU boot prints `WebGPU 1.0 - Forward+` and
-  `BIG-PART open_us=80 read64k_us=655`, `BIG-FULL open_us=20 read_us=2313545`
+  `BIG-PART open_us=65 read64k_us=615`, `BIG-FULL open_us=20 read_us=2301435`
   (268,435,456 B ≈111 MiB/s, synchronous chunk windows because the template has no
-  threads), seeked 4,194,309 B read 35,530 us; no pack, authentication or script
+  threads), seeked 4,194,309 B read 35,560 us; no pack, authentication or script
   errors (only the usual unbaked-WGSL compile warnings).
 
 The numbers above come from a build of the same tree the stack commit with this
@@ -701,7 +701,7 @@ PY
 #    fail with ERR_FILE_CORRUPT, not return garbage, while unrelated files still read
 ```
 
-Steps 1-4 and 6 were run 2026-12-03 for both presets on a V2 pack (10 `GDE2GMAC`
+Steps 1-4 and 6 were run 2026-12-03 for both presets on a V2 pack (9 `GDE2GMAC`
 bodies, 0 `res://`, 0 key occurrences, clean boots with the timing lines quoted above).
 Step 5 was not re-run at export level in this pass: it is covered by the
 `EditorExportPreset` unit regression test and should be repeated in the export dialog

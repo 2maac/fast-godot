@@ -16,16 +16,17 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 | item | value |
 |---|---|
-| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `7558f0afd73` (own `[<stack commit>]` version identity; docs commits may sit on top) |
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `276a00c416d` (own `[<stack commit>]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
 | patch stack | 8 patches, `patches/0001…0099`; **1,818 changed files** in the pinned tree, covered by the **1,824-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-03 18:14**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| round-trip | **re-verified 2026-12-03 19:08 at `276a00c416d`**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build [7558f0afd73]` — built 2026-12-03 18:17 from the committed stack (repeated-export fix + ported encryption tests), staged/installed 18:18 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, staged classes=1110. **The 2026-12-03 V2 authenticated-streaming PCK port postdates this build**: its export/packing code still writes the old MD5 (V1) pack format, so rebuild the editor and re-export both the template and the pack before testing V2 |
-| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The TPS demo's `exports/web_fast.zip` is the current exported artifact (rebuilt 2026-12-03 17:36, carries `12a5eba844c`; its next export stamps the current stack commit) |
-| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 from this stack with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record) |
-| hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
+| editor | `4.8.rc.custom_build [276a00c416d]` — built 2026-12-03 19:05 from the committed V2 stack, staged/installed 19:06 into `out/editor-staging/Fast_Godot_4.8.app`, `out/editor-staging/Fast_Godot_4.8-macos.zip` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, zip integrity verified; the raw, staged and installed binaries all report the identity |
+| PCK encryption | **V2 authenticated streaming** (implemented in this stack, native + web Fast templates): `GDE2` header + 16-byte `GDE2GMAC` signature, 64 KiB CFB chunks with one keyed GMAC tag per chunk, O(1) open, on-demand chunk decode with a one-chunk cache, reads ≥1 MiB decoded as parallel worker-pool windows (`GRIT_DECODE_THREADS=1..8`; synchronous on `threads=no` web), encrypted pack directory verified eagerly at load, `FileAccessPack` propagates short reads/`ERR_FILE_CORRUPT`. Verified 2026-12-03: `tests=yes` 13 cases / 492 assertions; encrypted 256 MiB-asset HTML5 Fast (`threads=no`) and macOS Fast exports boot (web in headless Chrome/WebGPU) with 9 `GDE2GMAC` bodies, 0 `res://` strings, 0 pack-key occurrences, O(1) open, whole-256-MiB reads at ~685 MiB/s native / ~111 MiB/s web, 0 console errors; bench 256 MiB 0.263-0.286 s at 8 tasks vs 1.363-1.382 s at `GRIT_DECODE_THREADS=1`. **V1/MD5 packs are refused — re-export templates and packs together.** Details: [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) |
+| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The V2 verification project's templates were built by this editor (19:06/19:08); the TPS demo's `exports/web_fast.zip` is the last *published-artifact* template (rebuilt 2026-12-03 17:36, carries `12a5eba844c`) and predates V2: its next export stamps the current stack commit and writes the V2 format, so its pack must be regenerated with it |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record). Not re-exported for V2: republishing needs a fresh export (a V2 template refuses the old V1 pack) |
+| hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (**updated 2026-12-03 19:09**, the V2 record is at the top; it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
 
@@ -252,10 +253,10 @@ STAGE_EDITOR=0 bash /tmp/godot48-tests/tools/build-editor.sh -Engine /tmp/godot4
 
 The V2 export checks were run 2026-12-03 for both an HTML5 Fast (`threads=no`) and a
 macOS Fast preset with encryption on: 0 plaintext `res://` strings and 0 pack-key
-occurrences in the shipped files, 10 `GDE2GMAC` bodies in the 268,581,404 B pck, and
+occurrences in the shipped files, 9 `GDE2GMAC` bodies in the 268,581,404 B pck, and
 clean boots of both exports with an O(1) encrypted-file open and a 256 MiB encrypted
-asset read back correctly (native ≈672 MiB/s on the worker pool; web ≈111 MiB/s
-synchronously). The recipe and recorded numbers are in
+asset read back correctly (native ≈685 MiB/s on the worker pool; web ≈111 MiB/s
+synchronously, 0 console errors). The recipe and recorded numbers are in
 [`docs/WHITE_BOX_PCK_ENCRYPTION.md` §9](docs/WHITE_BOX_PCK_ENCRYPTION.md#9-tests-and-verification).
 
 Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
