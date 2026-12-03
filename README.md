@@ -67,7 +67,9 @@ Then build the editor / web template as usual (see `docs/PATCH_STACK.md`).
 - Do not modify upstream `ResourceLoader::_run_load_task()`.
 - Built editors are staged to `out/editor-staging/Fast_Godot_4.8.app`.
 - HTML5 exports are written straight to the Godot Web Server site folder
-  (`~/Library/Application Support/Godot/app_userdata/Godot Web Server/site/`).
+  (`~/site`, the Web Server app's configured `root_dir`, served as
+  `godotexamples.com`; the old `…/app_userdata/Godot Web Server/site/` copy
+  stopped being served on 2026-11-30).
 - Patch order matters; keep the numbering when adding a patch.
 
 ## Branch
@@ -97,7 +99,7 @@ history worktree is kept as a detached checkout).
 
 | doc | what it is |
 |---|---|
-| [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) | **primary handoff** — current state (2026-12-02), build/export flow, verification recipe, open work |
+| [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) | **primary handoff** — current state (2026-12-03), build/export flow, verification recipe, open work |
 | [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) | what every patch layer contains and how to apply/regenerate |
 | [`docs/GI_PARITY.md`](docs/GI_PARITY.md) | SDFGI/VoxelGI parity contract + internal-buffer A/B harness |
 | [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) | SDFGI/VoxelGI pipeline audit notes |

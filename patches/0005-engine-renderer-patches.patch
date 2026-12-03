@@ -1842,7 +1842,7 @@ index 297077ddc86..31f500161cb 100644
  		<member name="rendering/scaling_3d/mode.ios" type="int" setter="" getter="">
  			iOS override for [member rendering/scaling_3d/mode]. This allows selecting the MetalFX spatial and MetalFX temporal scaling modes, which are exclusive to platforms where the Metal rendering driver is used.
 diff --git a/doc/classes/RenderingServer.xml b/doc/classes/RenderingServer.xml
-index f373a64a7a3..f0b6524aaec 100644
+index f373a64a7a3..a1593c19f9b 100644
 --- a/doc/classes/RenderingServer.xml
 +++ b/doc/classes/RenderingServer.xml
 @@ -4200,6 +4200,13 @@
@@ -1885,7 +1885,7 @@ index f373a64a7a3..f0b6524aaec 100644
 +			<param index="0" name="viewport" type="RID" />
 +			<param index="1" name="target_fps" type="int" />
 +			<description>
-+				Sets the frame rate the dynamic-resolution controller holds for the viewport. [code]0[/code] and [code]1[/code] select the upstream MABA 60 FPS default. Changing it keeps the current rung and resets the controller counters. See [method viewport_set_dynamic_resolution_enabled].
++				Sets the frame rate the dynamic-resolution controller holds for the viewport. [code]0[/code] and [code]1[/code] target the display's VSync interval (60 FPS only when the platform cannot report a refresh rate). Changing it keeps the current rung and resets the controller counters. See [method viewport_set_dynamic_resolution_enabled].
 +			</description>
 +		</method>
  		<method name="viewport_set_environment_mode">
@@ -1913,7 +1913,7 @@ index f373a64a7a3..f0b6524aaec 100644
  		</constant>
  		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">
 diff --git a/doc/classes/Viewport.xml b/doc/classes/Viewport.xml
-index 57618f2eeb1..a5884a4d041 100644
+index 57618f2eeb1..86faf23d052 100644
 --- a/doc/classes/Viewport.xml
 +++ b/doc/classes/Viewport.xml
 @@ -66,6 +66,12 @@
@@ -1959,7 +1959,7 @@ index 57618f2eeb1..a5884a4d041 100644
  		</member>
  		<member name="scaling_3d_scale" type="float" setter="set_scaling_3d_scale" getter="get_scaling_3d_scale" default="1.0">
 -			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
-+			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. When [member dynamic_resolution_enabled] is [code]true[/code] this value is ignored: the governor always starts at [member dynamic_resolution_max_scale] and only scales down, and the effective scale can be read with [method get_dynamic_resolution_scale]. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
++			Scales the 3D render buffer based on the viewport size uses an image filter specified in [member ProjectSettings.rendering/scaling_3d/mode] to scale the output image to the full viewport size. When [member dynamic_resolution_enabled] is [code]true[/code] this value is ignored: the controller starts at the Balanced rung ([code]0.59[/code]) and adapts within [member dynamic_resolution_min_scale] and [member dynamic_resolution_max_scale], and the effective scale can be read with [method get_dynamic_resolution_scale]. Values lower than [code]1.0[/code] can be used to speed up 3D rendering at the cost of quality (undersampling). Values greater than [code]1.0[/code] are only valid for bilinear mode and can be used to improve 3D rendering quality at a high performance cost (supersampling). See also [member ProjectSettings.rendering/anti_aliasing/quality/msaa_3d] for multi-sample antialiasing, which is significantly cheaper but only smooths the edges of polygons.
  			When using FSR upscaling, AMD recommends exposing the following values as preset options to users "Ultra Quality: 0.77", "Quality: 0.67", "Balanced: 0.59", "Performance: 0.5" instead of exposing the entire scale.
  			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/scale] project setting.
  		</member>
