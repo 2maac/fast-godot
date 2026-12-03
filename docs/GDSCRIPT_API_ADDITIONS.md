@@ -16,7 +16,7 @@ Everything else in the stack (Grit AOT compiler `0001`, the web/HTML5 Fast platf
 WebGPU driver `0004`, third-party sources `0006`, tools/fixtures/docs `0007`, the `0099` misc layer)
 adds **no** GDScript classes or methods — see [§3](#3-layers-with-no-gdscript-api).
 
-**Verified against:** `~/Applications/Fast_Godot_4.8.app` — `4.8.rc.custom_build [FG Patch 01]` —
+**Verified against:** `~/Applications/Fast_Godot_4.8.app` — `4.8.rc.custom_build [FG-dc59d608517]` —
 by dumping `ClassDB` from the shipping editor and by diffing every `ClassDB` registration site in the
 stack against the pinned upstream commit (commands in [§5](#5-how-this-list-was-produced)). The
 ClassDB dump is the source of the signatures below; the counts are exact for this build.
@@ -442,5 +442,5 @@ func _initialize() -> void:
     quit()
 ```
 
-Verified 2026-12-03 against the shipping editor (now `4.8.rc.custom_build [FG Patch 01]`); the later
+Verified 2026-12-03 against the shipping editor (`4.8.rc.custom_build [FG-dc59d608517]`); the later
 2026-12-03 GPU-time driver change adds no ClassDB surface, so this list is unchanged by it.
