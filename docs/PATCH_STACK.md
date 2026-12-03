@@ -12,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal, MABA-3 temporal-upscaler and WebGPU dynamic-resolution GPU-time work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 956,234 B, `0005` 6,149,584 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal, MABA-3 temporal-upscaler, the WebGPU dynamic-resolution GPU-time measurement and the upstream-faithful dynamic-resolution re-alignment are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 956,234 B, `0005` 6,130,262 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
 `4.8-rc1` (the history-only `4.7.2` was deleted 2026-12-03). The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
@@ -860,8 +860,37 @@ input active): 1280x720 light → holds **1.00**, **165.0 fps**; 1920x1080 → c
 controller climbs to **0.78 after 10 s** (GPU time ~5.9 ms vs 6.06 ms budget → little multi-rung
 headroom) at **165.0 fps**; 2560x1440 → calibration fast path to the **0.30** floor, holds at
 152.6 fps (output-bound), 0 GPU-validation errors. Web (headless Chrome 158, 60 Hz cap) then used the
-presented-interval fallback and held the cap with 0 GPU/SPIR-V errors (superseded by the GPU-time
-section below). Bundle: `0005` 6,149,063 -> **6,147,478 B**; all 8 patches round-trip byte-identically.
+presented-interval fallback and held the cap with 0 GPU/SPIR-V errors. (The engine wrapper described
+in this section — calibration/floor probe, display-refresh targeting, ceiling start — was later
+replaced by the faithful upstream wrapper; see the re-alignment section below, and the GPU-time
+section for the timing input.) Bundle: `0005` 6,149,063 -> **6,147,478 B**; all 8 patches round-trip
+byte-identically.
+
+## 2026-12-03: dynamic resolution re-aligned to the upstream MABA wrapper (supersedes the earlier wrapper)
+
+The engine governor was re-aligned from our engine-specific wrapper to the upstream MABA Upscaler 3
+reference (commit `2e4b7c4`): `MabaUpdateDynamic()` stays line-for-line, and the wrapper now follows
+the reference's integrations (`MabaSetMode`/`MabaSetScaleRange`/`MabaSetTargetFps`):
+the ladder is the upstream **0.35..1.00** ladder in 1 % rungs (`MabaRungPercent()`; floor rung -15,
+not our -20/0.30), Dynamic starts at the upstream **Balanced rung 10 (scale 0.59)** clamped into
+`[min_scale, max_scale]` (not at the ceiling), the target is an explicit **FPS budget defaulting to
+60** (`0`/`1` select 60; not the display-refresh/behavioural VSync target, not `Engine.max_fps`),
+and changing the target or range resets the controller counters exactly like the reference (the rung
+is kept). Our startup calibration/floor-probe and the 1.0-ceiling start were removed. The
+GPU-only timing input was kept (native timestamp queries; WebGPU driver queue-completion wall clock;
+presented-interval fallback when neither exists), so native and WebGPU run the same controller with
+the same decisions. The engine class-reference XML descriptions for the dynamic-resolution surface
+were rewritten to this contract (they previously described the downscale-only wrapper).
+
+Verified with the TPS demo (`--bench-dr=1 --bench-drmin=0.35`) on both backends: native Metal starts
+at rung 10/0.59 with target `16.67ms(60fps)` and GPU time 4-5 ms, then climbs 10→9 (first-frame
+hitch) → 25 (+16) → 41 (+16) → 51 (+10) to 1.00; WebGPU (Chrome 158/Dawn-Metal) starts identically
+and climbs 10→9→8 → 24 (+16) → 40 (+16) → 51 (+11) to 1.00 at 60 fps, with a measured GPU time of
+8-9 ms and 0 GPU-validation errors. The TPS demo was updated for the faithful contract (Dynamic Min
+Scale presets 0.35/0.50/0.70/1.00, 60 fps target display, no forced native preset).
+
+Bundle: `0005` 6,149,584 → **6,130,262 B**; 1,814 changed files / 1,818-path union / 0 uncovered;
+all 8 patches round-trip byte-identically from a pristine `7c97c29779` checkout.
 
 ## 2026-12-03: WebGPU dynamic resolution gets a real GPU-time source (native-like up-probes)
 

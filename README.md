@@ -42,17 +42,13 @@ the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
 3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
 since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
 (`rendering/scaling_3d/mode = 6`) on native **and** WebGPU, including its upstream
-**dynamic-resolution ("Auto") controller** as an engine-level `Viewport` governor that is a direct
-port of the upstream MABA Upscaler 3 controller — EMA-smoothed frame time, **one 1 % rung down per
-20 over-budget frames**, and **headroom-predicted step-up probes** (GPU frame time when the
-platform can measure it, presented interval otherwise) — starting at native 1.0 with the floor
-configurable down to 0.30; it
-targets an
-explicit FPS limit, the measured display refresh period (a native query, or the
-requestAnimationFrame cadence on web), or a behavioural VSync calibration when neither is
-available, and greys out the Resolution
-Scale preset while it is active — see
-[`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
+**dynamic-resolution ("Auto") controller** as an engine-level `Viewport` governor: a faithful port
+of the upstream MABA Upscaler 3 reference — the 0.35..1.00 ladder in 1 % rungs, Dynamic starting at
+the upstream Balanced rung (0.59), an explicit FPS target defaulting to 60, EMA-smoothed frame time,
+**one 1 % rung down per 20 over-budget frames** and **headroom-predicted step-up probes** (at most
+16 rungs), driven by the GPU-only frame time (native timestamp queries, or the WebGPU driver's
+queue-completion measurement) so both backends behave the same; the Resolution Scale preset is
+greyed out while it is active — see [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md).
 
 ## Quick start
 
