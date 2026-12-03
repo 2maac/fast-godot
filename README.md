@@ -23,7 +23,7 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
 | editor | `4.8.rc.custom_build [7558f0afd73]` — built 2026-12-03 18:17 from the committed stack (repeated-export fix + ported encryption tests), staged/installed 18:18 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, staged classes=1110 |
-| web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI; these stock zips predate the `[<stack commit>]` label). Exported Grit templates carry it: the TPS demo's `exports/web_fast.zip` was rebuilt 2026-12-03 17:36 with `12a5eba844c` |
+| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The TPS demo's `exports/web_fast.zip` is the current exported artifact (rebuilt 2026-12-03 17:36, carries `12a5eba844c`; its next export stamps the current stack commit) |
 | published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 from this stack with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
@@ -32,8 +32,8 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 - **Web = Forward+ on WebGPU only.** `platform/web/detect.py` defaults
   `forward_mobile_renderer=False` and rejects it; `main/main.cpp` exposes the
   single `rendering/renderer/rendering_method.web` option `webgpu(forward_plus)`.
-  There is no WebGL 2 / mobile web export. The staged template wasm contains
-  `RenderForwardClustered` and no `SceneForwardMobileShaderRD`.
+  There is no WebGL 2 / mobile web export. A built HTML5 Fast template's wasm
+  contains `RenderForwardClustered` and no `SceneForwardMobileShaderRD`.
 - **HTML5 exports never bake shaders.** `EditorExportPlatformWeb::get_shader_baker_driver()`
   returns an empty string, so the shader-baker feature is omitted for web and
   shaders compile/translate at runtime on first load (published PCK ≈ 597 MB unbaked).
@@ -129,16 +129,20 @@ Keep those flags when rebuilding by hand: a different set (adding `arch=arm64`,
 `tests=`, `angle=`, dropping `lto=none`...) changes the build signature and forces
 a full engine rebuild.
 
-Web templates — the flags `tools/grit_build.py` passes when it builds the staged
-zips (`threads=no` then `threads=yes`, toolchain Python + Emscripten 6.0.12):
+Web template builds — the flags `tools/grit_build.py` passes for an HTML5 Fast
+export, which compiles the template per project (`threads=no` unless the preset
+opts in, toolchain Python + Emscripten 6.0.12):
 
 ```sh
 platform=web target=template_release webgpu=yes opengl3=no optimize=speed \
   module_cffi_enabled=no forward_mobile_renderer=no
 ```
 
-HTML5 export (the editor builds the template from the export itself; none of the
-web shader-bake options/flags exist any more):
+There are no shared/stock export templates in this fork: every export — HTML5 and
+native alike — compiles a per-project template and the Fast platforms resolve only
+`<project>/exports/`. None of the web shader-bake options/flags exist any more.
+
+HTML5 export (the editor builds the template from the export itself):
 
 ```sh
 GRIT_JOBS=6 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
@@ -275,7 +279,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
 | `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`) |
-| `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
+| `out/editor-staging/` | staged editor, its zip and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
 
