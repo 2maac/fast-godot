@@ -225,7 +225,7 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (upstream MABA ladder 0.35..1.00, Balanced start rung, explicit FPS target, EMA frame time, 20-frame down step, headroom-predicted up-probes, `[DR]` debug) |
 | `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
 | `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through so the viewport can consume the driver's measured GPU time |
-| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: startup rAF-cadence measurement + `DisplayServerWeb::screen_get_refresh_rate()` |
+| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals) + `DisplayServerWeb::screen_get_refresh_rate()` |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 

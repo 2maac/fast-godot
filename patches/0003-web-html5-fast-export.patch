@@ -77,7 +77,7 @@ index 36aae28ee67..760c48adb4c 100644
      env.Append(LINKFLAGS=["-sINVOKE_RUN=0"])
  
 diff --git a/platform/web/display_server_web.cpp b/platform/web/display_server_web.cpp
-index 3a5a8c38784..c1d9309ff88 100644
+index 3a5a8c38784..a9b0c173dda 100644
 --- a/platform/web/display_server_web.cpp
 +++ b/platform/web/display_server_web.cpp
 @@ -42,6 +42,7 @@
@@ -199,15 +199,16 @@ index 3a5a8c38784..c1d9309ff88 100644
  }
  
  bool DisplayServerWeb::has_feature(DisplayServerEnums::Feature p_feature) const {
-@@ -1306,7 +1376,15 @@ float DisplayServerWeb::screen_get_refresh_rate(int p_screen) const {
+@@ -1306,7 +1376,16 @@ float DisplayServerWeb::screen_get_refresh_rate(int p_screen) const {
  	int screen_count = get_screen_count();
  	ERR_FAIL_INDEX_V(p_screen, screen_count, SCREEN_REFRESH_RATE_FALLBACK);
  
 -	return SCREEN_REFRESH_RATE_FALLBACK; // Web doesn't have much of a need for the screen refresh rate, and there's no native way to do so.
 +	// No web API reports the display refresh rate (WebGPU has no presentation-timing
 +	// surface either), so the shell measures the requestAnimationFrame cadence at
-+	// startup (platform/web/js/engine/engine.js). Returns 0 until that probe has a
-+	// value; the engine then keeps its behavioural VSync calibration for this query.
++	// startup (platform/web/js/engine/engine.js). Returns the engine-side fallback
++	// (-1.0) until that probe has a value; the engine then keeps its behavioural VSync
++	// calibration for this query.
 +	const int refresh_rate = godot_js_display_refresh_rate_get();
 +	if (refresh_rate > 0) {
 +		return (float)refresh_rate;
@@ -707,14 +708,14 @@ index d78f1e61fc4..b8cd0624e1a 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..2372f198012 100644
+index 592a97f9e90..6faddcca4f1 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
-@@ -11,6 +11,78 @@
+@@ -11,6 +11,107 @@
  const Engine = (function () {
  	const preloader = new Preloader();
  
-+	// Display refresh period probe for the engine's dynamic-resolution governor.
++	// Display refresh period measurement for the engine's dynamic-resolution governor.
 +	// Browsers expose no display refresh-rate API — WebGPU included: GPUAdapter,
 +	// GPUDevice and GPUCanvasContext have no presentation-timing surface — so the
 +	// requestAnimationFrame cadence is the only observable refresh signal. Measure it
@@ -722,64 +723,93 @@ index 592a97f9e90..2372f198012 100644
 +	// engine is not rendering yet) and publish it for
 +	// platform/web/js/libs/library_godot_display.js, which feeds
 +	// DisplayServerWeb::screen_get_refresh_rate().
++	//
++	// Method: one-second sampling windows. A window's output is the number of refresh
++	// intervals it spans divided by the time it actually took, so timestamp jitter
++	// cancels out. A coalesced frame shows up as a delta of two or more intervals; the
++	// window's base interval is taken as the median delta and each delta is divided by
++	// its nearest whole multiple, so a momentarily busy main thread does not bias the
++	// rate. The display cadence is the highest window output observed. This is a
++	// measurement from the actual timings — nothing is snapped to a table of known
++	// refresh rates.
 +	(function probeDisplayRefreshRate() {
 +		if (typeof requestAnimationFrame !== 'function') {
 +			return;
 +		}
-+		const samples = [];
-+		const MAX_SAMPLES = 24;
-+		const MAX_TICKS = 180;
-+		let ticks = 0;
++		const WINDOW_MS = 1000.0; // one-second sampling window
++		const MAX_GAP_MS = 250.0; // longer gap: the page was hidden/throttled
++		const MAX_WINDOWS = 6; // enough windows for the maximum to reject stalls
++		const MAX_TOTAL_MS = 8000.0; // never sample longer than this
++		// Sanity bounds only (not a list of known rates): a cadence outside this range
++		// is not a display refresh.
++		const MIN_RATE = 1.0;
++		const MAX_RATE = 1000.0;
++		let firstTimestamp = 0;
 +		let lastTimestamp = 0;
++		let windowStart = 0;
++		let windowFrames = 0;
++		let windowDeltas = [];
++		let windows = 0;
++		let bestMs = 0;
++		function median(list) {
++			const sorted = list.slice().sort(function (a, b) { return a - b; });
++			const mid = sorted.length >> 1;
++			return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
++		}
 +		function publish() {
-+			if (samples.length < 4) {
-+				return; // Hidden/throttled tab: the engine keeps its behavioural fallback.
++			if (bestMs > 0.0) {
++				globalThis['__fastGodotDisplayRefreshMs'] = bestMs;
 +			}
-+			samples.sort(function (a, b) { return a - b; });
-+			const mid = samples.length >> 1;
-+			const median = samples.length % 2 ? samples[mid] : (samples[mid - 1] + samples[mid]) * 0.5;
-+			const spread = samples[samples.length - 1] - samples[0];
-+			let refreshMs;
-+			if (spread <= Math.max(0.5, median * 0.1)) {
-+				// Tight cadence: every sampled frame ran at the refresh interval.
-+				refreshMs = median;
-+			} else {
-+				// rAF timestamps advance by one or more refresh intervals (frames can be
-+				// coalesced while the main thread is busy); the fastest cadence is the
-+				// refresh interval. Take the median of the lowest quartile so a single
-+				// anomalous fast timestamp cannot pin the estimate.
-+				const lowest = samples.slice(0, Math.max(3, Math.ceil(samples.length * 0.25)));
-+				refreshMs = lowest[Math.floor(lowest.length / 2)];
-+			}
-+			// Under VSync, rAF timestamps are integer multiples of the refresh interval.
-+			// Corroborate the estimate against the samples so a non-VSync-paced cadence
-+			// (e.g. an uncapped rAF) does not masquerade as a very high refresh rate; on
-+			// failure the engine keeps its behavioural VSync calibration.
-+			let multiples = 0;
-+			for (const delta of samples) {
-+				const k = Math.round(delta / refreshMs);
-+				if (k >= 1 && Math.abs(delta - k * refreshMs) <= refreshMs * 0.1) {
-+					multiples++;
-+				}
-+			}
-+			if (multiples < Math.max(4, Math.ceil(samples.length * 0.6))) {
-+				return;
-+			}
-+			globalThis['__fastGodotDisplayRefreshMs'] = refreshMs;
 +		}
 +		function tick(timestamp) {
-+			if (lastTimestamp > 0) {
++			if (firstTimestamp === 0) {
++				firstTimestamp = timestamp;
++				windowStart = timestamp;
++				windowFrames = 1;
++				windowDeltas = [];
++			} else {
 +				const delta = timestamp - lastTimestamp;
-+				// Ignore zero/negative timestamps and multi-second stalls.
-+				if (delta > 0.5 && delta < 250.0) {
-+					samples.push(delta);
++				if (delta <= 0.0 || delta >= MAX_GAP_MS) {
++					// Hidden/throttled tab or a long stall: this window is not a clean
++					// measure of the display cadence, start a new one.
++					windowStart = timestamp;
++					windowFrames = 1;
++					windowDeltas = [];
++				} else {
++					windowFrames++;
++					windowDeltas.push(delta);
++					const span = timestamp - windowStart;
++					if (span >= WINDOW_MS) {
++						// A delta is one refresh interval or a whole multiple of it (a frame
++						// was coalesced while the main thread was busy). The median delta is
++						// the base interval; dividing every delta by its nearest multiple
++						// restores the missed intervals, so a busy window still reports the
++						// real cadence instead of a proportionally lower rate.
++						const base = median(windowDeltas);
++						let intervals = 0;
++						for (let i = 0; i < windowDeltas.length; i++) {
++							const k = Math.round(windowDeltas[i] / base);
++							intervals += k >= 1 ? k : 1;
++						}
++						const rate = intervals * 1000.0 / span;
++						if (rate >= MIN_RATE && rate <= MAX_RATE) {
++							const ms = 1000.0 / rate;
++							if (bestMs === 0.0 || ms < bestMs) {
++								bestMs = ms;
++								publish();
++							}
++							windows++;
++						}
++						windowStart = timestamp;
++						windowFrames = 1;
++						windowDeltas = [];
++					}
 +				}
 +			}
 +			lastTimestamp = timestamp;
-+			ticks++;
-+			if (samples.length >= MAX_SAMPLES || ticks >= MAX_TICKS) {
++			if (windows >= MAX_WINDOWS || timestamp - firstTimestamp >= MAX_TOTAL_MS) {
 +				publish();
-+				return;
++				return; // stop requesting animation frames
 +			}
 +			requestAnimationFrame(tick);
 +		}
@@ -789,7 +819,7 @@ index 592a97f9e90..2372f198012 100644
  	let loadPromise = null;
  	let loadPath = '';
  	let initPromise = null;
-@@ -207,11 +279,26 @@ const Engine = (function () {
+@@ -207,11 +308,26 @@ const Engine = (function () {
  				this.config.args = ['--main-pack', pack].concat(this.config.args);
  				// Start and init with execName as loadPath if not inited.
  				const me = this;
@@ -821,7 +851,7 @@ index 592a97f9e90..2372f198012 100644
  				});
  			},
  
-@@ -293,9 +380,149 @@ const Engine = (function () {
+@@ -293,9 +409,149 @@ const Engine = (function () {
  		return new Engine(initConfig);
  	}
  

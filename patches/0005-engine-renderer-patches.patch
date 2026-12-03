@@ -92391,10 +92391,10 @@ index 60374910e21..2f39838be79 100644
  	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
  	ERR_FAIL_NULL_V(viewport, RID());
 diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
-index 2c70de5eb89..51dde7f5cc0 100644
+index 2c70de5eb89..d098ff9149b 100644
 --- a/servers/rendering/renderer_viewport.h
 +++ b/servers/rendering/renderer_viewport.h
-@@ -57,6 +57,43 @@ public:
+@@ -57,6 +57,44 @@ public:
  
  		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  		float scaling_3d_scale = 1.0;
@@ -92413,7 +92413,8 @@ index 2c70de5eb89..51dde7f5cc0 100644
 +		// the upstream MABA Upscaler 3 dynamic controller (src/maba_upscaler.h): the rung
 +		// ladder maps 1:1 to a render scale in whole percent (rung -15 = 35% .. rung 51 =
 +		// 100%). Dynamic starts at the reference's Balanced rung (10 = 59%) clamped into
-+		// [dr_rung_lo, dr_rung_hi] and holds an explicit FPS budget (default 60).
++		// [dr_rung_lo, dr_rung_hi] and holds the display's VSync interval by default (an
++		// explicit FPS budget is opt-in through dynamic_resolution_target_fps > 1).
 +		float dr_frame_ms = 0.0f; // latest timing input (GPU-only time when available)
 +		float dr_gpu_ms = 0.0f; // latest measured GPU-only frame time (0 = unavailable)
 +		float dr_target_ms = 0.0f; // budget: the VSync interval, or 1000 / explicit target FPS
@@ -92438,7 +92439,7 @@ index 2c70de5eb89..51dde7f5cc0 100644
  		float fsr_sharpness = 0.2f;
  		float texture_mipmap_bias = 0.0f;
  		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
-@@ -208,6 +245,13 @@ private:
+@@ -208,6 +246,13 @@ private:
  	bool _viewport_requires_motion_vectors(Viewport *p_viewport);
  	void _viewport_set_force_motion_vectors(Viewport *p_viewport, bool p_force_motion_vectors);
  	void _configure_3d_render_buffers(Viewport *p_viewport);
@@ -92452,7 +92453,7 @@ index 2c70de5eb89..51dde7f5cc0 100644
  	void _draw_3d(Viewport *p_viewport);
  	void _draw_viewport(Viewport *p_viewport);
  	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
-@@ -238,6 +282,11 @@ public:
+@@ -238,6 +283,11 @@ public:
  	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
  	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
  
