@@ -16,13 +16,13 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 | item | value |
 |---|---|
-| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `dc59d608517` (own `[FG-<stack commit>]` version identity; docs commits may sit on top) |
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `12a5eba844c` (own `[<stack commit>]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
 | patch stack | 8 patches, `patches/0001…0099`; **1,816 changed files** in the pinned tree, covered by the **1,822-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-03 17:28**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| round-trip | **re-verified 2026-12-03 17:32**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build [FG-dc59d608517]` — built 2026-12-03 17:28 (HTML5 CFFI pre-flight + commit-hash version identity), staged/installed 17:28 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
+| editor | `4.8.rc.custom_build [12a5eba844c]` — built 2026-12-03 17:31 (HTML5 CFFI pre-flight + bare-hash version identity), staged/installed 17:31 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
 | web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI) |
 | published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 16:25 (not touched by the editor-side CFFI change; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
@@ -197,7 +197,7 @@ shasum -a 256 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
   out/editor-staging/Fast_Godot_4.8-macos.zip ~/site/index.wasm ~/site/index.pck
 
 # editor build identity and the API that must/must not be there
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [FG-dc59d608517]
+~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [12a5eba844c]
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c dynamic_resolution  # 0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCALING_3D_MODE_MABA # >0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "FG Patch \|base "          # >0
