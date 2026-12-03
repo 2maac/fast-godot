@@ -341,7 +341,7 @@ var buf: PackedByteArray = CFFI.null_terminated_utf8_buffer("hi")
 |---|---|---|
 | `0001-modules-grit` | Grit AOT GDScript→C++ compiler, editor plugin, toolchain provisioner | none — editor-side tooling, export plugin and settings only |
 | `0003-web-html5-fast-export` | HTML5 Fast export platform, web hooks (occlusion culling, threads fix, refresh-rate probe) | none — platform/export options and project settings only |
-| `0004-webgpu-driver` | WebGPU RenderingDevice driver | none — rendering driver internals; debug project settings (`rendering/webgpu/debug_frames`, `rendering/webgpu/hitch_log_ms`, `rendering/webgpu/disable_batching`) |
+| `0004-webgpu-driver` | WebGPU RenderingDevice driver | none — rendering driver internals; debug project settings (`rendering/webgpu/debug_frames`, `rendering/webgpu/hitch_log_ms`) |
 | `0006-thirdparty-vendored` | Tint, SPIRV-Tools, MABA license files | none |
 | `0007-tools-fixtures-docs` | build/export tooling, test project, docs | none |
 | `0099-misc` | icons/splash, macOS export plugin options, debug-symbol export | none — export-preset options only |

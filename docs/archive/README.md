@@ -13,5 +13,6 @@ here; **none of it is part of the shipped stack** unless the current docs
 | `WEBGPU_DRIVER_MIGRATION.md` | archived history of adopting the komm64 4.7 WebGPU driver |
 | `webgpu_forward_plus_perf.patch` | demo-side harness patch for the perf study above |
 
-Current-state docs live one level up; the repo git history keeps every
-intermediate state.
+Current state lives in the repository root [`README.md`](../../README.md); the
+historically important handoff/patch-stack snapshots remain in `docs/`, and the
+repo git history keeps every intermediate state.

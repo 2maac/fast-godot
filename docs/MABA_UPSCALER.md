@@ -153,24 +153,27 @@ addon only jittered perspective cameras.
 
 | file | what |
 |---|---|
-| `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | effect, per-render-buffer context, history textures, resolve/present pipelines, reset logic |
+| `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | effect, per-render-buffer context, history textures, resolve/present pipelines, reset logic, and context reclaim across scale-only render-buffer reconfiguration (history preserved) |
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_resolve.glsl` | resolve pass (3 MRT) |
 | `servers/rendering/renderer_rd/shaders/effects/maba_tsr_present.glsl` | decompress + clamped 5-tap sharpen |
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
-| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; the engine dynamic-resolution controller was removed 2026-12-03** (upstream MABA ladder 0.35..1.00, Balanced start rung, explicit FPS target, EMA frame time, 20-frame down step, headroom-predicted up-probes, `[DR]` debug) |
-| `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
-| `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through so the viewport can consume the driver's measured GPU time |
-| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals) + `DisplayServerWeb::screen_get_refresh_rate()` |
-| `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | the `dynamic_resolution_*` Viewport properties/API were removed 2026-12-03; existing RenderingServer setters/project settings |
-| `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
-
+| `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate |
 | `servers/rendering/rendering_server_enums.h`, `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server.cpp` | enum value 6, temporal classification, property/project-setting hints |
 | `doc/classes/{Viewport,RenderingServer,ProjectSettings}.xml` | API docs |
 | `thirdparty/maba_upscaler/{LICENSE,NOTICE,README.md}` | Apache-2.0 license + notice |
 | `demos/maba_parity/` | deterministic A/B scene + scripts (in the fast-godot repo, not the patch stack) |
 
-The WebGPU driver needed **no changes**: the effect is plain fragment passes with three
+Related engine work kept from the **removed 2026-12-03 engine dynamic-resolution
+controller** (the upscaler itself does not consume it):
+
+| file | what |
+|---|---|
+| `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: one-second-window rAF-cadence measurement (the highest window output, coalesced frames corrected to whole intervals); `DisplayServerWeb::screen_get_refresh_rate()` returns it — the TPS demo's GDScript adaptive controller uses this |
+| `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
+| `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through exposing the driver's measured GPU time. The renderer no longer reads it (the controller that consumed it was removed 2026-12-03), so it is diagnostic-only today |
+
+The upscaler needed **no WebGPU driver changes**: the effect is plain fragment passes with three
 render targets, sampler2D reads and a 48-byte push constant — all already translated by
 the existing SPIR-V→WGSL path.
 

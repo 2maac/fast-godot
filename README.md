@@ -1,107 +1,202 @@
-# Fast Godot — patch stack
+# Fast Godot — Godot 4.8-rc1 patch stack (Fast/Grit + WebGPU Forward+)
 
-This repository holds **our changes to Godot as patches**, not a copy of the
-engine. There is a single active stack (**`4.8-rc1`**, rebased 2026-11-28 from
-the previous `4.8-beta5` stack), stored directly at the repository root:
+This repository holds **our changes to Godot as a patch stack**, not an engine
+copy: ordered patches in `patches/`, applied to upstream Godot master at the
+commit pinned in `patches/upstream.lock`. The shipped web backend is
+**Forward+ on WebGPU only**; editor and native builds keep Godot's normal
+renderers.
 
-```
-patches/                      # self-contained portable stack bundle:
-  *.patch                     #   ordered .patch files (git format)
-  layers/                     #   path lists used to regenerate the stack
-  upstream.lock               #   Godot repo + exact commit the stack applies to
-tools/apply.sh                # apply the stack to a Godot checkout
-tools/make-patches.sh         # regenerate the stack from a modified checkout
-docs/PATCH_STACK.md           # what every patch does and why
-docs/WEBGPU_HANDOFF.md        # primary handoff (start here)
-docs/GI_PARITY.md             # SDFGI/VoxelGI parity contract and A/B harness
-docs/archive/                 # historical notes (not current state)
-```
+**This README is the single current-state document.** If this file and the
+machine disagree, the machine wins: re-run the [verification](#verification)
+commands and update the tables here. The old handoff documents are kept only as
+historical snapshots (see [Reference docs](#reference-docs)).
 
-The Godot source itself is a link, not content: clone it from
-<https://github.com/godotengine/godot> at the commit pinned in `upstream.lock`.
-The current pin is upstream master **`7c97c29779`** ("Bump version to 4.8-rc",
-`version.py` status `rc`, 86 commits after the previous 4.8.0-beta pin
-`67421f36e5`). Upstream has **no git tag named `4.8-rc1`** — that is our
-branch name for this master rc-state commit; `patches/upstream.lock` calls
-it `master (4.8.0-rc1)`.
+## Current state (verified 2026-12-03)
 
-**Start here:** [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) — current
-state, build/export flow, MSAA/ring status, encryption and open work.
+| item | value |
+|---|---|
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). `HEAD` = `86b79530807` |
+| Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
+| patch stack | 8 patches, `patches/0001…0099`; **1,812 changed files** in the pinned tree, covered by the **1,818-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
+| round-trip | **re-verified 2026-12-03 15:30**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
+| toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
+| editor | `4.8.rc.custom_build.7c97c2977` — built 2026-12-03 14:21, staged/installed 14:24 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
+| web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI) |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — TPS demo **threads=yes, unbaked** Forward+ export, re-exported 2026-12-03 14:30 |
+| hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
-The WebGPU device runs the **Forward+** renderer only: as of 2026-11-30 the
-HTML5/WebGPU backend no longer contains Forward Mobile, and Web export is
-WebGPU-only — `rendering/renderer/rendering_method.web` has the single
-**webgpu(forward_plus)** option, and HTML5 Fast always builds the WebGPU
-Forward+ template (there is no WebGL 2 web export). Legacy stored values are
-normalized to `forward_plus`. The editor and native exports still expose the
-native renderers unchanged. The TPS demo exported through HTML5 Fast renders
-the full 3D level with 0 WebGPU validation errors, 0 SPIR-V→WGSL failures and
-60 fps in Chrome/Dawn, with MSAA 4x and TAA also verified
-([screenshot](docs/webgpu_forward_plus_tps.png)).
+## What the stack provides (verified in the tree / artifacts)
 
-3D upscalers: bilinear, nearest, FSR 1.0, FSR 2.2 (MetalFX on native Metal) and,
-since 2026-12-02, the engine-integrated **MABA 3 temporal upscaler**
-(`rendering/scaling_3d/mode = 6`) on native **and** WebGPU — see
-[`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md). Dynamic resolution is **demo-side**: the engine
-dynamic-resolution port was removed on 2026-12-03 and the TPS demo now runs an adaptive controller in
-GDScript (`main/main.gd::_process()`) that adjusts the normal 3D render scale (the scale the MABA
-upscaler consumes) against the display's measured refresh rate — see
-[`docs/tps_adaptive_resolution.patch`](docs/tps_adaptive_resolution.patch).
+- **Web = Forward+ on WebGPU only.** `platform/web/detect.py` defaults
+  `forward_mobile_renderer=False` and rejects it; `main/main.cpp` exposes the
+  single `rendering/renderer/rendering_method.web` option `webgpu(forward_plus)`.
+  There is no WebGL 2 / mobile web export. The staged template wasm contains
+  `RenderForwardClustered` and no `SceneForwardMobileShaderRD`.
+- **HTML5 exports never bake shaders.** `EditorExportPlatformWeb::get_shader_baker_driver()`
+  returns an empty string, so the shader-baker feature is omitted for web and
+  shaders compile/translate at runtime on first load (TPS PCK ≈ 597 MB unbaked).
+- **MABA 3 temporal upscaler** is a first-class scaling mode: `Viewport.SCALING_3D_MODE_MABA`
+  = 6 (`SCALING_3D_MODE_MAX` = 7), native + WebGPU. Contract/constants/verification
+  numbers: [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md); A/B scene:
+  [`demos/maba_parity/`](demos/maba_parity/README.md).
+- **Engine dynamic resolution is not an engine API.** The port was removed
+  2026-12-03; the TPS demo implements adaptive resolution in GDScript
+  (`docs/tps_adaptive_resolution.patch`) and only writes `Viewport.scaling_3d_scale`.
+  The accurate display refresh-rate detection is kept
+  (`DisplayServer.screen_get_refresh_rate()`; on web it is measured from the rAF
+  cadence in one-second windows by `platform/web/js/engine/engine.js`).
+- **SDFGI and VoxelGI run on WebGPU with full parity**: SDF production is
+  bit-identical to native, occlusion included, and VoxelGI works single- and
+  multi-instance including the 45°/high-quality cone trace. The one remaining GI
+  limitation is runtime `VoxelGI.bake()` on web (needs synchronous mesh readback —
+  ship pre-baked `VoxelGIData`). Contract and harness: [`docs/GI_PARITY.md`](docs/GI_PARITY.md).
+- **Realtime shadows on WebGPU**: multi-light positional shadow atlas + forced
+  dual-paraboloid omni path fixed (2026-12-02); the earlier shadow-atlas scissor
+  fix and the LightmapGI comparison-sampler fix are in the stack too.
+- **Upscalers**: bilinear, nearest, FSR 1.0, FSR 2.2, MABA 3 (mode 6) on native
+  and WebGPU; MetalFX only on native Metal.
+- **Web platform extras**: occlusion culling compiled in (Embree/`raycast` module
+  enabled in `detect.py`, no build-time warning); `threads=yes` templates fixed
+  and verified (opt-in — they need COOP/COEP hosting for `crossOriginIsolated`);
+  Safari Forward+ fixes (per-stage storage limits in `engine.js`, 44-texture
+  cluster gate); white-box PCK encryption for HTML5 exports.
+- **GDScript API additions**: the MABA scaling-mode enum value and the **CFFI**
+  native-FFI module (`CFFI` engine singleton + 13 related classes, 14 classes in total;
+  editor/native builds only — web templates are built with `module_cffi_enabled=no`
+  and contain no CFFI symbols).
+  Full list: [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md).
 
-## Quick start
+**Not in the stack** (removed, documented in the historical snapshots): the
+pmndrs spatial/temporal upscalers (2026-12-02), the engine dynamic-resolution
+port (2026-12-03), web shader baking (2026-12-01), the Forward Mobile / WebGL 2
+web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
+
+## Build and export
+
+Apply the stack to a fresh Godot checkout:
 
 ```sh
 git clone https://github.com/godotengine/godot ../godot
 git -C ../godot checkout $(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' patches/upstream.lock)
-
-./tools/apply.sh ../godot
+./tools/apply.sh ../godot          # applies patches/*.patch in order
 ```
 
-Then build the editor / web template as usual (see `docs/PATCH_STACK.md`).
+Regenerate the stack from a patched tree (new/changed files must be listed in
+`patches/layers/*.files`; binary patches use `git diff --binary`):
 
-## Rules
+```sh
+./tools/make-patches.sh /tmp/godot48-rc1
+```
+
+Editor (macOS; same flags the staging recipe uses):
+
+```sh
+scons platform=macos arch=arm64 target=editor \
+  vulkan_sdk_path=$HOME/fast_godot_toolchain/moltenvk \
+  tests=no debug_symbols=no angle=no production=yes
+```
+
+Web templates — the flags `tools/grit_build.py` passes when it builds the staged
+zips (`threads=no` then `threads=yes`, toolchain Python + Emscripten 6.0.12):
+
+```sh
+platform=web target=template_release webgpu=yes opengl3=no optimize=speed \
+  module_cffi_enabled=no forward_mobile_renderer=no
+```
+
+HTML5 export (the editor builds the template from the export itself; none of the
+web shader-bake options/flags exist any more):
+
+```sh
+GRIT_JOBS=6 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
+  --path ~/Downloads/tps-demo-4.5-90f2e38 \
+  --export-release "HTML5 Fast" ~/site/index.html
+```
+
+Build/export discipline:
+
+- Build trees live **outside Dropbox** (`/tmp`); stage only the final app in
+  `out/editor-staging/`. `out/` is gitignored.
+- Serialise heavy work on the shared build lock (macOS has no `flock(1)`; shim
+  at `/tmp/fg-verify/bin/flock`):
+  `( /tmp/fg-verify/bin/flock -w 7200 9; <build-or-export> ) 9>/tmp/fast-godot-build.lock`.
+- Grit web builds compile from `~/fast_godot_toolchain/engine/source`, so rsync
+  the pristine stack there inside the lock before an export, and **delete the
+  Grit profile tree** when the engine changed (`out/grit-profiles/<hash>-web-wasm32-*`
+  is keyed by profile/engine id, not source). Remember the Grit threads-vs-nothreads
+  staging gotcha when switching a profile between variants.
+- Never run two exports concurrently.
+
+## Verification
+
+```sh
+# artifact identity (compare with out/editor-staging/Fast_Godot_4.8_BUILD.txt)
+shasum -a 256 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
+  out/editor-staging/Fast_Godot_4.8-macos.zip ~/site/index.wasm ~/site/index.pck
+
+# editor build identity and the API that must/must not be there
+~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build.7c97c2977
+strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c dynamic_resolution  # 0
+strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCALING_3D_MODE_MABA # >0
+
+# bundle round-trip (needs /tmp/fg-verify harness; harness lives outside the repo)
+/tmp/fg-verify/roundtrip.sh --from-scratch      # expects "all patches byte-identical"
+
+# browser check: serve with COOP/COEP on a fresh port, drive headless Chrome
+python3 /tmp/fg-verify/serve_coop.py ~/site 8325 &
+NODE=${NODE:-/Users/orangetek/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node}
+$NODE /tmp/fg-verify/cdp.mjs \
+  --url 'http://127.0.0.1:8325/index.html?bench=1&phases=0.375:6&dr=1&drmin=0.35' \
+  --tag web-check --timeout 300 --quiet-console
+# expect: Godot Engine v4.8.rc.custom_build.7c97c2977, "WebGPU 1.0 - Forward+",
+# [AR] controller targeting the measured refresh, 60 fps, 0 GPUValidationError /
+# "SPIR-V to WGSL failed" / script errors.
+```
+
+Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
+`demos/maba_parity/run_native.sh`, `demos/shadow_parity` (see their READMEs).
+
+## Rules that keep the stack sane
 
 - Do not modify upstream `ResourceLoader::_run_load_task()`.
-- Built editors are staged to `out/editor-staging/Fast_Godot_4.8.app`.
-- HTML5 exports are written straight to the Godot Web Server site folder
-  (`~/site`, the Web Server app's configured `root_dir`, served as
-  `godotexamples.com`; the old `…/app_userdata/Godot Web Server/site/` copy
-  stopped being served on 2026-11-30).
-- Patch order matters; keep the numbering when adding a patch.
+- Keep patch order; never renumber. A new/changed source file only enters the
+  bundle if it is listed in the matching `patches/layers/*.files`, and the layer
+  union must cover every changed file (0 uncovered). After any regeneration,
+  re-run the round-trip check.
+- Keep the `4.8-rc1` branch pointing at the stack you ship: fresh editor installs
+  fetch the branch archive as their toolchain bootstrap. Never force-push it
+  silently; the repo is tag-free by design.
+- After a rebuild/re-export, refresh `out/editor-staging/Fast_Godot_4.8_BUILD.txt`
+  (build record) and update the [Current state](#current-state-verified-2026-12-03)
+  table here if the state changed. Do not copy sizes/hashes into other docs —
+  point at the build record.
+- The published site is exported straight to `~/site`; browsers cache
+  `index.wasm`/`index.pck`, so hard-reload or use a fresh profile before judging
+  a new export. Demo graphics settings persist in the browser's `user://` config.
+- Debug project settings that still exist: `rendering/webgpu/debug_frames`
+  (per-frame ring/pass counters), `rendering/webgpu/hitch_log_ms`,
+  `rendering/gi/parity_debug`; `rendering/webgpu/disable_batching` was removed
+  with the batching traits in 2026-11-30.
+- The patch bundle is the source of truth. `out/`, the staged app and the site
+  are build output; the reference docs' dated verification numbers are history,
+  not current state.
 
-## Branch
+## Directory map
 
-| ref | Godot base |
+| path | what |
 |---|---|
-| **`4.8-rc1`** branch — current stack (self-contained bundle in `patches/`) | godot master **`7c97c29779`** (4.8-rc state: `version.py` status `rc`; no upstream `4.8-rc1` git tag — that is our name) |
-| ~~`4.7.2` branch~~ — **deleted 2026-12-03** | was godot 4.7.2 full-source snapshot (`d8cb1fd77c`), history only, not maintained |
+| `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
+| `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
+| `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
+| `docs/` | TPS demo-side changes (`tps_*.patch`) and reference contracts (`MABA_UPSCALER`, `MABA_FRAMEGEN_PLAN`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`), TPS demo-side patches/screenshots, and historical snapshots |
+| `docs/archive/` | dated history that used to live in the handoff (build/port logs, superseded perf/port research) |
+| `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
-The repository holds **one branch and no tags**. **`4.8-rc1`** is the current
-stack, created with the 2026-11-28 rebase and the repo default branch since
-2026-11-28. **All tags were deleted on 2026-11-28**, so fresh toolchain boots
-fetch the patch-stack archive from the branch:
-`https://github.com/2maac/fast-godot/archive/refs/heads/4.8-rc1.tar.gz` (the
-provisioner in patch `0001` points at it). The old `4.8-beta5` branch and tag
-were removed the same day — their commits are ancestors of `4.8-rc1`, so
-nothing was lost. The history-only `4.7.2` full-source branch was deleted from
-`origin` on **2026-12-03**; `d8cb1fd77c` is no longer reachable from any remote
-ref (it remains in existing local clones).
+## Reference docs
 
-The `4.7.2` full-source branch (deleted from `origin` on 2026-12-03) is not
-maintained. The stale local branches (`fresh`, `main`, `webgpu-4.8`, `port48`)
-were deleted on 2026-11-28; the only local branch is `4.8-rc1` (the `/tmp/godot48`
-history worktree is kept as a detached checkout).
-
-## Documentation
-
-| doc | what it is |
-|---|---|
-| [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) | **primary handoff** — current state (2026-12-03), build/export flow, verification recipe, open work |
-| [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) | what every patch layer contains and how to apply/regenerate |
-| [`docs/GI_PARITY.md`](docs/GI_PARITY.md) | SDFGI/VoxelGI parity contract + internal-buffer A/B harness |
-| [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) | SDFGI/VoxelGI pipeline audit notes |
-| [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) | MABA 3 temporal upscaler (scaling mode 6), native + WebGPU contract, verification |
-| [`docs/MABA_FRAMEGEN_PLAN.md`](docs/MABA_FRAMEGEN_PLAN.md) | MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan (not implemented) |
-| [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) | GDScript API this stack adds on top of upstream (dynamic-resolution `Viewport`/`RenderingServer` members, MABA enum, the CFFI module) |
-| [`demos/maba_parity/`](demos/maba_parity/README.md) | deterministic native-vs-WebGPU upscaler A/B scene (MABA / FSR 1 / FSR 2 / bilinear) |
-| [`docs/archive/`](docs/archive/README.md) | archived history: dated port log, superseded perf research, raw-WGSL port notes, 4.7 driver migration |
+- [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
+- [`docs/MABA_FRAMEGEN_PLAN.md`](docs/MABA_FRAMEGEN_PLAN.md) — MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan (not implemented).
+- [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
+- [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
+- **Historical snapshots** (kept for provenance; may contain stale "current" rows — this README supersedes them as the state source): [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) (the 2026-12-03 handoff), [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) (dated layer history), and everything in [`docs/archive/`](docs/archive/README.md).

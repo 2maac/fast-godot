@@ -23,14 +23,14 @@ spec (checked against w3.org/TR/webgpu); **[HYP]** = inference that still needs 
 
 | Resource | Godot format / type / usage | WebGPU physical result | Driver code |
 |---|---|---|---|
-| `render_albedo` `gi.cpp:799` | `R16_UINT`, 3D 128³, `SAMPLING|STORAGE|COPY_TO|COPY_FROM` | **R32Uint** (16-bit storage is never valid in WebGPU) | `_promote_storage_format` `:3238-3293` (`R16Uint→R32Uint` `:3278`); promotion on `texture_create` `:2064-2076` |
+| `render_albedo` `gi.cpp:799` | `R16_UINT`, 3D 128³, `SAMPLING\|STORAGE\|COPY_TO\|COPY_FROM` | **R32Uint** (16-bit storage is never valid in WebGPU) | `_promote_storage_format` `:3238-3293` (`R16Uint→R32Uint` `:3278`); promotion on `texture_create` `:2064-2076` |
 | `render_emission`, `render_emission_aniso` `:802-804` | `R32_UINT` 3D | R32Uint | unchanged |
 | `render_occlusion[0..7]` `:809-811` | `R8_UNORM` 3D | R8Unorm (tier1 present in Chrome/Metal per handoff) | `_promote_storage_format:3245-3248` |
 | `render_geom_facing` `:817-822` | `R32_UINT` 3D + storage (atomic only if `SUPPORTS_IMAGE_ATOMIC_32_BIT`) | R32Uint; on WebGPU **read_write** storage image (`NO_IMAGE_ATOMICS` path in the shader) | `has_feature`: `SUPPORTS_IMAGE_ATOMIC_32_BIT=false` `:11186-11187`; BGL access from WGSL scan `:5583-5608` |
 | `render_sdf[0/1]` `:821-822` | `R8G8B8A8_UINT` 3D | RGBA8Uint | unchanged |
 | `render_sdf_half[0/1]` `:829-830` | `RGBA8_UINT` 3D 64³ | RGBA8Uint | unchanged |
 | `occlusion_data` `:557-559` (in `create`) | `R16_UINT` 3D `128×256×512`, shareable view `R4G4B4A4_UNORM_PACK16` | R32Uint; the `R4G4B4A4` view is **unreachable** (`pixel_formats_webgpu.h`: `DATA_FORMAT_R4G4B4A4_UNORM_PACK16 → Undefined`) but on WebGPU `light_float=true` substitutes a 1×1 dummy (`gi.cpp:560-570`) | `_promote_storage_format:3278`; dummy via `light_float` (`gi.cpp:839`) |
-| `cascade.sdf_tex` `:900` (per cascade) | `R8_UNORM` 3D 128³, `SAMPLING|STORAGE|COPY_*` | R8Unorm | `:3245` |
+| `cascade.sdf_tex` `:900` (per cascade) | `R8_UNORM` 3D 128³, `SAMPLING\|STORAGE\|COPY_*` | R8Unorm | `:3245` |
 | `cascade.light_data` `:901` | `RGBA16F` 3D on WebGPU (`SDFGI_LIGHT_FLOAT`, `gi.cpp:839-845`) | RGBA16F | — |
 | `cascade.light_aniso_0/1_tex` `:903-904` | RGBA8_UNORM / RG8_UNORM | unchanged | — |
 | `cascade.solid_cell_dispatch_buffer_call` | storage buffer with `DISPATCH_INDIRECT` | ok — `command_compute_dispatch_indirect` `:10537-10552` | — |
@@ -141,7 +141,7 @@ Chrome/Metal per handoff), read_write split `:4620-4770`, read→sampled `:4772-
 Evidence:
 * `command_clear_color_texture` (`driver:7499-7609`). For 3D SDFGI textures the
   `RenderAttachment` fast path is not taken (their usage is
-  `SAMPLING|STORAGE|COPY_TO|COPY_FROM`, `gi.cpp:794`), so the `wgpuQueueWriteTexture` fallback runs:
+  `SAMPLING\|STORAGE\|COPY_TO\|COPY_FROM`, `gi.cpp:794`), so the `wgpuQueueWriteTexture` fallback runs:
   it loops only over `mip` and **array layer** (`:7569-7570`), computes `w*h`, and issues
   `wgpuQueueWriteTexture(..., extent = {w,h,1})` at `origin = {0,0,layer}` (`:7600-7607`).
   A 3D texture has `array_layers == 1`, so **z=1..127 are never written.**
