@@ -16,13 +16,13 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 | item | value |
 |---|---|
-| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `12a5eba844c` (own `[<stack commit>]` version identity; docs commits may sit on top) |
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `7558f0afd73` (own `[<stack commit>]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
-| patch stack | 8 patches, `patches/0001…0099`; **1,816 changed files** in the pinned tree, covered by the **1,822-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-03 17:32**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| patch stack | 8 patches, `patches/0001…0099`; **1,818 changed files** in the pinned tree, covered by the **1,824-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
+| round-trip | **re-verified 2026-12-03 18:14**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build [12a5eba844c]` — built 2026-12-03 17:31 (HTML5 CFFI pre-flight + bare-hash version identity), staged/installed 17:31 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app` |
+| editor | `4.8.rc.custom_build [12a5eba844c]` — built 2026-12-03 17:31 (HTML5 CFFI pre-flight + bare-hash version identity), staged/installed 17:31 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app`. This staged build predates the current stack commit: rebuild + re-stage to pick up the repeated-export fix (`7558f0afd73`) |
 | web templates | staged 2026-12-03 14:26/14:28: `godot.web.template_release.wasm32{,nothreads}.zip` (WebGPU/Forward+ only, no CFFI; these stock zips predate the `[<stack commit>]` label). Exported Grit templates carry it: the TPS demo's `exports/web_fast.zip` was rebuilt 2026-12-03 17:36 with `12a5eba844c` |
 | published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 from this stack with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
@@ -63,7 +63,9 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   enabled in `detect.py`, no build-time warning); `threads=yes` templates fixed
   and verified (opt-in — they need COOP/COEP hosting for `crossOriginIsolated`);
   Safari Forward+ fixes (per-stage storage limits in `engine.js`, 44-texture
-  cluster gate); white-box PCK encryption for HTML5 exports; **the HTML5 exporter
+  cluster gate); white-box PCK encryption for HTML5 exports (a fresh pack key and
+  template per export, which also makes repeated exports in one editor session work;
+  [details](docs/WHITE_BOX_PCK_ENCRYPTION.md)); **the HTML5 exporter
   refuses a project whose GDScript references CFFI** (the web templates have no
   CFFI module, so such a project could not run): the export dialog lists the
   offending scripts, and both the export dialog and `--export-release` stop before
@@ -88,13 +90,14 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0002-modules-cffi` | 53 | CFFI native-FFI module (macOS/Linux/Windows; not built into web templates) |
 | `0003-web-html5-fast-export` | 19 | HTML5 Fast export platform and web hooks: Forward+ only, no web shader baking, occlusion culling (Embree), threads fix, Safari limits, measured refresh-rate probe |
 | `0004-webgpu-driver` | 34 | WebGPU driver (komm64/4.7 rebased to 4.8): push-constant ring, readback/upload conversions, SDFGI/VoxelGI resource paths, comparison samplers, per-binding sampler types, submission batching, GPU frame-time measurement, shader/Tint bake pipeline |
-| `0005-engine-renderer-patches` | 172 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
+| `0005-engine-renderer-patches` | 173 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
 | `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
-| `0007-tools-fixtures-docs` | 251 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
+| `0007-tools-fixtures-docs` | 252 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
 | `0099-misc` | 34 | remaining touched files, the `[<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
 
-The eight layers total the 1,818 layer paths stated above; the bundle is applied
-in this order and regenerated from the build tree with `tools/make-patches.sh`.
+The eight layers total the 1,824 listed paths above (1,818 of them changed); the
+bundle is applied in this order and regenerated from the build tree with
+`tools/make-patches.sh`.
 
 ## Build and export
 
@@ -225,6 +228,17 @@ $NODE /tmp/fg-verify/cdp.mjs \
 # 60 fps, 0 GPUValidationError / "SPIR-V to WGSL failed" / script errors.
 ```
 
+```sh
+# tests-enabled build (a different build signature: full rebuild, so use a scratch
+# worktree, not the release build tree) and the encryption/preset suites
+git worktree add --detach /tmp/godot48-tests 7c97c29779 && ./tools/apply.sh /tmp/godot48-tests
+STAGE_EDITOR=0 bash /tmp/godot48-tests/tools/build-editor.sh -Engine /tmp/godot48-tests tests=yes
+/tmp/godot48-tests/bin/godot.macos.editor.arm64 --headless --test \
+  --test-case="*FileAccessEncrypted*,*GHASH*,*EditorExportPreset*"
+# expect: 15 test cases / 479 assertions passed; the negative-path ERROR lines
+# (MD5 mismatch, refused block, wrong magic, truncated file) are expected.
+```
+
 Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 `demos/maba_parity/run_native.sh`, `demos/shadow_parity` (see their READMEs).
 
@@ -260,7 +274,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`) |
+| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`) |
 | `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
@@ -268,5 +282,6 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
+- [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) — white-box PCK encryption for Fast exports: per-export pack key, table-network generator, runtime CFB decode path, build/export wiring, key lifecycle, tests.
 
 Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.
