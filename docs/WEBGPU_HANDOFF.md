@@ -77,7 +77,37 @@
 > (M5, 165 Hz): 1280x720 light → 1.00 @ 165.0 fps; 1920x1080 → 0.71 seeded, climbs to 0.78 in 10 s
 > (GPU ~5.9 ms vs 6.06 ms budget) @ 165.0 fps; 2560x1440 → 0.30 fast path @ 152.6 fps
 > (output-bound); 0 GPU-validation errors. Web (headless Chrome 158, 60 Hz) holds the cap with 0
-> GPU/SPIR-V errors. `0005` is now **6,147,478 B**; artifact hashes refreshed in the snapshot below.
+> GPU/SPIR-V errors. `0005` is now **6,147,478 B** (later: **6,149,584 B** after the GPU-time work
+> below); artifact hashes refreshed in the snapshot below.
+
+> **2026-12-03 (dynamic resolution on the web: real GPU time, native-like response):** the WebGPU
+> driver now measures the GPU frame time itself, so the dynamic-resolution controller gets the
+> GPU-only input that native provides through timestamp queries and steps up multiple rungs with
+> the same headroom prediction. Normal Chrome pages advertise the `timestamp-query` feature but
+> expose **no timestamp write method** (`GPUCommandEncoder.writeTimestamp` is absent, and
+> pass-level writes need `chromium-experimental-timestamp-query-inside-passes`; verified on
+> Chrome 158/Dawn-Metal — with `--enable-unsafe-webgpu` the standard method appears and works),
+> which is why the driver previously reported no GPU time and the governor fell back to the
+> presented interval (1 % up-probes only, ~5 s per rung). The driver now times each frame's single
+> `wgpuQueueSubmit` → `wgpuQueueOnSubmittedWorkDone` round trip in wall clock
+> (`RenderingDeviceDriverWebGPU::last_frame_gpu_time_usec`; ~0.5-1 ms idle, tracks real GPU load:
+> 1.0 ms idle → 6.8 ms under a heavy dispatch inside a 60 Hz rAF loop), exposes it through
+> `RenderingDeviceDriver::get_last_frame_gpu_time_usec()` /
+> `RenderingDevice::get_last_frame_gpu_time_usec()`, and `RendererViewport::_dr_update()` uses it as
+> the controller's GPU-time input whenever timestamp queries report nothing (other drivers keep
+> returning 0, so native behaviour and the presented-interval fallback are unchanged there).
+>
+> Verified on a scratch TPS Forward+ export of this stack (Chrome 158 headless, WebGPU/Dawn-Metal,
+> 1280x720, 60 Hz): `[DR] … gpu=7.7-10.1ms` against `target=16.67ms(display)`, and after a forced
+> down-phase the controller climbed **0.63 → 0.79 → 0.95 → 1.00 in ~20 s** in multi-rung probes
+> (16 rungs at a time — the upstream prediction on the measured GPU time) instead of the old
+> 1 %-per-~5 s presented-interval crawl; 0 GPU-validation errors. At 3840x2160 the frame is
+> output-bound (GPU ~17-22 ms at every internal scale): it steps down and holds the 0.30 floor,
+> with up-probes reverting at the margin (back-off 360) — the native output-bound behaviour.
+> Bundle: `0004` 952,086 → **956,234 B**, `0005` 6,147,478 → **6,149,584 B**; 1,814 changed files /
+> 1,818-path union / 0 uncovered, all 8 patches round-trip byte-identically from a pristine
+> `7c97c29779` checkout. The staged editor/templates and the published site are still the
+> pre-change builds — artifact refresh pending.
 
 > **2026-12-02 (MABA 3 temporal upscaler):** a new first-class 3D scaling mode
 > **`MABA 3 (Temporal - Fast)` = 6** was added (append-only after `NEAREST`;
@@ -159,7 +189,8 @@
   shadows (multi-light spot/omni + OmniLight3D),
   shadow-atlas scissor, LightmapGI shadow comparison sampler, MSAA/depth sampler
   bindings + TAA velocity format, Safari Forward+, forced depth prepass for
-  SDFGI/VoxelGI, and the SDFGI/VoxelGI parity work (`GI_PARITY.md`).
+  SDFGI/VoxelGI, the SDFGI/VoxelGI parity work (`GI_PARITY.md`), and the WebGPU
+  dynamic-resolution GPU-time measurement (native-like multi-rung up-probes).
 - **Upscalers:** bilinear, nearest, FSR 1, FSR 2, the MABA 3 temporal upscaler (mode 6,
   native + WebGPU; see `MABA_UPSCALER.md`) and MetalFX (native-Metal only).
   `SCALING_3D_MODE_MAX` is 7.
@@ -449,15 +480,15 @@ subsection under Build / toolchain. The old release asset and its tag were
 and can no longer provision a fresh toolchain (exports from machines that
 already have a toolchain are unaffected).
 
-## Environment snapshot (verified on this machine; artifact rows refreshed 2026-12-03 09:35 for the MABA-3 dynamic-resolution build including the measured-refresh target fix, the web refresh-rate probe and the upstream dynamic-resolution controller)
+## Environment snapshot (verified on this machine; the artifact rows below are the pre-GPU-time 2026-12-03 09:30-09:35 builds — the staged editor/templates and the published site do not yet contain the WebGPU dynamic-resolution GPU-time measurement, refresh pending; the stack rows are current)
 
 | item | actual value |
 |---|---|
-| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the demo/docs commits sit above the engine stack, and the 2026-12-02 parity / positional-shadow / pmndrs-removal work is carried by the regenerated bundle as uncommitted working-tree changes in `/tmp/godot48-rc1`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch is `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-03 final, MABA 3 dynamic resolution + measured-refresh target + web refresh probe + upstream dynamic-resolution control): `0001` **506,374 B**, `0002` 203,698 B, `0003` **58,216 B**, `0004` **952,086 B**, `0005` **6,147,478 B**, `0006` 15,147,616 B, `0007` **3,543,676 B**, `0099` **78,585 B**; **1,814 changed files** are covered by **1,818 layer paths** (`0001` 39, `0002` 53, `0003` 19, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30), with 4 layer paths unmodified in the applied tree and 0 uncovered. The final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
+| patch stack repo | branch **`4.8-rc1`** = `origin/4.8-rc1` — created/pushed with the 4.8-rc1 rebase (rebase stack commit `76d82e9993`; the demo/docs commits sit above the engine stack, and the 2026-12-02 parity / positional-shadow / pmndrs-removal work is carried by the regenerated bundle as uncommitted working-tree changes in `/tmp/godot48-rc1`). The repo is **tag-free** since 2026-11-28 (all tags deleted), so fresh toolchain installs fetch the stack archive from the **`4.8-rc1` branch** (`…/refs/heads/4.8-rc1.tar.gz`; patch `0001`'s provisioner names it). The old **`4.8-beta5` branch and tag were both removed 2026-11-28** (last tag `a7a5aefbe2`; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch is `4.8-rc1` (switched 2026-11-28). Base/`upstream.lock`: upstream master **`7c97c29779`** (4.8-rc1 rc state; upstream has no git tag `4.8-rc1` — that is our name). Patch sizes (2026-12-03 final, MABA 3 dynamic resolution + measured-refresh target + web refresh probe + upstream dynamic-resolution control + the WebGPU dynamic-resolution GPU-time measurement): `0001` **506,374 B**, `0002` 203,698 B, `0003` **58,216 B**, `0004` **956,234 B**, `0005` **6,149,584 B**, `0006` 15,147,616 B, `0007` **3,543,676 B**, `0099` **78,585 B**; **1,814 changed files** are covered by **1,818 layer paths** (`0001` 39, `0002` 53, `0003` 19, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30), with 4 layer paths unmodified in the applied tree and 0 uncovered. The final bundle round-trips byte-identically from a pristine `7c97c29779` checkout (all 8 patches) |
 | engine base | Godot `master` @ **`7c97c29779`** ("Bump version to 4.8-rc"; `version.py` major 4 / minor 8 / patch 0 / status `"rc"`), pinned in `patches/upstream.lock` — **86 commits ahead** of the previous 4.8.0-beta pin `67421f36e5`. Upstream tags stop at `4.7.2-stable`: there is no `4.8-rc1` git tag upstream, so "4.8-rc1" is our name for this master rc-state commit |
 | object model | this repo is a **partial clone** of `godotengine/godot` with `blob:none` promisor packs, so Godot-history blobs are fetched from upstream on demand. The old local `port48` branch (deleted 2026-11-28; `/tmp/godot48` worktree kept detached) carried 87,467 commits not on `origin`, so full-source refs were pushed as standalone snapshot branches instead (the deleted `origin/4.7.2` was one) |
 | build worktree | **`/tmp/godot48-rc1`** — the pristine stack build tree holding the final shipping stack: built 2026-12-01 from the `patches/` bundle, then extended with the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow and pmndrs-removal work — detached at upstream `7c97c297793`; whole stack applied as working-tree changes: **1,814 changed files**, covered by the **1,818**-path `patches/layers/*.files` union (4 layer paths unmodified) with **0 uncovered**; no untracked files. It built the 2026-12-02 editor, both web templates and published site; re-create with a fresh `7c97c29779` checkout + `tools/apply.sh` if `/tmp` is wiped |
-| patch round-trip (2026-12-02) | the final bundle (GI parity + positional shadows, pmndrs spatial+temporal removed, MABA 3 temporal upscaler + dynamic resolution + measured-refresh DR target + web refresh probe) was round-trip verified with `/tmp/fg-verify/roundtrip.sh --from-scratch`: applying all 8 layers to a pristine `7c97c29779` checkout and re-diffing each layer reproduces every `patches/*.patch` **byte-identically**. Earlier dated re-verifications (rc1 rebase, Safari fix, requirement gate, bake-renderer guard, Forward Mobile removal, perf stack, milestone-2b) are historical and live in `archive/HISTORY.md` |
+| patch round-trip (2026-12-03) | the bundle (GI parity + positional shadows, pmndrs spatial+temporal removed, MABA 3 temporal upscaler + dynamic resolution + measured-refresh DR target + web refresh probe + the WebGPU dynamic-resolution GPU-time measurement) was round-trip verified with `/tmp/fg-verify/roundtrip.sh --from-scratch`: applying all 8 layers to a pristine `7c97c29779` checkout and re-diffing each layer reproduces every `patches/*.patch` **byte-identically** (`0004` 956,234 B, `0005` 6,149,584 B). Earlier dated re-verifications (rc1 rebase, Safari fix, requirement gate, bake-renderer guard, Forward Mobile removal, perf stack, milestone-2b) are historical and live in `archive/HISTORY.md` |
 | layer completeness (2026-12-02) | all **1,814** changed files in `/tmp/godot48-rc1` are covered by the **1,818**-path union of `patches/layers/*.files` (`0001` 39, `0002` 53, `0003` 19, `0004` 34, `0005` **172**, `0006` 1,220, `0007` 251, `0099` 30) with 0 uncovered |
 | other worktrees | **the previous build/verification trees were pruned with `/tmp` on 2026-12-01** (`/tmp/godot48` history, `/tmp/ref472`, `/tmp/applytest*`, `/tmp/node-test`, `/tmp/chrome-test`, the old site backups). `/tmp` now holds what this cycle needs: **`/tmp/godot48-rc1`** (pristine stack build tree), **`/tmp/godot48-shadow`** and **`/tmp/godot48-temporal`** (the two concurrent engine-fix worktrees), **`/tmp/fg-verify/`** (verification harness: `cdp.mjs` Chrome DevTools driver, `serve_coop.py` COOP/COEP static server, `w1-refresh.sh` rebuild script, logs and screenshots under `/tmp/fg-verify/out`, `bin/flock` lock shim) and **`/tmp/site-pre-refresh`** (pre-refresh site for rollback); the owner-review build adds **`/tmp/tps-review-demo`** (demo copy with the mode-7 Settings button) and **`/tmp/site-review7`** (the mode-7 review export, served on :8321) |
 | toolchain bootstrap | downloads `godotengine/godot` @ `7c97c29779` (~76 MB) + the `fast-godot` **`4.8-rc1` branch** archive (~8 MB) and applies the stack with the system **git**; `GRIT_ENGINE_PROBE=1` runs just this step headlessly. Patch `0001`'s provisioner `PATCH_STACK_REF` / `PATCH_STACK_ARCHIVE_URL` now name `4.8-rc1` (was `4.8-beta5`) |
@@ -468,6 +499,11 @@ already have a toolchain are unaffected).
 | export test site | `/Users/orangetek/site` (the Web Server app's `root_dir`, served publicly as `godotexamples.com`) — **current build (2026-12-03 09:35, GI parity + positional shadows + the MABA 3 temporal upscaler with its bidirectional dynamic-resolution governor, the measured-refresh target fix, the web refresh-rate probe and the upstream dynamic-resolution controller — always starts at 1.0, computed large jumps when the measured FPS is below the display-refresh cap and verified slow-start probes upward while it is held, dead band at steady state, Resolution Scale presets greyed while active — plus the TPS Dynamic Resolution + Dynamic Min Scale Settings rows, no pmndrs upscalers)** is the **threads=yes, UNBAKED TPS HTML5 Fast Forward+** export of `/Users/orangetek/Downloads/tps-demo-4.5-90f2e38` with all three GI types selectable, `rendering/driver/depth_prepass/enable=false` and no "pmndrs" Settings buttons: `index.html` 5,890 B (`GODOT_THREADS_ENABLED=true`), `index.wasm` **50,898,356 B** sha256 **`7aa84bb0…`**, `index.pck` **596,864,176 B** sha256 **`1edffb0c…`**. The PCK contains the "MABA 3 (Temporal)" Settings entry (`docs/tps_maba3_settings.patch`; Settings → Resolution Scale Filter, scale below Native). Browser check (headless Chrome 158, WebGPU/Dawn-Metal, COOP/COEP): `[BENCH] phases=0.375:6` (MABA) and `phases=0.375:0` (bilinear) both hold the 60 fps VSync cap with 0 GPU-validation / 0 SPIR-V→WGSL errors after warm-up; the dynamic-resolution bench (`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1`) reports the measured cap — `[DR] … cap=16.67ms(display) refresh=16.67ms` — and the upstream controller holds the measured cap on the presented-interval fallback (WebGPU timestamps are disabled): `dscale=1.00`, 60.0 fps, `gpu=0.00ms`, 15 `[DR]` lines over the run, 0 GPU-validation/SPIR-V errors; a synthetic monotonically-quantised 165 Hz rAF cadence gives `refresh=6.06ms` / `cap=6.06ms(display)`. Native Metal on the same TPS level measures 114.8 fps (MABA) vs 134.5 fps (bilinear) uncapped at 0.375 scale, so the effect costs ~1.3 ms/frame. `~/site/maba_parity/` also holds the deterministic upscaler A/B demo export (`demos/maba_parity`, threads=no, URL options `?mode=6&scale=0.59`). `/tmp/site-pre-refresh-20261202` holds an older pre-fix copy for rollback |
 | build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` was **not refreshed for the 2026-12-03 09:30/09:35 rebuild** (it still carries the 2026-12-02 12:42 pmndrs-removal record); the hashes in the rows above are the current artifacts. Not part of `patches/` |
 | source release | **removed 2026-11-26** (was tag `4.8-beta5-source` = `35e42f7d` + `fast-godot-4.8-beta5-src.zip`). New builds bootstrap from Godot's repo + the current patch **branch** (`4.8-rc1`; all tags are gone since 2026-11-28); editors built before the removal can no longer provision a fresh toolchain |
+
+**Artifact note (2026-12-03):** the staged editor, the installed editor, both web-template zips and
+the published TPS site described in the rows above are the pre-GPU-time builds — they do not contain
+the WebGPU dynamic-resolution GPU-time measurement yet; their recorded hashes remain valid for those
+builds and an artifact refresh is pending.
 
 ## 4.8 layer map
 

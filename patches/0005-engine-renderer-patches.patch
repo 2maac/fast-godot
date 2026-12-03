@@ -91868,10 +91868,10 @@ index a5157cbe50a..d22d6310a10 100644
  }
  
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..4ff50e0b9c9 100644
+index 60374910e21..296ee1d958a 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
-@@ -133,6 +133,590 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
+@@ -133,6 +133,603 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports()
  	return result;
  }
  
@@ -92362,6 +92362,19 @@ index 60374910e21..4ff50e0b9c9 100644
 +			gpu_ms = 0.0f;
 +		}
 +	}
++	if (gpu_ms <= 0.0f) {
++		// No usable timestamp query (the normal web case): drivers that can measure GPU work
++		// another way (the WebGPU driver's queue submit -> completion round trip) report a
++		// wall-clock GPU frame time. Use it so the controller sees real headroom and can step
++		// up multiple rungs like native instead of only probing the presented interval.
++		const uint64_t frame_gpu_usec = RD::get_singleton()->get_last_frame_gpu_time_usec();
++		if (frame_gpu_usec > 0) {
++			gpu_ms = float(double(frame_gpu_usec) / 1000.0);
++			if (gpu_ms > DR_MAX_FRAME_MS) {
++				gpu_ms = 0.0f;
++			}
++		}
++	}
 +	p_viewport->dr_gpu_ms = gpu_ms;
 +	const float input_ms = gpu_ms > 0.0f ? gpu_ms : frame_ms;
 +
@@ -92462,7 +92475,7 @@ index 60374910e21..4ff50e0b9c9 100644
  void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  	if (p_viewport->render_buffers.is_valid()) {
  		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
-@@ -156,18 +740,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -156,18 +753,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
  				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
@@ -92506,7 +92519,7 @@ index 60374910e21..4ff50e0b9c9 100644
  			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
  				if (RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_SPATIAL)) {
  					// Prefer MetalFX spatial if it is supported, which will be much more efficient than FSR2,
-@@ -230,7 +836,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -230,7 +849,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  			if (use_taa && scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
  				// Temporal upscalers can't be used with TAA.
  				// Turn it off and prefer using the temporal upscaler.
@@ -92515,7 +92528,7 @@ index 60374910e21..4ff50e0b9c9 100644
  				use_taa = false;
  			}
  
-@@ -253,6 +859,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -253,6 +872,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
  				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -92523,7 +92536,7 @@ index 60374910e21..4ff50e0b9c9 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -314,6 +921,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+@@ -314,6 +934,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
  
  void RendererViewport::_draw_3d(Viewport *p_viewport) {
  #ifndef _3D_DISABLED
@@ -92532,7 +92545,7 @@ index 60374910e21..4ff50e0b9c9 100644
  	RENDER_TIMESTAMP("> Render 3D Scene");
  
  	if (p_viewport->use_occlusion_culling) {
-@@ -1059,6 +1668,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1059,6 +1681,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -92543,7 +92556,7 @@ index 60374910e21..4ff50e0b9c9 100644
  		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
  			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
  			return;
-@@ -1082,6 +1695,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1082,6 +1708,11 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  	}
  
  	_configure_3d_render_buffers(viewport);
@@ -92555,7 +92568,7 @@ index 60374910e21..4ff50e0b9c9 100644
  }
  
  void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
-@@ -1108,10 +1726,82 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
+@@ -1108,10 +1739,82 @@ void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport,
  	_configure_3d_render_buffers(viewport);
  }
  
@@ -92638,7 +92651,7 @@ index 60374910e21..4ff50e0b9c9 100644
  	// Clamp to reasonable values that are actually useful.
  	// Values above 2.0 don't serve a practical purpose since the viewport
  	// isn't displayed with mipmaps.
-@@ -1141,6 +1831,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
+@@ -1141,6 +1844,11 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
  		RSG::texture_storage->render_target_set_size(p_viewport->render_target, p_width, p_height, p_view_count);
  		_configure_3d_render_buffers(p_viewport);
  
@@ -92650,7 +92663,7 @@ index 60374910e21..4ff50e0b9c9 100644
  		p_viewport->occlusion_buffer_dirty = true;
  	}
  }
-@@ -1244,6 +1939,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
+@@ -1244,6 +1952,15 @@ RSE::ViewportUpdateMode RendererViewport::viewport_get_update_mode(RID p_viewpor
  	return viewport->update_mode;
  }
  
@@ -92784,7 +92797,7 @@ index 2c70de5eb89..9503df1cd96 100644
  	RSE::ViewportUpdateMode viewport_get_update_mode(RID p_viewport) const;
  	void viewport_set_vflip(RID p_viewport, bool p_enable);
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..c617c728b48 100644
+index eceb8b7ab67..c1d4a1049df 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -93807,8 +93820,19 @@ index eceb8b7ab67..c617c728b48 100644
  	upload_staging_buffers.max_size *= 1024 * 1024;
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
+@@ -8968,6 +9474,10 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
+ 	}
+ }
+ 
++uint64_t RenderingDevice::get_last_frame_gpu_time_usec() {
++	return driver ? driver->get_last_frame_gpu_time_usec() : 0;
++}
++
+ void RenderingDevice::capture_timestamp(const String &p_name) {
+ 	ERR_RENDER_THREAD_GUARD();
+ 
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..baa26563243 100644
+index f54a109b61f..1af1f7d42be 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -46,6 +46,7 @@
@@ -94003,6 +94027,17 @@ index f54a109b61f..baa26563243 100644
  	void _stall_for_previous_frames();
  	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
  
+@@ -1929,6 +2002,10 @@ public:
+ 	/****************/
+ 
+ 	void capture_timestamp(const String &p_name);
++
++	// Wall-clock GPU frame time (microseconds) reported by the driver, 0 if unavailable.
++	// Fallback for GPU-time measurement on backends without timestamp queries.
++	uint64_t get_last_frame_gpu_time_usec();
+ 	uint32_t get_captured_timestamps_count() const;
+ 	uint64_t get_captured_timestamps_frame() const;
+ 	uint64_t get_captured_timestamp_gpu_time(uint32_t p_index) const;
 diff --git a/servers/rendering/rendering_device_commons.cpp b/servers/rendering/rendering_device_commons.cpp
 index 8315cfcbd3b..a32bccb3d25 100644
 --- a/servers/rendering/rendering_device_commons.cpp
@@ -94100,7 +94135,7 @@ index 1fc530fa2e8..1dae98432f8 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..3829a83398d 100644
+index e6bb1dfd629..14f5f839616 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -94239,7 +94274,19 @@ index e6bb1dfd629..3829a83398d 100644
  	};
  
  	struct AttachmentReference {
-@@ -921,6 +1017,75 @@ public:
+@@ -837,6 +933,11 @@ public:
+ 	virtual void command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) = 0;
+ 	virtual void command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) = 0;
+ 
++	// Wall-clock GPU frame time (microseconds) measured by drivers that cannot use timestamp
++	// queries, 0 = unavailable. Used as a fallback for viewport GPU-time measurement (dynamic
++	// resolution needs a GPU-only frame time: a VSync-capped presented interval hides headroom).
++	virtual uint64_t get_last_frame_gpu_time_usec() { return 0; }
++
+ 	/****************/
+ 	/**** LABELS ****/
+ 	/****************/
+@@ -921,6 +1022,75 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -94315,7 +94362,7 @@ index e6bb1dfd629..3829a83398d 100644
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1108,9 @@ public:
+@@ -943,6 +1113,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;

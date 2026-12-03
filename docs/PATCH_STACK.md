@@ -12,7 +12,7 @@ active stack:
 
 | stack | base |
 |---|---|
-| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal and MABA-3 temporal-upscaler work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 952,086 B, `0005` 6,147,478 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
+| **`4.8-rc1`** branch (created/pushed with the 2026-11-28 rebase; the rebase stack commit is **`76d82e9993`**; the **engine stack tip is the 2026-12-01 realtime-shadow commit `f0b6b64eb38`**, above the 2026-11-30 Forward+ steady-state perf commit `4782fd20133`, the 2026-11-29 WebGPU hitch-diagnostics commit `edcc56dd97b`, the Forward Mobile override-bake commit `5c404c92e5e`, the bake-renderer guard, the requirement-gate and Safari-support commits and the 2026-11-28 18:31 fix commit `ac4e214f066`; the 2026-12-02 SDFGI/VoxelGI parity, positional-shadow, pmndrs-removal, MABA-3 temporal-upscaler and WebGPU dynamic-resolution GPU-time work are integrated as uncommitted working-tree changes in `/tmp/godot48-rc1` and carried by the regenerated bundle — `0003` 58,216 B, `0004` 956,234 B, `0005` 6,149,584 B, `0006` 15,147,616 B, `0007` 3,543,676 B, 1,814 changed files covered by the 1,818-path layer union, with 4 layer paths unmodified). The repo is **tag-free** since 2026-11-28 — every tag was deleted — and the only branch is
 `4.8-rc1` (the history-only `4.7.2` was deleted 2026-12-03). The old `4.8-beta5` branch/tag are gone (last tag `a7a5aefbe2`, the threads fix; branch tip `5da498f468f`; their commits are ancestors of `4.8-rc1`); the repo default branch was switched to `4.8-rc1` on 2026-11-28 | godot `master` at **`7c97c29779`** (`4.8-rc` state: `version.py` status `rc`; 86 commits after `67421f36e5`; upstream has **no** `4.8-rc1` git tag — that is our name), pinned in `../patches/upstream.lock` |
 
 The 4.7.2 stack was dropped on 2026-11-26 (branch deleted locally and from
@@ -859,8 +859,40 @@ engine code is line-for-line apart from the rung/percent helper names.
 input active): 1280x720 light → holds **1.00**, **165.0 fps**; 1920x1080 → calibration seeds 0.71,
 controller climbs to **0.78 after 10 s** (GPU time ~5.9 ms vs 6.06 ms budget → little multi-rung
 headroom) at **165.0 fps**; 2560x1440 → calibration fast path to the **0.30** floor, holds at
-152.6 fps (output-bound), 0 GPU-validation errors. Web (headless Chrome 158, 60 Hz cap) uses the
-presented-interval fallback and holds the cap with 0 GPU/SPIR-V errors. Bundle: `0005` 6,149,063 -> **6,147,478 B**; all 8 patches round-trip byte-identically.
+152.6 fps (output-bound), 0 GPU-validation errors. Web (headless Chrome 158, 60 Hz cap) then used the
+presented-interval fallback and held the cap with 0 GPU/SPIR-V errors (superseded by the GPU-time
+section below). Bundle: `0005` 6,149,063 -> **6,147,478 B**; all 8 patches round-trip byte-identically.
+
+## 2026-12-03: WebGPU dynamic resolution gets a real GPU-time source (native-like up-probes)
+
+The controller's timing input is GPU-only frame time (upstream `MabaBeginFrameGpu`): a VSync-capped
+presented interval cannot show headroom, so with the previous fallback the WebGPU governor probed
+only one 1 % rung per ~5 s (`gpu=0.00ms`). GPU timestamp queries are unusable on normal web pages:
+Chrome 158 advertises `timestamp-query` but has no `GPUCommandEncoder.writeTimestamp` (pass-level
+writes need `chromium-experimental-timestamp-query-inside-passes`; the standard method only appears
+with `--enable-unsafe-webgpu` — verified working there). The driver instead measures each frame's GPU
+work wall-clock time: the frame's single `wgpuQueueSubmit` is timed until
+`wgpuQueueOnSubmittedWorkDone` resolves (`RenderingDeviceDriverWebGPU::_arm_frame_gpu_time_measurement`
+/ `last_frame_gpu_time_usec`; ~0.5-1 ms idle and tracks load — 1.0 ms idle → 6.8 ms under a heavy
+dispatch in a 60 Hz rAF loop), exposed through
+`RenderingDeviceDriver::get_last_frame_gpu_time_usec()` /
+`RenderingDevice::get_last_frame_gpu_time_usec()`, and consumed by `RendererViewport::_dr_update()`
+only when timestamp queries report nothing (every other driver returns 0 → native behaviour unchanged;
+a driver with neither timing source still uses the presented interval). Files: the WebGPU driver
+(`0004`) + `rendering_device{,_driver}.{h,cpp}`, `renderer_viewport.cpp` (`0005`).
+
+Verified on a scratch TPS Forward+ export of this stack (Chrome 158 headless, WebGPU/Dawn-Metal,
+60 Hz): at 1280x720 `[DR] … gpu=7.7-10.1ms` against `target=16.67ms(display)`; after a forced
+down-phase the governor climbed **0.63 → 0.79 → 0.95 → 1.00 in ~20 s** in multi-rung probes (16 rungs
+at a time — the upstream headroom prediction, as on native) instead of the old 1 %-per-~5 s crawl,
+with 0 GPU-validation errors. At 3840x2160 the frame is output-bound (~17-22 ms of GPU time at every
+internal scale): it steps down and holds the 0.30 floor, with up-probes reverting at the margin
+(back-off 360) — the native output-bound behaviour.
+
+Bundle: `0004` 952,086 → **956,234 B**, `0005` 6,147,478 → **6,149,584 B**; 1,814 changed files /
+1,818-path union / 0 uncovered; all 8 patches round-trip byte-identically from a pristine
+`7c97c29779` checkout (`/tmp/fg-verify/roundtrip.sh --from-scratch`). The staged editor/templates and
+the published site are the pre-change builds; refresh pending.
 
 ## 2026-12-02: MABA 3 temporal upscaler added as a first-class 3D scaling mode (mode 6)
 

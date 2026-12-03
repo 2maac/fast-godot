@@ -4,7 +4,9 @@ Status: **2026-12-03 — first-class 3D scaling mode (added 2026-12-02), verifie
 natively (Metal) and on WebGPU (Chrome/Dawn); the two outputs are numerically
 identical, not bit-exact (74.8 dB PSNR at scale 0.59, 0.000 % of pixels differing
 by more than 2/255; 74.4 dB at scale 1.0). The dynamic-resolution governor is a
-direct port of the upstream MABA controller (2026-12-03).**
+direct port of the upstream MABA controller (2026-12-03). On WebGPU the governor now runs on a
+measured GPU frame time (queue submit -> completion wall clock), so its up-probes jump several rungs
+per probe exactly like native.**
 
 A temporal super-resolution upscaler ported from
 [MABA Upscaler 3](https://github.com/MABA-Studios321/MABA-Upscaler-3)
@@ -123,8 +125,11 @@ step and **doubles the waiting interval** (180 → 3600 good frames); after 300 
 probe is proven and the interval halves back down to 180. The timing input is the upstream's
 **recommended GPU-only frame time**: the engine enables the viewport render-time measurement
 (`RENDER_TIMESTAMP` `vp_begin`/`vp_end`) so a VSync-capped presented interval cannot hide GPU
-headroom; platforms without timestamp queries (the WebGPU driver disables them) fall back to the
-presented interval, which is the upstream's simple `MabaBeginFrame()` mode. The target is the VSync
+headroom. On WebGPU, where normal pages get no timestamp write method (see "GPU-time source on the
+web" below), the driver reports a wall-clock GPU frame time (submit -> queue completion) and the
+governor uses it as the GPU-only input, so it sees real headroom and jumps several rungs per probe
+like native; only if no driver timing is available at all does it fall back to the presented interval
+(upstream's `MabaBeginFrame()` mode). The target is the VSync
 interval (display refresh rate when reported, behavioural floor probe otherwise) or, when
 `dynamic_resolution_target_fps` is set, `1000 / fps`. It is **off by default**.
 
@@ -187,9 +192,11 @@ interval (display refresh rate when reported, behavioural floor probe otherwise)
       conservative 1 % steps down and exponentially rarer probes near the limit.
     The engine feeds this controller the **GPU-only frame time** (upstream `MabaBeginFrameGpu`) via
     the viewport render-time measurement (`RENDER_TIMESTAMP` `vp_begin`/`vp_end`), because a
-    VSync-capped presented interval cannot show GPU headroom. Where GPU timestamps are unavailable
-    (the WebGPU driver disables timestamp queries) the engine falls back to the presented interval,
-    i.e. upstream's `MabaBeginFrame()` mode. When the rate is bounded by something other than the
+    VSync-capped presented interval cannot show GPU headroom. Where GPU timestamp queries are
+    unusable (WebGPU: normal pages expose the feature but no timestamp write method), the driver's
+    measured wall-clock GPU frame time is used instead (see "GPU-time source on the web"), so the
+    same multi-rung prediction works there; only a platform with neither falls back to the presented
+    interval (upstream's `MabaBeginFrame()` mode). When the rate is bounded by something other than the
     internal scale (5K/1440p MABA output passes, post/CPU) the GPU time stays over budget and the
     1 %-per-step-down loop walks to `min_scale` and holds there.
 * **Floor** = `dynamic_resolution_min_scale`, clamped to the 0.30 ladder floor; ladder 0.30 (rung
@@ -202,6 +209,25 @@ interval (display refresh rate when reported, behavioural floor probe otherwise)
   any other mode it logs one warning and stays inert.
 * **Debug** (`.../debug=true`): `[DR] … scale/rung/ceil/lo/target(display|behavioural|fps)/frame/gpu/avg/over/good/upwait/probe/state`
   (a line on every rung change and every ~60 frames).
+
+**GPU-time source on the web.** Normal Chrome pages advertise the `timestamp-query` feature but
+expose **no timestamp write method** (`GPUCommandEncoder.writeTimestamp` is absent; pass-level writes
+need `chromium-experimental-timestamp-query-inside-passes`; with `--enable-unsafe-webgpu` the standard
+method appears and works — verified on Chrome 158/Dawn-Metal). The WebGPU driver therefore measures
+the frame's GPU wall-clock time itself: the frame's single `wgpuQueueSubmit` is timed until
+`wgpuQueueOnSubmittedWorkDone` resolves (`RenderingDeviceDriverWebGPU::last_frame_gpu_time_usec`),
+exposed through `RenderingDeviceDriver::get_last_frame_gpu_time_usec()` /
+`RenderingDevice::get_last_frame_gpu_time_usec()`. The estimate is ~0.5-1 ms idle and tracks real GPU
+load (1.0 ms idle → 6.8 ms under a heavy dispatch inside a 60 Hz rAF loop); it includes callback
+scheduling overhead, which makes it slightly conservative. `RendererViewport::_dr_update()` uses it
+whenever timestamp queries report nothing; every other driver returns 0, so native (timestamp) and the
+presented-interval fallback are unchanged. Measured on a TPS Forward+ export at 1280x720:
+`gpu=7.7-10.1 ms` against the `16.67ms(display)` target, and after a forced down-phase the governor
+climbed **0.63 → 0.79 → 0.95 → 1.00 in ~20 s** in 16-rung steps (the upstream headroom prediction on
+the measured GPU time) — the native multi-rung response, instead of the previous 1 %-per-~5 s crawl.
+At 3840x2160 the frame is output-bound (~17-22 ms of GPU time at every internal scale), so the
+governor floors at 0.30 and holds it with up-probes reverting at the margin — the same as native on
+an output-bound scene.
 
 **TPS demo.** Settings screen rows:
 
@@ -255,10 +281,10 @@ display server now reports the measured refresh rate (`[DR] … refresh=16.67ms`
 `cap=16.67ms(display)`) — `platform/web/js/engine/engine.js` samples the requestAnimationFrame
 cadence at startup (browsers, WebGPU included, expose no refresh-rate API) and
 `DisplayServerWeb::screen_get_refresh_rate()` returns it. With the demo preset at 0.375 and
-`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1` the upstream controller holds the measured cap
-on the presented-interval fallback (WebGPU disables timestamp queries, so `gpu=0.00ms`):
+`?bench=1&phases=0.375:6&dr=1&drmin=0.30&drdebug=1` the upstream controller holds the measured cap:
 `dscale=1.00`, **60.0 fps**, 15 `[DR]` lines over the run, 0 `GPUValidationError` /
-0 SPIR-V→WGSL errors. A synthetic monotonically-quantised 165 Hz rAF
+0 SPIR-V→WGSL errors. (That run predates the GPU-time source below and reported `gpu=0.00ms`; the
+same run now reports a measured GPU time of ~8-10 ms at 720p.) A synthetic monotonically-quantised 165 Hz rAF
 cadence gives `refresh=6.06ms` / `cap=6.06ms(display)` (the governor then correctly treats the real
 60 Hz frame rate as over budget and holds the floor); the estimator is covered by a 14-case unit
 test (60/120/144/165 Hz clean, coalesced/missed-frame cadences, load stalls, hidden tab, a
@@ -290,6 +316,8 @@ addon only jittered perspective cameras.
 | `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.{h,cpp}` | `SCALE_MABA` seam, lazy effect/motion-store creation, `ensure_maba()` context lifecycle |
 | `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp` | `use_upscaled_texture` includes MABA |
 | `servers/rendering/renderer_viewport.cpp` | availability/fallbacks, render-size switch, Forward+ gate; **dynamic-resolution controller** (rung ladder, measured display-refresh / behavioural VSync target, upstream MABA controller: EMA frame time, 20-frame down step, 180-frame up-probe, `[DR]` debug) |
+| `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` | wall-clock GPU frame time: submit → `wgpuQueueOnSubmittedWorkDone` measurement (normal web pages have no usable timestamp writes) |
+| `servers/rendering/rendering_device{,_driver}.{h,cpp}` | `get_last_frame_gpu_time_usec()` pass-through so the viewport can consume the driver's measured GPU time |
 | `platform/web/js/engine/engine.js`, `platform/web/js/libs/library_godot_display.js`, `platform/web/display_server_web.cpp` | web refresh-rate probe: startup rAF-cadence measurement + `DisplayServerWeb::screen_get_refresh_rate()` |
 | `scene/main/viewport.{h,cpp}`, `servers/rendering/rendering_server{,_default}.{h,cpp}` | `dynamic_resolution_*` Viewport properties + RenderingServer setters/project settings |
 | `servers/rendering/renderer_rd/effects/maba.{h,cpp}` | context reclaim across scale-only render-buffer reconfiguration (history preserved) |
