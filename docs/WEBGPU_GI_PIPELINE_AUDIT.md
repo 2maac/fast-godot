@@ -387,8 +387,8 @@ for the 5 SDFGI preprocess pipelines + the SDF scene variant and check them agai
 ## Resolution (2026-12-02)
 
 This audit predates the parity work in `docs/GI_PARITY.md`; several findings are now
-fixed in the WebGPU driver / RD renderer (patch stack regenerated, see
-`docs/PATCH_STACK.md` 2026-12-02):
+fixed in the WebGPU driver / RD renderer (patch stack regenerated for the
+2026-12-02 parity work):
 
 - **H2 (descriptor arrays flattened to element 0)** — SDFGI no longer uses texture
   arrays: each cascade is a separate binding (20–51) with explicit sampling helpers

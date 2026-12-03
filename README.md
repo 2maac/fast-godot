@@ -8,8 +8,8 @@ renderers.
 
 **This README is the single current-state document.** If this file and the
 machine disagree, the machine wins: re-run the [verification](#verification)
-commands and update the tables here. The old handoff documents are kept only as
-historical snapshots (see [Reference docs](#reference-docs)).
+commands and update the tables here. Superseded documentation (the old handoff,
+dated build/port logs) is not kept in the tree; git history has it if needed.
 
 ## Current state (verified 2026-12-03)
 
@@ -67,10 +67,26 @@ historical snapshots (see [Reference docs](#reference-docs)).
   and contain no CFFI symbols).
   Full list: [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md).
 
-**Not in the stack** (removed, documented in the historical snapshots): the
+**Not in the stack** (removed; see git history): the
 pmndrs spatial/temporal upscalers (2026-12-02), the engine dynamic-resolution
 port (2026-12-03), web shader baking (2026-12-01), the Forward Mobile / WebGL 2
 web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
+
+## Patch layers (`patches/`)
+
+| patch | paths | what it contains |
+|---|---:|---|
+| `0001-modules-grit` | 39 | Fast/Grit AOT GDScript→C++ compiler, editor plugin and toolchain provisioner (branch-archive bootstrap) |
+| `0002-modules-cffi` | 53 | CFFI native-FFI module (macOS/Linux/Windows; not built into web templates) |
+| `0003-web-html5-fast-export` | 19 | HTML5 Fast export platform and web hooks: Forward+ only, no web shader baking, occlusion culling (Embree), threads fix, Safari limits, measured refresh-rate probe |
+| `0004-webgpu-driver` | 34 | WebGPU driver (komm64/4.7 rebased to 4.8): push-constant ring, readback/upload conversions, SDFGI/VoxelGI resource paths, comparison samplers, per-binding sampler types, submission batching, GPU frame-time measurement, shader/Tint bake pipeline |
+| `0005-engine-renderer-patches` | 172 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
+| `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
+| `0007-tools-fixtures-docs` | 251 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
+| `0099-misc` | 30 | remaining touched files, Fast Godot icons/splash, native export plugin cleanups |
+
+The eight layers total the 1,818 layer paths stated above; the bundle is applied
+in this order and regenerated from the build tree with `tools/make-patches.sh`.
 
 ## Build and export
 
@@ -189,14 +205,13 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | TPS demo-side changes (`tps_*.patch`) and reference contracts (`MABA_UPSCALER`, `MABA_FRAMEGEN_PLAN`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`), TPS demo-side patches/screenshots, and historical snapshots |
-| `docs/archive/` | dated history that used to live in the handoff (build/port logs, superseded perf/port research) |
+| `docs/` | reference contracts (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`), TPS demo-side patches (`tps_*.patch`) and feature screenshots |
 | `out/editor-staging/` | staged editor, web-template zips and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
 
 - [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
-- [`docs/MABA_FRAMEGEN_PLAN.md`](docs/MABA_FRAMEGEN_PLAN.md) — MABA 3 Frame Generation: upstream method, pitfalls, measurement-first plan (not implemented).
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
-- **Historical snapshots** (kept for provenance; may contain stale "current" rows — this README supersedes them as the state source): [`docs/WEBGPU_HANDOFF.md`](docs/WEBGPU_HANDOFF.md) (the 2026-12-03 handoff), [`docs/PATCH_STACK.md`](docs/PATCH_STACK.md) (dated layer history), and everything in [`docs/archive/`](docs/archive/README.md).
+
+TPS demo-side changes are kept as [`docs/tps_*.patch`](docs/tps_adaptive_resolution.patch) with their reference screenshots. Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.

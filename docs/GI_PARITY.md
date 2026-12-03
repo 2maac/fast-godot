@@ -12,7 +12,7 @@ no SDFGI feature is disabled on WebGPU.**
   trace) paths are verified with identical baked-texture hashes and pixel-equivalent
   frames (§§4.2, 4.5, 4.6).
 * **Durability**: the engine/driver changes are in the regenerated, round-trip verified
-  patch bundle (`patches/0004`, `0005`; see `docs/PATCH_STACK.md`).
+  patch bundle (`patches/0004`, `0005`).
 * **Demo-level `LightmapGI` fallback removed** (it existed only because of the SDFGI
   divergence; deleted in round 9). The one documented limitation left is runtime
   `VoxelGI.bake()` on WebGPU, which needs synchronous mesh-surface readback that
@@ -509,7 +509,7 @@ cd demos/gi_parity && GODOT=/tmp/godot48-rc1/bin/godot.macos.editor.arm64 \
     LOG=/tmp/gi-parity-native.log ./run_native.sh sdfgi frames=240
 
 # Web capture: sync the instrumented tree into the shared toolchain source, export, serve, run
-# (see docs/WEBGPU_HANDOFF.md for the toolchain/hosting recipe; the Grit export rebuilds the
+# (see README.md for the toolchain/hosting recipe; the Grit export rebuilds the
 #  wasm from ~/fast_godot_toolchain/engine/source, so it must be synced first).
 
 # Diff
@@ -518,6 +518,6 @@ python3 tools/gi_parity_cmp.py /tmp/gi-parity-native.log /tmp/gi-parity-runs/gip
 
 The 2026-12-02 parity work is **landed**: the patch stack was regenerated from the patched
 tree and round-trip verified (all 8 patches byte-identical from a pristine `7c97c29779`
-checkout — see `PATCH_STACK.md`). `out/gi-parity-wip/` is a historical snapshot of the
+checkout). `out/gi-parity-wip/` is a historical snapshot of the
 engine files from that cycle; it is **not** a source of truth and must not be used to
 regenerate the stack.

@@ -3,7 +3,7 @@
 Minimal, all-procedural scene for checking that **realtime shadow mapping** works
 the same on the HTML5/WebGPU build as natively. Built for the 2026-12-02 fix
 (multi-light positional shadow atlas clears + forced dual-paraboloid omni
-shadows, see `docs/WEBGPU_HANDOFF.md`), because the TPS demo level is too dark
+shadows), because the TPS demo level is too dark
 to judge shadows by eye.
 
 Contents: a floor, a capsule "character", and one light of each type —
@@ -28,8 +28,7 @@ delta/visual harness, not a parity metric tool. A run passes when, for every
 light type, `sh1` shows a cast shadow that `sh0` does not (a ~0 delta means that
 light type renders no shadow on that platform) and the WebGPU delta is the same
 cast shadow as native's. The 2026-12-02 verification recorded the per-light
-shadow-on/off deltas in `docs/WEBGPU_HANDOFF.md` (pre-fix omni was 0.00 on
-WebGPU); for numeric native-vs-WebGPU image comparisons use the
+shadow-on/off deltas (pre-fix omni was 0.00 on WebGPU); for numeric native-vs-WebGPU image comparisons use the
 `demos/gi_parity` harness instead.
 
 ## Run natively (ground truth)

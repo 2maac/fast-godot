@@ -274,9 +274,7 @@ See `demos/maba_parity/README.md` for the scene options and the metrics recipe.
   translate the two shaders at first use like every other engine shader.
 * **Frame Generation is not ported** (see above). A correct per-pixel version could be
   built later on the same velocity buffer, but it needs render-loop scheduling
-  (`Viewport`/rendering-server level) and is out of scope of this mode; the upstream
-  method, its pitfalls and a measurement-first plan are in
-  [`MABA_FRAMEGEN_PLAN.md`](MABA_FRAMEGEN_PLAN.md).
+  (`Viewport`/rendering-server level) and is out of scope of this mode.
 
 ## Licensing / attribution
 
