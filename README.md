@@ -22,7 +22,7 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | round-trip | **re-verified 2026-12-03 18:14**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build [7558f0afd73]` — built 2026-12-03 18:17 from the committed stack (repeated-export fix + ported encryption tests), staged/installed 18:18 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, staged classes=1110 |
+| editor | `4.8.rc.custom_build [7558f0afd73]` — built 2026-12-03 18:17 from the committed stack (repeated-export fix + ported encryption tests), staged/installed 18:18 into `out/editor-staging/Fast_Godot_4.8.app` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, staged classes=1110. **The 2026-12-03 V2 authenticated-streaming PCK port postdates this build**: its export/packing code still writes the old MD5 (V1) pack format, so rebuild the editor and re-export both the template and the pack before testing V2 |
 | export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The TPS demo's `exports/web_fast.zip` is the current exported artifact (rebuilt 2026-12-03 17:36, carries `12a5eba844c`; its next export stamps the current stack commit) |
 | published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, re-exported 2026-12-03 17:36 from this stack with the `[12a5eba844c]` editor (the game banner reports it; hashes in the build record) |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
@@ -63,9 +63,13 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   enabled in `detect.py`, no build-time warning); `threads=yes` templates fixed
   and verified (opt-in — they need COOP/COEP hosting for `crossOriginIsolated`);
   Safari Forward+ fixes (per-stage storage limits in `engine.js`, 44-texture
-  cluster gate); white-box PCK encryption for HTML5 exports (a fresh pack key and
-  template per export, which also makes repeated exports in one editor session work;
-  [details](docs/WHITE_BOX_PCK_ENCRYPTION.md)); **the HTML5 exporter
+  cluster gate); white-box PCK encryption with the **V2 authenticated streaming
+  format** for HTML5 **and** native Fast templates (fresh pack key and template
+  per export, which also keeps repeated exports in one editor session working;
+  per-64 KiB-chunk GMAC tags, on-demand chunk decode, parallel decode windows,
+  pack index verified at load; [details](docs/WHITE_BOX_PCK_ENCRYPTION.md)); **the
+  V2 format is a break from the old MD5 form — templates and packs from older
+  builds must be re-exported**; **the HTML5 exporter
   refuses a project whose GDScript references CFFI** (the web templates have no
   CFFI module, so such a project could not run): the export dialog lists the
   offending scripts, and both the export dialog and `--export-release` stop before
@@ -90,7 +94,7 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0002-modules-cffi` | 53 | CFFI native-FFI module (macOS/Linux/Windows; not built into web templates) |
 | `0003-web-html5-fast-export` | 19 | HTML5 Fast export platform and web hooks: Forward+ only, no web shader baking, occlusion culling (Embree), threads fix, Safari limits, measured refresh-rate probe |
 | `0004-webgpu-driver` | 34 | WebGPU driver (komm64/4.7 rebased to 4.8): push-constant ring, readback/upload conversions, SDFGI/VoxelGI resource paths, comparison samplers, per-binding sampler types, submission batching, GPU frame-time measurement, shader/Tint bake pipeline |
-| `0005-engine-renderer-patches` | 173 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption, driver traits |
+| `0005-engine-renderer-patches` | 173 | engine/renderer/editor patches: Forward+ seams, MABA 3 temporal upscaler, SDFGI/VoxelGI parity, shadow-atlas fixes, FSR 1/2 + TAA/MSAA WebGPU paths, white-box PCK encryption with the V2 authenticated streaming decode + GMAC tags, driver traits |
 | `0006-thirdparty-vendored` | 1220 | vendored Tint + SPIRV-Tools and the MABA Upscaler 3 license/NOTICE |
 | `0007-tools-fixtures-docs` | 252 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
 | `0099-misc` | 34 | remaining touched files, the `[<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
@@ -239,9 +243,20 @@ git worktree add --detach /tmp/godot48-tests 7c97c29779 && ./tools/apply.sh /tmp
 STAGE_EDITOR=0 bash /tmp/godot48-tests/tools/build-editor.sh -Engine /tmp/godot48-tests tests=yes
 /tmp/godot48-tests/bin/godot.macos.editor.arm64 --headless --test \
   --test-case="*FileAccessEncrypted*,*GHASH*,*EditorExportPreset*"
-# expect: 15 test cases / 479 assertions passed; the negative-path ERROR lines
-# (MD5 mismatch, refused block, wrong magic, truncated file) are expected.
+# expect: 13 test cases / 492 assertions passed, 0 failed (FileAccessEncrypted
+# 8/154, GHASH 4/330, EditorExportPreset 1/8; the negative-path ERROR lines — failed
+# authentication, refused block, wrong signature, truncated file — are expected).
+# The earlier V1 suite was 15 cases / 479 assertions; the V2 suite is smaller because
+# the MD5-format cases were replaced by the chunk/tag cases.
 ```
+
+The V2 export checks were run 2026-12-03 for both an HTML5 Fast (`threads=no`) and a
+macOS Fast preset with encryption on: 0 plaintext `res://` strings and 0 pack-key
+occurrences in the shipped files, 10 `GDE2GMAC` bodies in the 268,581,404 B pck, and
+clean boots of both exports with an O(1) encrypted-file open and a 256 MiB encrypted
+asset read back correctly (native ≈672 MiB/s on the worker pool; web ≈111 MiB/s
+synchronously). The recipe and recorded numbers are in
+[`docs/WHITE_BOX_PCK_ENCRYPTION.md` §9](docs/WHITE_BOX_PCK_ENCRYPTION.md#9-tests-and-verification).
 
 Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 `demos/maba_parity/run_native.sh`, `demos/shadow_parity` (see their READMEs).
@@ -286,6 +301,6 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
-- [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) — white-box PCK encryption for Fast exports: per-export pack key, table-network generator, runtime CFB decode path, build/export wiring, key lifecycle, tests.
+- [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) — white-box PCK encryption for Fast exports: per-export pack key, table-network generator, V2 authenticated streaming decode (per-chunk GMAC, parallel windows, native + web), build/export wiring, key lifecycle, tests.
 
 Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.

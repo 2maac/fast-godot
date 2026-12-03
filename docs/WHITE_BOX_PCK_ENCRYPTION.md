@@ -1,15 +1,27 @@
 # White-box PCK encryption (Fast exports)
 
-Status: **2026-12-03 — implemented in the `4.8-rc1` patch stack** (the README's
-*Current state* row names the build identity of the artifacts this source produces).
-The PCK encryption *format* is stock Godot (AES-256-CFB file bodies + MD5 header);
-what this stack adds is that the **per-export pack key is baked into a white-box
+Status: **2026-12-03 — the authenticated streaming (V2) design is implemented in the
+`4.8-rc1` patch stack** (the README's *Current state* row names the build identity of
+the artifacts this source produces). The container is no longer stock Godot's
+AES-256-CFB + MD5 form: the stack writes and reads its own **V2** layout — `GDE2`
+signature, 64 KiB ciphertext chunks, one keyed GMAC tag per chunk, on-demand chunk
+decode instead of whole-file buffering — for **both native and web Fast templates**
+(§7). The V1/MD5 form is refused, so **templates and packs from older builds must be
+re-exported** (§2, §3). The **per-export pack key is still baked into a white-box
 AES-256 table network** compiled into the project's Fast template, so the exported
-game never holds the pack key. Ported to 4.8 on 2026-11-26 (git history:
-`d0bcf08cea3`, provenance in `git show d0bcf08cea3:WEBGPU_HANDOFF.md`, section *PCK
-encryption — white-box keystream*). The generated table network has been re-validated
-against the FIPS-197 AES-256 ECB vector, and the in-tree tests plus the
-repeated-export fix are covered in [Tests and verification](#9-tests-and-verification).
+game never holds the pack key; the same tables now also key the GMAC tags and the
+streaming CFB keystream. Re-ported from the 4.7.2 V2 stack on 2026-12-03 (git history:
+`d0bcf08cea3` ported the white-box scheme to 4.8 on 2026-11-26; provenance in
+`git show d0bcf08cea3:WEBGPU_HANDOFF.md`, section *PCK encryption — white-box
+keystream*). The table network remains validated against the FIPS-197 AES-256 ECB
+vector. **Verified 2026-12-03** on this port: a `tests=yes` editor build passes the
+13-case / 492-assertion `FileAccessEncrypted` + `GHASH` + `EditorExportPreset` suite,
+and two encrypted exports built from this stack — HTML5 Fast (`threads=no`) and macOS
+Fast — each boot with a **V2 pack**, 0 plaintext resource paths, 0 occurrences of the
+pack key in the shipped files, an O(1) encrypted-file open, and a whole 256 MiB
+encrypted asset read back correctly (native ≈672 MiB/s through the worker pool, web
+≈111 MiB/s synchronously). Numbers and recipes:
+[Tests and verification](#9-tests-and-verification).
 
 This document is engine reference material for the implementation as it exists in
 the patch stack. The stack's current-state summary and build/export rules stay in the
@@ -22,23 +34,30 @@ encrypts a PCK with a 256-bit key compiled into the export template, which norma
 means one template build per key. The Fast export pipeline already builds a template
 per project (Grit compiles the project's GDScript into it), so this stack uses a
 **fresh random pack key for every export** and bakes that key into white-box lookup
-tables inside that one template. The pack is encrypted with the same key.
+tables inside that one template. The pack is encrypted with the same key. The
+container is the stack's own **V2 authenticated-chunk format** (§7), which broke away
+from stock Godot's MD5 form on 2026-12-03; it streams chunk by chunk at runtime and
+carries a keyed GMAC tag on every 64 KiB of ciphertext, on **native and web Fast
+templates alike**.
 
 | threat | effect |
 |---|---|
 | static extraction from the shipped wasm/binary | no pack key exists as bytes or instruction immediates; only a masked, shuffled table network |
-| process memory dump / breakpoint at the decode loop | the process holds the tables and, transiently, one 16-byte CFB keystream block; `script_encryption_key_get()` returns zeros in a white-box template |
-| copying the PCK to another template / another export | fails — the tables are keyed to that export's pack key |
+| process memory dump / breakpoint at the decode loop | the process holds the tables and, transiently, one 16-byte CFB keystream block plus the 64 KiB chunk being decoded (and, for a large read, the bounded decode windows); `script_encryption_key_get()` returns zeros in a white-box template |
+| copying the PCK to another template / another export | fails — the tables are keyed to that export's pack key and the pack directory's GMAC tags do not verify |
 | `strings`/`grep` over the pack | resource paths and scripts are not plaintext (`Encrypt Index` also encrypts the directory) |
 
 Not protected (by design; see [Limits](#10-limits-of-the-obfuscation)):
 
 * a determined analyst can reverse or emulate the table network — this is hardened
   obfuscation, not DRM;
-* decrypted resources live in process memory while open, exactly as in stock Godot
-  (the format is not a streaming/authenticated container);
-* the per-file integrity check is the stock unkeyed MD5 — it catches corruption and
-  template/pack mismatches, not a targeted attacker with known plaintext;
+* decrypted resources live in process memory **per chunk** while they are read, not as
+  a whole-file plaintext copy; editor/plain engine builds with an explicit key keep the
+  stock buffered whole-file form for dev tooling (§7);
+* integrity is a **keyed per-chunk GMAC**, verified over the ciphertext before decryption
+  — it catches corruption, template/pack mismatch, and tampering, reordering, dropping,
+  splicing or truncating chunks, but it is not a signature/DRM and there is no whole-file
+  hash inside the encrypted container any more (the MD5 V1 form was removed);
 * the build machine sees the plaintext pack key during the export (`§8`);
 * web builds have no debugger-detection hook, so anti-debug does nothing there.
 
@@ -49,6 +68,15 @@ Not protected (by design; see [Limits](#10-limits-of-the-obfuscation)):
 | **user / script encryption key** (32 bytes, 64 hex) | preset *Encryption → Encryption Key*, or the `GODOT_SCRIPT_ENCRYPTION_KEY` environment variable (env wins) | seeds the table *encoding* and identifies the isolated build tree; **not** the key the pack is encrypted with | no — it is not compiled into a white-box template at all |
 | **pack key** (32 random bytes) | generated per export by `CryptoCore::generate_random()` (OS CSPRNG) | encrypts the PCK; the same key is baked into the template's tables | no — only table-encoded |
 | **white-box seed** (16 random bytes) | `GRIT_WB_SEED`, `secrets.token_hex(16)` per export | randomises table encodings/slot order so every export differs | n/a (not secret; affects table bytes only) |
+
+**Format break — re-export templates *and* packs.** The on-disk container changed on
+2026-12-03 from the stock MD5 (V1) form to the V2 authenticated-chunk form (§7). The
+template and the pack it decrypts are a matched pair in either format, but V1 and V2
+do not interoperate: a V2 template refuses a pack written before the port, and a V1
+template cannot read a V2 pack. After updating the stack, **re-export**: do not pair
+a warm `<project>/exports/*_fast.zip` (or an old staged editor) with a newly written
+pack, and do not pair a new template with an old pack. The first export after the
+update rebuilds both anyway.
 
 The user key is still required and validated (64 hexadecimal characters) because the
 stock exporter resolves it for the same env var the plugin repurposes, and because it
@@ -139,12 +167,21 @@ Step by step, with the code that does each:
    (`§5`).
 9. **Template install and packing.** The built template becomes the project's Fast
    template (`<project>/exports/web_fast.zip`, `macos_fast.zip`, …). The stock packer
-   then writes the PCK: files matching the include/exclude filters are encrypted
-   individually, and the directory is encrypted if *Encrypt Index* is on; both use the
-   pack key through the injected env var.
+   then writes the PCK through the stack's V2 writer (§7): files matching the
+   include/exclude filters are encrypted individually, and the directory is encrypted
+   if *Encrypt Index* is on; both use the pack key through the injected env var. Every
+   encrypted body gets the authenticated-chunk header and its per-chunk GMAC tags, so
+   a pack written here is unreadable by a pre-V2 template.
 10. **Cleanup.** `GritExportPlugin::_export_end()` restores
     `GODOT_SCRIPT_ENCRYPTION_KEY` to its previous value (or unsets it) so the pack key
     cannot leak into the next export.
+
+**Warning — this flow re-exports the pack in the new format.** The template build and
+the pack write in the same export, so exporting once after the V2 port is enough to
+get a matched V2 pair. Do not reuse a PCK from an earlier build with the new template,
+or an older template with the new PCK: the format change is a hard break and the pack
+either fails at the directory authentication check or its files fail at the first
+read (§7). See the note in §2.
 
 ### Re-exporting in the same editor session
 
@@ -165,10 +202,14 @@ The white-box path lives in the **PCK reader/writer** and in the **per-project
 template build**, so it is not tied to one platform. Any Fast preset whose template is
 built by Grit can be encrypted: on macOS that is **HTML5 Fast** and **macOS Fast**, and
 on Linux or Windows it is **HTML5 Fast** plus that host's **Linux Fast** /
-**Windows Fast** preset. The 4.8 port and its verification were done on HTML5 Fast (the
-case the README calls out), and the generated anti-debug prelude has hooks for macOS,
-Windows and Linux, which is what a native Fast template needs. Stock (non-Fast)
-platforms are untouched: they keep upstream Godot's compiled-in-key scheme.
+**Windows Fast** preset. The V2 streaming decoder is the same C++ code in **web and
+native** Fast templates: `threads=yes` web templates and native templates decode large
+reads on the worker pool, and the published `threads=no` web default decodes the same
+windows synchronously on the calling thread (§7). The 4.8 white-box port and its
+recorded verification were done on HTML5 Fast (the case the README calls out), and the
+generated anti-debug prelude has hooks for macOS, Windows and Linux, which is what a
+native Fast template needs. Stock (non-Fast) platforms are untouched: they keep
+upstream Godot's compiled-in-key scheme.
 
 Grit being disabled does not disable encryption: a VM-only preset builds its template
 through the same helper with the same key files (`_prepare_vm` → `_build_template`),
@@ -223,9 +264,10 @@ keystream provider to protect) and is compiled into the template:
 
 `grit_tracing_allowed()` caches the answer in a function-local `static` (the ptrace
 call only takes effect once), so it is a one-time check rather than per-block work.
-When tracing is detected the provider reports unavailable; the pack loader then takes
-the zero-key fallback and the MD5 check fails, so **an encrypted pack does not open
-under a debugger** — the intended outcome, not a bug.
+When tracing is detected the provider reports unavailable and the block function
+zeroes/refuses its output; the pack loader then takes the zero-key fallback and the
+V2 tag check fails, so **an encrypted pack does not open under a debugger** — the
+intended outcome, not a bug.
 
 ### Why the file is rebuilt for every export
 
@@ -234,7 +276,8 @@ target is `CommandNoCache`, so each export regenerates the file; the helper also
 deletes any earlier generated key file in the profile trees before building, for
 toolchains whose script predates the `env.Value` dependencies. Without this, a warm
 tree would keep the previous export's tables, the pack would be encrypted with the new
-key, and the template would fail with the MD5/template-mismatch error.
+key, and the template would fail the pack directory's GMAC check — the pack does not
+load.
 
 ## 6. Table-network construction (`core/core_builders.py`)
 
@@ -305,57 +348,194 @@ and the key exists solely in the masked tables' contents.
 ## 7. Runtime decode path
 
 The runtime only ever needs AES **block encryption** (CFB decryption is
-`P XOR E(prev_cipher_block)`), which is why a network that encrypts is enough and no
-inverse tables are needed.
+`P XOR E(prev_cipher_block)` and the GMAC tag mask is `E(K, nonce)`), which is why a
+network that encrypts is enough and no inverse tables are needed. The V2 decoder is the
+same code on native and web; the difference is only whether a large read fans out on
+the worker pool (§ *Web* below).
 
-### `FileAccessEncrypted::open_and_parse_keystream()`
+### On-disk layout (V2)
 
-Added next to the stock `open_and_parse()` (`core/io/file_access_encrypted.{h,cpp}`,
-patch 0005), with a function-pointer provider type:
+An encrypted body is the header, then the chunk-tag table, then the CFB ciphertext:
+
+| field | size | value |
+|---|---:|---|
+| magic (only when opened with the outer magic) | 4 | `GDE2` = `0x32454447` |
+| format signature | 16 | `GDE2GMAC` followed by the 8 trailer bytes `00 00 00 00 00 00 00 01`, written where V1 kept the plaintext MD5 |
+| plaintext length | 8 | `u64` |
+| chunk count | 8 | `u64` |
+| chunk geometry | 4 | `4096` (`ENCRYPTED_CHUNK_BLOCKS`, i.e. 64 KiB of ciphertext) |
+| reserved | 4 | 0 |
+| IV | 16 | per file |
+| chunk tags | 16 × chunk count | one 128-bit GMAC tag per 64 KiB ciphertext chunk |
+| ciphertext | `ceil(length/16) × 16` | AES-256-CFB, zero-padded to the block size |
+
+One chunk is 64 KiB = 4096 AES blocks, so the tag table costs 16 bytes per 64 KiB
+(**0.024 %** overhead); the last chunk of a file may be short and is
+authenticated as-is. The reader refuses any file whose geometry does not match its
+length (`chunk_blocks != 4096`, a chunk count inconsistent with the ciphertext length,
+a ciphertext shorter than the header says), so a corrupt header cannot make it allocate
+or read unbounded amounts. The V1/MD5 form is not accepted at all: `ERR_FILE_UNRECOGNIZED`
+when the outer magic is present, `ERR_FILE_CORRUPT` when the signature is checked
+directly.
+
+### Per-chunk GMAC
+
+Each tag authenticates the **ciphertext** of one chunk and is bound to that chunk's
+position and to the file's shape:
+
+```
+H       = E(K, 0^16)                                  # GMAC hash key
+nonce_i = IV XOR (i + 1)  (in the low 8 bytes)        # unique per file and chunk
+tag_i   = GHASH_H(index || chunk_count || plaintext_length || C_i) XOR E(K, nonce_i)
+```
+
+Because the tag covers only ciphertext it is checked **before** decryption
+(encrypt-then-MAC), and because it binds index, chunk count and plaintext length, a
+flipped byte, a reordered/dropped/spliced chunk, a changed length or a truncated file
+is detected. Each chunk has its own mask (the GCM nonce), so tags of different chunks
+leak nothing about each other or about `H`.
+
+`GHASH` is `core/crypto/ghash.h`: the GF(2^128) multiply in GCM bit order with two
+implementations behind one API — a portable 8-bit table path and a hardware
+carry-less-multiply path (PMULL on ARMv8 crypto, PCLMULQDQ on x86-64), chosen once per
+process; wasm and cores without the crypto extension use the table path. The table is
+64 KiB per hash key, built once and cached **thread-locally** (the hash key is
+`E(K, 0)`, the same for every file of a pack, so a thread only compares the 16-byte key
+after the first chunk). Measured 1.7 GiB/s on the build machine with the table path
+versus 0.7 GiB/s for the earlier 4-bit form. In a white-box template `H` and the nonce
+masks come from the compiled table network (§5); a key build computes them with
+`CryptoCore::AESContext`.
+
+### Open: header and tag table only
+
+`open_and_parse_keystream()` (`core/io/file_access_encrypted.{h,cpp}`, patch 0005) is
+the read entry point for both the pack directory and pack files:
 
 ```cpp
 typedef bool (*BlockEncryptFunc)(const uint8_t in[16], uint8_t out[16]);
 Error open_and_parse_keystream(Ref<FileAccess> p_base, BlockEncryptFunc p_block_encrypt,
-                               bool p_with_magic = true);
+                               bool p_with_magic = true, bool p_verify_at_open = false);
 ```
 
-It reads exactly the stock file header — optional `GDEC` magic, 16-byte MD5, `u64`
-plaintext length, 16-byte IV — reads the whole ciphertext body, then decodes
-CFB-128 block by block: `keystream = provider(prev)`, XOR into the data, `prev` =
-ciphertext block, starting from the IV. The `key` vector is cleared ("no key exists in
-this process"), and the keystream/`prev`/cipher temporaries are wiped with
-`SecureMemory::zero()` on both success and failure. The stock MD5 check runs on the
-plaintext afterwards; if the provider returns false mid-block the open fails with
-`ERR_UNAVAILABLE` ("The white-box keystream provider refused a block (a debugger may
-be attached).") and the plaintext buffer is cleared.
+It reads the header, validates the signature and geometry, reads the tag table, and
+keeps only the header values + tags for the lifetime of the open file; the base file
+stays open for on-demand chunk reads. The pack key never exists: `key` is empty and the
+CFB keystream and tag masks are asked from the provider one block at a time. It computes
+`H = provider(0^16)` immediately; if the provider refuses a block (a debugger is
+attached, or the tables are stale) the open fails with `ERR_FILE_CORRUPT` and a message
+saying so.
+
+With `p_verify_at_open = true` every chunk tag is checked during the open — the
+encrypted **pack directory** uses this, because it is small and a template/pack mismatch
+has to stop the pack from loading rather than surface as corrupt resources later. Pack
+files are opened with `p_verify_at_open = false` and authenticate lazily.
+
+The key path (`open_and_parse(p_base, key, MODE_READ)`) stays for editor/plain engine
+builds and trusted dev tooling: it reads the buffered ciphertext, verifies **all** V2
+tags first, then CFB-decrypts the whole body. The MD5 check is gone; the tag check
+replaces it.
+
+### Reading: on-demand chunks, one-chunk cache
+
+A streaming reader hands out bytes only after the chunk that contains them has been
+decoded and authenticated:
+
+* a read that covers **part** of a chunk still decodes and authenticates the **whole**
+  chunk before returning any of its bytes, so a seek pattern cannot dodge the check;
+* CFB-128 needs only the previous *ciphertext* block, so the chunk is read from one AES
+  block (16 bytes) in front of it (the first chunk starts from the IV). Random access
+  therefore needs no replay from the file start;
+* one decoded 64 KiB chunk is cached (`auth_plain` / `auth_plain_index`), so a reader
+  that asks for 4 KiB at a time decodes and authenticates each chunk once, not sixteen
+  times;
+* a failed tag is sticky (`verify_failed`): every later read returns 0,
+  `get_error()` reports `ERR_FILE_CORRUPT`, and nothing unauthenticated is returned.
+  The cache and the keystream scratch are wiped with `SecureMemory::zero()` on close.
+
+### Parallel decode: independent 64 KiB windows
+
+A single read of **at least 1 MiB** (`STREAM_PARALLEL_MIN_BYTES`) is decoded as
+independent CFB windows on Godot's `WorkerThreadPool`:
+
+* a task handles **256 KiB of ciphertext = 4 chunks**; every task authenticates the
+  chunks it decoded in the **same task**, so verification needs no second pass and no
+  in-file-order digest;
+* up to **8 tasks** by default (capped by the pool's thread count); the running game can
+  cap it with `GRIT_DECODE_THREADS=1…8`, where **1 decodes on the calling thread**;
+* a bounded **ciphertext slab pipeline** (one 256 KiB + 16-byte slot per in-flight
+  task, at most 8) is reused as tasks complete, so memory stays bounded and no whole
+  file is read before decoding;
+* the head and tail of the read, and a file's short last chunk, go through the
+  single-chunk path, which authenticates them too;
+* submitted tasks are joined before `get_buffer()` returns — on the success and the
+  failure paths — so a failed window fails the read (it returns 0,
+  `ERR_FILE_CORRUPT`) instead of being reported as a successful short read.
+
+The decode work is identical to the serial path (same table lookups, same keystream
+order); only the concurrency changes.
+
+### Web: identical code, `threads=no` decodes synchronously
+
+The V2 loader and tag checks are compiled for wasm exactly as for native, so the
+on-disk format and its verification are the same:
+
+* **`threads=yes`** web templates use the worker pool exactly like native Fast templates;
+* **`threads=no`** web templates (the published default) decode the same chunk windows
+  **synchronously on the calling thread** with the same bounded slab memory and the same
+  per-chunk authentication. `THREADS_ENABLED` is false there, so no thread is spawned;
+  the parallel branch compiles out. Behaviour, format and authentication are identical;
+  only the concurrency differs.
+
+### Which builds stream
+
+* **White-box templates (all Fast exports, native and web):** `§5`'s compiled-in table
+  network is the block provider and `script_encryption_key_keystream_available()` is
+  true, so the file is **fully streaming**: only header+tags are held, chunks are decoded
+  on demand, and `E()` for both the CFB keystream and the GMAC tags comes from the same
+  tables. The pack key never exists in the process.
+* **Editor and plain engine builds** (explicit key, split-share key file): no keystream
+  provider, so the loader copies the key and uses the buffered whole-file key path.
+  These are trusted development tools; the same V2 format and tags are still verified,
+  just before the buffered decryption.
+* A template under a **debugger** (or a keyless split-share template) makes the loader
+  take the zero-key fallback; that key is all zeros in a white-box template, so the
+  fallback cannot accidentally work — it fails the tag check.
 
 ### Pack loader
 
-Both stock load paths in `core/io/file_access_pack.cpp` were rerouted (patch 0005):
+Both load paths in `core/io/file_access_pack.cpp` were rerouted (patch 0005):
 
 1. **Encrypted pack directory** (`PackedSourcePCK::try_open_pack`): when
    `PACK_DIR_ENCRYPTED` is set and the build has a keystream provider, the directory
-   blob is opened with `open_and_parse_keystream(..., false)`. It is verified at pack
-   open, so a mismatched template fails the pack load instead of surfacing as
-   corrupted files later.
-2. **Encrypted files** (the `FileAccessPack` constructor, entries flagged
-   `PACK_FILE_ENCRYPTED`): the same call for each file as it is opened, and on failure
-   the underlying handle is unref'd before the error is raised, so the raw ciphertext
-   cannot be read through a failed entry.
+   blob is opened with `open_and_parse_keystream(..., /*p_verify_at_open=*/true)`. The
+   tags are checked **eagerly at load**, so a wrong or stale template fails the pack
+   load immediately with a clear message instead of surfacing as corrupted files later.
+2. **Encrypted entries** (the `FileAccessPack` constructor, entries flagged
+   `PACK_FILE_ENCRYPTED`): `open_and_parse_keystream(..., /*p_verify_at_open=*/false)`;
+   each chunk authenticates as it is read. On a failed open the underlying handle is
+   unref'd before the error is raised, so the raw ciphertext cannot be read through a
+   failed entry, and a failed entry **reads as nothing**.
 
-In both paths the loader first calls `script_encryption_key_keystream_available()`;
-if the build has no provider (editor/split-share build, or a debugger is attached) it
-falls back to copying `script_encryption_key_get()`'s 32 bytes into a `Vector` and
-using the stock `open_and_parse()`. In a white-box template that key is all zeros, so
-the fallback cannot accidentally work — it fails the MD5 check, which is the desired
-"no pack under a debugger / no table-key recovery" behaviour. The stack's
-`TOOLS_ENABLED` branch (explicit `p_decryption_key` when the built-in key is zero) is
-unchanged from upstream, so editors can still open encryptions they have the key for.
+`FileAccessPack` now reports a short read as a short read and propagates
+`ERR_FILE_CORRUPT` from the layer below instead of pretending the requested length was
+returned — a failed authentication can no longer look like a successful read of
+zero/uninitialised bytes. In both paths the loader first calls
+`script_encryption_key_keystream_available()`; if the build has no provider
+(editor/split-share build, or a debugger is attached) it falls back to copying
+`script_encryption_key_get()`'s 32 bytes into a `Vector` and using the buffered
+`open_and_parse()`. The stack's `TOOLS_ENABLED` branch (explicit `p_decryption_key` when
+the built-in key is zero) is unchanged from upstream, so editors can still open
+encryptions they have the key for.
 
-There is one full decryption per opened file: the stock `FileAccessEncrypted` design
-reads and decodes the whole file when it is opened (no streaming, no random-access CFB
-windows). The white-box port deliberately kept that semantics so the on-disk format
-and the rest of the engine did not change.
+### Writer
+
+`FileAccessEncrypted::_close()` in write mode emits V2: it zero-pads the buffered
+plaintext to the AES block size, CFB-encrypts it, computes one GMAC tag per 64 KiB of
+the resulting ciphertext (after encryption, because the tags cover ciphertext), then
+writes magic/signature/length/chunk count/geometry/IV/tags/ciphertext. It wipes the
+plaintext, the key (unlock + zero) and the hash key afterwards. The exporter's pack
+writer still buffers one plaintext file at a time before writing it — that is the
+trusted build machine, not the shipped runtime.
 
 ## 8. Key lifecycle and where secrets live
 
@@ -386,26 +566,108 @@ export has a fresh pack key.
 
 ## 9. Tests and verification
 
-### Recorded port verification (2026-11-26, git history)
+### Verification status
 
-`d0bcf08cea3` re-ported the 4.7.2 white-box scheme to 4.8 and records: an encrypted
-`test_project` export contains no plaintext resource paths, boots in Chrome/WebGPU with
-**0 errors and no key present**, and an unencrypted export is byte-identical to before
-the port. That is the last recorded end-to-end check; re-run the recipe below after
-changing any of the encryption code.
+Verified 2026-12-03 on the build machine: a `tests=yes` editor build of this stack
+(a scratch worktree), the unit suites below, fresh Fast templates for an HTML5 Fast
+and a macOS Fast preset, and encrypted exports of a 256 MiB-asset project booted both
+natively and in headless Chrome/WebGPU. Recorded results:
 
-### Table-network check (re-done for this document)
+* **unit suites:** 13 test cases / 492 assertions passed, 0 failed —
+  `FileAccessEncrypted` 8 cases / 154 assertions (seven V2 cases plus the
+  `GRIT_FAE_BENCH` case, whose body only runs when that env var is set), `GHASH`
+  4 / 330, `EditorExportPreset` 1 / 8; the negative-path ERROR lines are expected;
+* **bench** (plain-AES stand-in provider, 256 MiB payload): open `0.000 s` (the O(1)
+  header parse only); one full read 0.263-0.286 s at the default 8 decode tasks
+  (≈893-975 MiB/s) versus 1.363-1.382 s at `GRIT_DECODE_THREADS=1` (≈185-188 MiB/s);
+  512 MiB at 8 tasks 0.744-0.753 s (≈680-688 MiB/s); on-disk 268,501,052 B for a
+  268,435,456 B payload (header + 64 KiB-chunk tags = 0.024 % overhead, plus padding
+  of a non-block-aligned last chunk);
+* **native export** (macOS Fast, encrypted directory and files): pck 268,581,404 B,
+  10 `GDE2GMAC` bodies, 0 `res://` strings, pack key 0 occurrences in both the template
+  binary and the pck; boot:
+  `BIG-PART open_us=28 read64k_us=452`, `BIG-FULL open_us=22 read_us=381423`
+  (268,435,456 B ≈672 MiB/s through the native worker pool), and a seeked
+  4,194,309 B read in 7,783 us;
+* **web export** (HTML5 Fast, `threads=no`, same project and preset): pck
+  268,581,404 B, `index.wasm` 50,614,583 B, same pack/key checks pass; headless
+  Chrome/WebGPU boot prints `WebGPU 1.0 - Forward+` and
+  `BIG-PART open_us=80 read64k_us=655`, `BIG-FULL open_us=20 read_us=2313545`
+  (268,435,456 B ≈111 MiB/s, synchronous chunk windows because the template has no
+  threads), seeked 4,194,309 B read 35,530 us; no pack, authentication or script
+  errors (only the usual unbaked-WGSL compile warnings).
+
+The numbers above come from a build of the same tree the stack commit with this
+document reproduces (round-trip re-verified 2026-12-03); timings vary with machine
+load, and the build identity is recorded in the README's *Current state* rows.
+
+The last recorded end-to-end check is the earlier white-box port: `d0bcf08cea3`
+re-ported the 4.7.2 scheme to 4.8 on 2026-11-26 and records an encrypted `test_project`
+export with no plaintext resource paths, booting in Chrome/WebGPU with **0 errors and
+no key present**, and an unencrypted export byte-identical to before. That run predates
+the V2 format, so it does not verify this port.
+
+### Unit suites (`tests=yes`)
+
+`tests/core/io/test_file_access_encrypted.cpp` (patch layer 0007) drives the shipping
+V2 API with a stand-in AES-256 block provider and checks:
+
+* the writer emits the V2 header — magic, `GDE2GMAC` signature, plaintext length,
+  chunk count and chunk geometry;
+* keystream decoding matches the key path byte for byte (a 1000-byte payload that is
+  not a multiple of the AES block size, with and without the outer `GDEC` magic),
+  including seeked and whole-file reads and an empty payload;
+* a partial read inside a damaged chunk still fails (the whole chunk is decoded and
+  authenticated first), while an untouched chunk of the same file still reads — the
+  tags are independent per chunk — and restoring the byte makes the file verify again;
+* tag tampering, tag reordering, a changed plaintext length, a chunk count that does
+  not match the length, and a truncated payload are all refused; the eager form
+  (`p_verify_at_open`) fails at open;
+* the no-magic form authenticates with the same tags;
+* an MD5-era (V1) file is refused — `ERR_FILE_UNRECOGNIZED` with the outer magic,
+  `ERR_FILE_CORRUPT` when the signature is checked directly;
+* a 3 MiB + 7 read (above the 1 MiB threshold) exercises the parallel windows: an
+  aligned whole-file read, a read starting and ending inside chunks, odd-size
+  sequential reads, a wrong provider key, and a damaged chunk in the middle of the
+  read.
+
+`tests/core/crypto/test_ghash.cpp` has the known answers: an independent bitwise GCM
+multiply, the NIST GCM test vectors, and that the hardware and portable table paths
+agree. `tests/editor/test_editor_export_preset_key.cpp` keeps covering the
+repeated-export fix.
+
+Benchmark the reader path with:
+
+```sh
+GRIT_FAE_BENCH=1 GRIT_FAE_BENCH_MB=256 <tests-enabled engine> --test --test-case="*FileAccessEncrypted*"
+```
+
+(The bench's provider is plain AES, not the table network, so it measures the
+`FileAccessEncrypted` plumbing; run it with `GRIT_DECODE_THREADS=1` and `=8` to see the
+serial and parallel window paths. Measured 2026-12-03: 0.263-0.286 s for 256 MiB at 8
+tasks (≈893-975 MiB/s) vs 1.363-1.382 s at `GRIT_DECODE_THREADS=1` (≈185-188 MiB/s).
+The generated network alone was recorded at ~168 MiB/s of block encryption per thread
+for the earlier white-box port — an indicative figure for the *white-box* block rate,
+not a PCK throughput promise; the exports above are faster because they decode chunks
+concurrently.)
+
+The `resolve_script_encryption_key()` repeated-export regression test passes in the
+same 13-case run; the earlier V1-era result (reverting the change makes it fail with
+the second key resolving to the first) is unchanged by the V2 port.
+
+### Table-network check
 
 `core_builders.encryption_key_builder` can be driven outside SCons (stub the `methods`
-module), the emitted `script_encryption_key.gen.cpp` for a known key/seed compiled
-with `clang++ -std=c++17`, and the provider called directly. Against the FIPS-197 C.3
+module), the emitted `script_encryption_key.gen.cpp` for a known key/seed compiled with
+`clang++ -std=c++17`, and the provider called directly. Against the FIPS-197 C.3
 AES-256 ECB vector (key `000102…1f`, plaintext `00112233…eeff`) the generated provider
-returns `8ea2b7ca516745bfeafc49904b496089` — the tables implement AES-256 block
-encryption, as the CFB decoder requires. The same run showed
-`script_encryption_key_keystream_available() == true` and
-`script_encryption_key_get()` writing 32 zero bytes. With two different seeds the
-blobs differ, while the Python-emulated block function emits the same FIPS vector both
-times.
+returns `8ea2b7ca516745bfeafc49904b496089`; `script_encryption_key_keystream_available()`
+is true; `script_encryption_key_get()` writes 32 zero bytes; two seeds produce
+different blobs that both emit the same vector. The V2 port consumes the same block
+function for the keystream **and** the GMAC tags, and the table generator is unchanged.
+The two encrypted end-to-end exports above decode and authenticate 256 MiB through
+those generated tables, so the table network is exercised end to end; the standalone
+FIPS known-answer check was not re-run in this pass.
 
 ### Export-level recipe
 
@@ -414,59 +676,39 @@ times.
 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
   --path /path/to/project --export-release "HTML5 Fast" /tmp/enc/index.html
 
-# 1. no plaintext resource paths in the pack (encrypt_directory on)
+# 1. the pack uses the V2 authenticated format (the signature is inside each body)
+python3 - <<'PY'
+d = open('/tmp/enc/index.pck', 'rb').read()
+print(d.count(b'GDE2GMAC'))                                    # expect > 0
+PY
+# 2. no plaintext resource paths in the pack (encrypt_directory on)
 strings -a /tmp/enc/index.pck | grep -c 'res://'                 # expect 0
-# 2. the pack key is never stored in the shipped files, as text or as raw bytes
+# 3. the pack key is never stored in the shipped files, as text or as raw bytes
 python3 - <<'PY'
 key = bytes.fromhex(open('/path/to/project/.godot/grit/generated/script_pack_key.txt').read().strip())
 for name in ('/tmp/enc/index.wasm', '/tmp/enc/index.pck'):
     print(name, open(name, 'rb').read().count(key))             # expect 0 0
 PY
-# 3. boot as usual: serve with COOP/COEP and drive headless Chrome; expect
+# 4. boot as usual: serve with COOP/COEP and drive headless Chrome; expect
 #    "Godot Engine v4.8.rc.custom_build [<stack hash>]" and 0 script/validation errors
-# 4. in the export dialog, export the same preset a second time without closing the
+# 5. in the export dialog, export the same preset a second time without closing the
 #    editor: the second pack must boot too (each export gets its own pack key)
+# 6. the same encrypted export as a native Fast preset (macOS Fast): the exported app
+#    must boot with its V2 pack, through the native template/loader (a read of a large
+#    encrypted asset uses the native worker-pool path)
+# 7. tamper check: flip one byte in a copy of the pack inside an encrypted file's
+#    payload (a location the directory check does not cover); reading that file must
+#    fail with ERR_FILE_CORRUPT, not return garbage, while unrelated files still read
 ```
 
-Comparing with a plaintext export of the same project: the unencrypted PCK is
-byte-identical to a pre-change build, which is the cheapest regression check that the
-encryption path did not disturb the plain path.
-
-### In-tree tests
-
-The unit fixture was ported to the shipping format (patch layer 0007). It drives
-`open_and_parse_keystream()` with a stand-in AES-256 provider and checks:
-
-* keystream decoding against the stock key path for payload sizes from 1 to 999 bytes,
-  with and without the `GDEC` magic;
-* an empty payload, and that the provider is called exactly once per 16-byte ciphertext
-  block with the file's IV as its first input (the CFB contract);
-* a wrong provider key fails the MD5 check, a refused block aborts the open with
-  `ERR_UNAVAILABLE`, and flipped ciphertext/MD5 bytes or a truncated file are rejected;
-* seeked and whole-file reads return the plaintext.
-
-`tests/editor/test_editor_export_preset_key.cpp` covers the repeated-export fix:
-after the exporter repoints `GODOT_SCRIPT_ENCRYPTION_KEY` at a second key, the preset
-resolves the second key (a cached first resolution would encrypt the new pack with a
-key its template does not carry). `tests/core/io/test_fae_bench.cpp` and
-`tests/core/crypto/test_ghash.cpp` were moved to the current `CryptoCore::AESContext`
-API as well, so `tests=yes` builds compile again. Benchmark the reader path with:
-
-```sh
-GRIT_FAE_BENCH=1 GRIT_FAE_BENCH_MB=256 <tests-enabled engine> --test --test-case="*FileAccessEncrypted*"
-```
-
-(The bench's provider is plain AES, not the table network, so it measures the
-`FileAccessEncrypted` plumbing; the generated network alone ran at ~168 MiB/s of block
-encryption per thread on the build machine — an indicative figure, not a PTY/PCK
-throughput promise.)
-
-**Verified 2026-12-03:** a `tests=yes` editor build compiles the whole tree (the
-previous stale fixture / old AES calls were the only blockers), the
-`FileAccessEncrypted`, `GHASH` and `EditorExportPreset` suites pass (15 cases, 479
-assertions), and reverting the `resolve_script_encryption_key()` change makes the new
-`EditorExportPreset` regression test fail with the second key resolving to the first —
-i.e. the test reproduces the repeated-export bug, not just the fix.
+Steps 1-4 and 6 were run 2026-12-03 for both presets on a V2 pack (10 `GDE2GMAC`
+bodies, 0 `res://`, 0 key occurrences, clean boots with the timing lines quoted above).
+Step 5 was not re-run at export level in this pass: it is covered by the
+`EditorExportPreset` unit regression test and should be repeated in the export dialog
+when validating a release. Step 7 (tamper at the export level) was not re-run either:
+the unit suites cover per-chunk tampering, reordering, length/geometry changes and
+truncation. The unencrypted-export byte-identity comparison was not repeated either; it
+remains the cheapest regression check whenever the plain path is touched.
 
 ## 10. Limits of the obfuscation
 
@@ -477,18 +719,32 @@ i.e. the test reproduces the repeated-export bug, not just the fix.
 * **Web is the weakest target**: no debugger hook, and the wasm/JS environment makes
   instrumentation easier. Native builds get the platform hooks, but a root-level
   debugger can still disable them.
-* **Integrity is stock MD5.** It detects corruption and wrong-template/wrong-key
-  mismatches; it is not a MAC. Anyone able to rewrite ciphertext and recompute MD5 for
-  a known plaintext can tamper with that file.
-* **Plaintext in memory.** Each opened encrypted file is fully decrypted in the
-  process (stock semantics); a memory dump of a running game exposes the resources,
-  not the key.
+* **Integrity is a keyed per-chunk GMAC.** A 128-bit tag over every 64 KiB ciphertext
+  chunk, bound to the chunk index, the chunk count and the plaintext length, and
+  verified **before** decryption. It detects corruption, wrong-template/wrong-key
+  mismatches, and any tampering, reordering, dropping, splicing or truncation of
+  chunks. It replaces the old unkeyed MD5 (and there is no whole-file integrity hash
+  inside the container any more). It is not a signature: the template+pack pair is not
+  bound to a user or machine, so anyone holding both can still run the game and dump
+  the assets it reads; forging a chunk would require reproducing GCM authentication
+  under the pack key, not just recomputing a checksum.
+* **Plaintext is per chunk, not whole-file.** A streaming template holds the header and
+  the tag table (16 bytes per 64 KiB), the currently decoded chunk(s), the caller's read
+  buffer, and — for a large read — the bounded ciphertext slab (at most eight
+  256 KiB + 16-byte slots by default). A memory dump of a running game exposes the
+  resources it has read, not the key; the cached chunk and keystream scratch are wiped
+  on close. Editor/plain engine builds with an explicit key still buffer the whole file
+  (trusted dev tools), and the exporter buffers one plaintext file while packing (the
+  trusted build machine).
 * **The pack key is visible during the build** (env vars, `script_pack_key.txt`,
   the generated source in the profile tree before/after compilation). Protect the
   build machine, not only the shipped artifacts.
-* **Templates are single-use.** A template only decodes the pack it was built for; an
-  old template paired with a new pack (or vice versa) fails at pack load with the MD5
-  mismatch message. Re-export rather than reusing artifacts.
+* **Templates are single-use, and the format is a break.** A template only decodes the
+  pack it was built for; an old template paired with a new pack (or vice versa) fails
+  at pack load on the directory's GMAC check, with the "template does not match the
+  pack" message instead of surfacing corrupt files. The V2 format also refuses V1/MD5
+  packs outright, so even a matching pre-port pair cannot be reused: re-export rather
+  than reusing artifacts.
 
 ## 11. Files
 
@@ -496,17 +752,21 @@ i.e. the test reproduces the repeated-export bug, not just the fix.
 |---|---|---|
 | `core/core_builders.py` | `0005` | table-network generator, split-share form, anti-debug prelude, `encryption_key_builder` |
 | `core/SCsub` | `0005` | `CommandNoCache` key source (`env.Value` for user key, seed, pack key) |
-| `core/io/file_access_encrypted.{h,cpp}` | `0005` | `BlockEncryptFunc`, `open_and_parse_keystream()`, CFB decode, MD5 check, buffer wiping |
-| `core/io/file_access_pack.cpp` | `0005` | keystream provider on the encrypted-directory and encrypted-file load paths, fallback, unreadable-on-failure |
+| `core/crypto/ghash.{h,cpp}` | `0005` | GHASH/GMAC GF(2^128) multiply: 8-bit table path + PMULL/PCLMULQDQ hardware path, per-key 64 KiB table, `GHASHState` accumulator |
+| `core/io/file_access_encrypted.{h,cpp}` | `0005` | V2 header/tag writer, `BlockEncryptFunc`, `open_and_parse_keystream()` (eager/lazy), on-demand chunk decode + one-chunk cache, parallel 64 KiB windows, GMAC verification, wiping |
+| `core/io/file_access_pack.{h,cpp}` | `0005` | eager authentication of the encrypted pack directory, lazy per-chunk authentication of entries, keystream/key fallback, short-read and `ERR_FILE_CORRUPT` propagation, unreadable-on-failure |
 | `core/object/script_language.h` | `0005` | declarations of the three generated symbols |
 | `modules/grit/editor/grit_export_plugin.{h,cpp}` | `0001` | export wiring: pack-key generation, env injection/restore, key files, stale-key invalidation, helper gates, filter defaulting |
 | `editor/export/editor_export_preset.cpp` | `0005` | key resolution: an environment override is re-read on every call (repeated exports), the preset key is cached |
 | `tools/grit_build.py` | `0007` | key-file parsing/validation, keystream marker, profile-tree keying, child env (`SCRIPT_AES256_ENCRYPTION_KEY`, `GRIT_PACK_KEY`, `GRIT_WB_SEED`) |
-| `tests/core/io/test_file_access_encrypted.cpp` | `0007` | keystream decode/format/MD5/tamper/seek tests for the shipping API |
-| `tests/core/io/test_fae_bench.cpp`, `tests/core/crypto/test_ghash.cpp` | `0007` | reader benchmark and GHASH vectors on the current `CryptoCore::AESContext` API |
+| `tests/core/io/test_file_access_encrypted.cpp` | `0007` | V2 format/signature, keystream-vs-key, empty payload, partial-read authentication, tag tamper/reorder/length/geometry/truncation, no-magic, V1 rejection, >= 1 MiB parallel-window tests |
+| `tests/core/crypto/test_ghash.cpp` | `0007` | GHASH known answers: independent bitwise multiply, NIST GCM vectors, hardware vs table paths, reset/independent states |
+| `tests/core/io/test_fae_bench.cpp` | `0007` | reader benchmark over serial and parallel window paths (`GRIT_FAE_BENCH`, `GRIT_FAE_BENCH_MB`) |
 | `tests/editor/test_editor_export_preset_key.cpp` | `0007` | repeated-export regression test (environment override is not cached) |
-| git history: `d0bcf08cea3`, and `docs/WEBGPU_HANDOFF.md` before `a60b4830a31` | history | the 4.8 port's original write-up and verification |
+| git history: `d0bcf08cea3`, and `docs/WEBGPU_HANDOFF.md` before `a60b4830a31` | history | the 4.8 white-box port's original write-up and verification; the 4.7.2 V2 files are the reference for the streaming re-port |
 
 The status line at the top of this document and the README's *Current state* table are
 the only places that should carry dates/versions; if the implementation changes, update
-both rather than appending history here.
+both rather than appending history here. The numbers in
+[Tests and verification](#9-tests-and-verification) came from a real run on
+2026-12-03 — never replace them with estimates; re-measure after a change instead.
