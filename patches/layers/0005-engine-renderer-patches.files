@@ -28,6 +28,7 @@ editor/export/editor_export.h
 editor/export/editor_export_platform.h
 editor/export/editor_export_platform_pc.cpp
 editor/export/editor_export_plugin.h
+editor/export/editor_export_preset.cpp
 editor/export/project_export.cpp
 editor/export/project_export.h
 editor/export/shader_baker/shader_baker_export_plugin.cpp

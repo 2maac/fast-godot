@@ -2324,6 +2324,63 @@ index 96bfbc7afe0..117d395e916 100644
  	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags);
  	virtual void _export_end();
  	virtual void _end_generate_apple_embedded_project(const String &p_path, bool p_will_build_archive);
+diff --git a/editor/export/editor_export_preset.cpp b/editor/export/editor_export_preset.cpp
+index fb601bb65a4..0b3f7f209ba 100644
+--- a/editor/export/editor_export_preset.cpp
++++ b/editor/export/editor_export_preset.cpp
+@@ -600,21 +600,24 @@ String EditorExportPreset::get_script_encryption_key() const {
+ }
+ 
+ Vector<uint8_t> EditorExportPreset::resolve_script_encryption_key() {
+-	if (is_script_key_resolved) {
+-		return script_key_resolved;
+-	}
+-
+ 	String key;
+ 	const String from_env = OS::get_singleton()->get_environment(ENV_SCRIPT_ENCRYPTION_KEY);
+ 	if (!from_env.is_empty()) {
++		// An environment override is deliberately not cached: the exporter repoints
++		// this variable at a fresh key for every export (the Fast exporter injects its
++		// per-export white-box pack key here), and reusing a resolution cached by an
++		// earlier export would encrypt the new pack with the previous export's key.
+ 		key = from_env.to_lower();
+ 	} else {
++		if (is_script_key_resolved) {
++			return script_key_resolved;
++		}
+ 		key = script_key.to_lower();
+ 	}
+ 
+-	script_key_resolved.clear();
++	Vector<uint8_t> resolved;
+ 	if (key.length() == 64) {
+-		script_key_resolved.resize(32);
++		resolved.resize(32);
+ 		for (int i = 0; i < 32; i++) {
+ 			int v = 0;
+ 			if (i * 2 < key.length()) {
+@@ -636,13 +639,18 @@ Vector<uint8_t> EditorExportPreset::resolve_script_encryption_key() {
+ 				}
+ 				v |= ct;
+ 			}
+-			script_key_resolved.write[i] = v;
++			resolved.write[i] = v;
+ 		}
+ 	}
+ 
+-	is_script_key_resolved = true;
++	if (from_env.is_empty()) {
++		// Only the preset's own key is cached; changing it goes through
++		// set_script_encryption_key(), which clears the cache.
++		script_key_resolved = resolved;
++		is_script_key_resolved = true;
++	}
+ 
+-	return script_key_resolved;
++	return resolved;
+ }
+ 
+ void EditorExportPreset::set_script_export_mode(ScriptExportMode p_mode) {
 diff --git a/editor/export/project_export.cpp b/editor/export/project_export.cpp
 index a7eec1900f6..a5057a2be58 100644
 --- a/editor/export/project_export.cpp
