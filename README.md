@@ -16,7 +16,7 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 | item | value |
 |---|---|
-| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `df4c65e2ff0` (HTML5 CFFI pre-flight; docs commits may sit on top) |
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `dff14cfbaa2` (own `[FG Patch NN]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
 | patch stack | 8 patches, `patches/0001…0099`; **1,815 changed files** in the pinned tree, covered by the **1,821-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
 | round-trip | **re-verified 2026-12-03 17:23**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically; the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
