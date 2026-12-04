@@ -51,6 +51,18 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   is unchanged in practice because Dawn/Metal already defers the compile. Per-project
   opt-out: `rendering/webgpu/async_pipeline_compilation=false`.
   Details: [`docs/ASYNC_PIPELINE_COMPILATION.md`](docs/ASYNC_PIPELINE_COMPILATION.md).
+- **`WebGPU` GDScript singleton (web).** HTML5 Fast builds register an engine singleton named
+  `WebGPU` (`Engine.get_singleton("WebGPU")`) for debugging and warm-up: browser-console
+  `log/warn/error/time/time_end`, device/stats introspection (`get_device_info()`,
+  `get_stats()`), a runtime async-pipeline toggle + `flush_async_pipelines()`, and three explicit
+  compile triggers - `compile_shader_variants()` (shader source to SPIR-V),
+  `prewarm_ubershader_pipelines()` (the renderer's safe ubershader set) and
+  `prewarm_view(camera)` (renders that camera's view once into a small off-screen viewport so the
+  specialized Forward+ pipelines a real frame needs get compiled before it is shown). Backed by
+  `RenderingServer.shader_compile_all_variants()` / `RenderingServer.prewarm_ubershader_pipelines()`.
+  TPS demo self-test: prewarm pass visited 3163 surface caches, `prewarm_view()` compiled 37
+  specialized pipelines in one off-screen draw, 0 errors, level load unchanged.
+  Details: [`docs/WEBGPU_DEBUG_SINGLETON.md`](docs/WEBGPU_DEBUG_SINGLETON.md).
 - **MABA 3 temporal upscaler** is a first-class scaling mode: `Viewport.SCALING_3D_MODE_MABA`
   = 6 (`SCALING_3D_MODE_MAX` = 7), native + WebGPU. Contract/constants/verification
   numbers: [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md); A/B scene:
@@ -322,7 +334,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`) |
+| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`, `WEBGPU_DEBUG_SINGLETON`) |
 | `out/editor-staging/` | staged editor, its zip and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
@@ -330,6 +342,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
+- [`docs/WEBGPU_DEBUG_SINGLETON.md`](docs/WEBGPU_DEBUG_SINGLETON.md) — the `WebGPU` singleton: console/timers, device/stat introspection, async-pipeline control, and the shader/pipeline warm-up triggers (including the off-screen `prewarm_view()` render).
 - [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) — white-box PCK encryption for Fast exports: per-export pack key, table-network generator, V2 authenticated streaming decode (per-chunk GMAC, parallel windows, native + web), build/export wiring, key lifecycle, tests.
 
 Superseded docs (the pre-consolidation handoff, dated build/port logs, perf research for removed features) were removed from the tree; use `git log -- docs/` to recover them.

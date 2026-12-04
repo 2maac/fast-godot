@@ -32,3 +32,6 @@ drivers/webgpu/tint_wrapper.h
 drivers/webgpu/webgpu_objects.h
 drivers/webgpu/wgsl_cache_blob.h
 drivers/webgpu/wgsl_precompile.py
+drivers/webgpu/webgpu_singleton.cpp
+drivers/webgpu/webgpu_singleton.h
+platform/web/api/api.cpp

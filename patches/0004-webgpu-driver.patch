@@ -2059,10 +2059,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..677c8259ff1
+index 00000000000..4bf37ce460c
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11756 @@
+@@ -0,0 +1,11842 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -13744,7 +13744,11 @@ index 00000000000..677c8259ff1
 +		// The browser can compile render pipelines asynchronously in the GPU process
 +		// (wgpuDeviceCreateRenderPipelineAsync), so the renderer can keep drawing with
 +		// ubershaders instead of blocking the main thread for seconds per pipeline.
-+		case API_TRAIT_ASYNC_PIPELINE_COMPILATION: return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation")) ? 1 : 0;
++		case API_TRAIT_ASYNC_PIPELINE_COMPILATION:
++			if (async_pipeline_override_set) {
++				return async_pipeline_override_enabled ? 1 : 0;
++			}
++			return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation")) ? 1 : 0;
 +		default: return RenderingDeviceDriver::api_trait_get(p_trait);
 +	}
 +}
@@ -13818,13 +13822,95 @@ index 00000000000..677c8259ff1
 +	return *shader_container_format;
 +}
 +
++
++// ---------------------------------------------------------------------------
++// DEBUG / INTROSPECTION (WebGPU singleton)
++// ---------------------------------------------------------------------------
++
++Dictionary RenderingDeviceDriverWebGPU::get_debug_device_info() const {
++	Dictionary info;
++	if (device != nullptr) {
++		WGPUAdapterInfo adapter_info = {};
++		if (wgpuDeviceGetAdapterInfo(device, &adapter_info) == WGPUStatus_Success) {
++			info["vendor"] = String::utf8(adapter_info.vendor.data ? adapter_info.vendor.data : "", (int)adapter_info.vendor.length);
++			info["architecture"] = String::utf8(adapter_info.architecture.data ? adapter_info.architecture.data : "", (int)adapter_info.architecture.length);
++			info["device"] = String::utf8(adapter_info.device.data ? adapter_info.device.data : "", (int)adapter_info.device.length);
++			info["description"] = String::utf8(adapter_info.description.data ? adapter_info.description.data : "", (int)adapter_info.description.length);
++			info["backend_type"] = int(adapter_info.backendType);
++			info["adapter_type"] = int(adapter_info.adapterType);
++			wgpuAdapterInfoFreeMembers(adapter_info);
++		}
++		Dictionary limits;
++		limits["max_texture_dimension_2d"] = int(device_limits.maxTextureDimension2D);
++		limits["max_buffer_size"] = (int64_t)device_limits.maxBufferSize;
++		limits["max_uniform_buffer_binding_size"] = (int64_t)device_limits.maxUniformBufferBindingSize;
++		limits["max_storage_buffer_binding_size"] = (int64_t)device_limits.maxStorageBufferBindingSize;
++		limits["max_bind_groups"] = int(device_limits.maxBindGroups);
++		limits["max_sampled_textures_per_shader_stage"] = int(device_limits.maxSampledTexturesPerShaderStage);
++		limits["max_samplers_per_shader_stage"] = int(device_limits.maxSamplersPerShaderStage);
++		limits["max_storage_buffers_per_shader_stage"] = int(device_limits.maxStorageBuffersPerShaderStage);
++		limits["max_storage_textures_per_shader_stage"] = int(device_limits.maxStorageTexturesPerShaderStage);
++		info["limits"] = limits;
++	}
++	info["async_pipeline_compilation"] = is_async_pipeline_compilation_enabled();
++	info["frame_index"] = int(frame_index);
++	info["frames_drawn"] = int(frames_drawn);
++	return info;
++}
++
++Dictionary RenderingDeviceDriverWebGPU::get_debug_stats() const {
++	Dictionary stats;
++	stats["shaders_requested"] = int(_creation_stats.shaders_requested);
++	stats["shaders_created"] = int(_creation_stats.shaders);
++	stats["specialized_modules"] = int(_creation_stats.spec_modules);
++	stats["render_pipelines"] = int(_creation_stats.render_pipelines);
++	stats["compute_pipelines"] = int(_creation_stats.compute_pipelines);
++	stats["override_pipelines"] = int(_creation_stats.override_pipelines);
++	stats["shader_ms"] = _creation_stats.shader_ms;
++	stats["tint_ms"] = _creation_stats.tint_ms;
++	stats["specialization_ms"] = _creation_stats.spec_ms;
++	stats["render_pipeline_ms"] = _creation_stats.render_pipeline_ms;
++	stats["compute_pipeline_ms"] = _creation_stats.compute_pipeline_ms;
++	stats["wgsl_precompiled_hits"] = int(_spv_to_wgsl_precompiled_hits);
++	stats["wgsl_cache_hits"] = int(_spv_to_wgsl_cache_hits);
++	stats["wgsl_cache_misses"] = int(_spv_to_wgsl_cache_misses);
++	stats["wgsl_disk_hits"] = int(_spv_to_wgsl_disk_hits);
++	stats["wgsl_baked_hits"] = int(_spv_to_wgsl_baked_hits);
++	stats["async_pipelines_pending"] = get_pending_async_pipeline_count();
++	stats["async_pipeline_override"] = async_pipeline_override_set;
++	stats["async_pipeline_compilation"] = is_async_pipeline_compilation_enabled();
++	return stats;
++}
++
++bool RenderingDeviceDriverWebGPU::is_async_pipeline_compilation_enabled() const {
++	if (async_pipeline_override_set) {
++		return async_pipeline_override_enabled;
++	}
++	return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation"));
++}
++
++void RenderingDeviceDriverWebGPU::set_async_pipeline_compilation_enabled(bool p_enabled) {
++	async_pipeline_override_set = true;
++	async_pipeline_override_enabled = p_enabled;
++}
++
++void RenderingDeviceDriverWebGPU::clear_async_pipeline_compilation_override() {
++	async_pipeline_override_set = false;
++	async_pipeline_override_enabled = false;
++}
++
++int RenderingDeviceDriverWebGPU::get_pending_async_pipeline_count() const {
++	MutexLock lock(async_pipeline_results_mutex);
++	return (int)async_pipeline_results.size();
++}
++
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..815bb3fbad9
+index 00000000000..ca4e90285a9
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,942 @@
+@@ -0,0 +1,963 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13878,6 +13964,11 @@ index 00000000000..815bb3fbad9
 +	uint32_t frame_index = 0;
 +	bool swapchain_pass_cleared = false; // first swap-chain pass of the frame defines canvas contents
 +	uint32_t frames_drawn = 0;
++
++	// Runtime override for the async-pipeline compilation project setting, used
++	// by the WebGPU singleton to A/B the feature without re-exporting.
++	bool async_pipeline_override_set = false;
++	bool async_pipeline_override_enabled = false;
 +
 +	// Per-frame performance counters (logged once per second via EM_ASM).
 +	struct PerfCounters {
@@ -14231,6 +14322,22 @@ index 00000000000..815bb3fbad9
 +public:
 +	RenderingDeviceDriverWebGPU(RenderingContextDriverWebGPU *p_context_driver);
 +	virtual ~RenderingDeviceDriverWebGPU() override;
++
++	// -----------------------------------------------------------------------
++	// DEBUG / INTROSPECTION (exposed to GDScript through the WebGPU singleton)
++	// -----------------------------------------------------------------------
++
++	/// Adapter/device identification, selected limits and runtime flags.
++	Dictionary get_debug_device_info() const;
++	/// Cumulative shader/pipeline creation counters and WGSL cache statistics.
++	Dictionary get_debug_stats() const;
++	/// Whether specialized pipelines are created with createRenderPipelineAsync.
++	bool is_async_pipeline_compilation_enabled() const;
++	/// Runtime override of the project setting (survives until changed or cleared).
++	void set_async_pipeline_compilation_enabled(bool p_enabled);
++	void clear_async_pipeline_compilation_override();
++	/// Pipelines waiting for the browser to run their async completion callback.
++	int get_pending_async_pipeline_count() const;
 +
 +	// -----------------------------------------------------------------------
 +	// GENERIC
@@ -21495,6 +21602,447 @@ index 00000000000..021597c478d
 +};
 +
 +#endif // WEBGPU_ENABLED
+diff --git a/drivers/webgpu/webgpu_singleton.cpp b/drivers/webgpu/webgpu_singleton.cpp
+new file mode 100644
+index 00000000000..0e3f74e4a2d
+--- /dev/null
++++ b/drivers/webgpu/webgpu_singleton.cpp
+@@ -0,0 +1,307 @@
++/**************************************************************************/
++/*  webgpu_singleton.cpp                                                  */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "webgpu_singleton.h"
++
++#include "core/object/callable_mp.h"
++#include "core/object/class_db.h"
++#include "core/variant/dictionary.h"
++#include "drivers/webgpu/rendering_device_driver_webgpu.h"
++#include "scene/3d/camera_3d.h"
++#include "scene/resources/3d/world_3d.h"
++#include "scene/resources/shader.h"
++#include "servers/rendering/rendering_device.h"
++#include "servers/rendering/rendering_server.h"
++
++#ifdef WEB_ENABLED
++#include <emscripten/emscripten.h>
++#endif
++
++WebGPUSingleton *WebGPUSingleton::singleton = nullptr;
++
++namespace {
++
++RenderingDeviceDriverWebGPU *get_webgpu_driver() {
++	RenderingDevice *rd = RenderingDevice::get_singleton();
++	if (rd == nullptr) {
++		return nullptr;
++	}
++	RenderingDeviceDriver *driver = rd->get_device_driver();
++	if (driver == nullptr) {
++		return nullptr;
++	}
++	return static_cast<RenderingDeviceDriverWebGPU *>(driver);
++}
++
++} // namespace
++
++WebGPUSingleton *WebGPUSingleton::get_singleton() {
++	return singleton;
++}
++
++WebGPUSingleton::WebGPUSingleton() {
++	ERR_FAIL_COND_MSG(singleton != nullptr, "WebGPUSingleton already exists.");
++	singleton = this;
++}
++
++WebGPUSingleton::~WebGPUSingleton() {
++	if (RenderingServer::get_singleton() != nullptr) {
++		for (const PendingViewport &pending : pending_viewports) {
++			RenderingServer::get_singleton()->free_rid(pending.viewport);
++		}
++	}
++	pending_viewports.clear();
++	singleton = nullptr;
++}
++
++void WebGPUSingleton::_bind_methods() {
++	ClassDB::bind_method(D_METHOD("is_available"), &WebGPUSingleton::is_available);
++
++	ClassDB::bind_method(D_METHOD("log", "message"), &WebGPUSingleton::log);
++	ClassDB::bind_method(D_METHOD("warn", "message"), &WebGPUSingleton::warn);
++	ClassDB::bind_method(D_METHOD("error", "message"), &WebGPUSingleton::error);
++	ClassDB::bind_method(D_METHOD("time", "label"), &WebGPUSingleton::time);
++	ClassDB::bind_method(D_METHOD("time_end", "label"), &WebGPUSingleton::time_end);
++
++	ClassDB::bind_method(D_METHOD("get_device_info"), &WebGPUSingleton::get_device_info);
++	ClassDB::bind_method(D_METHOD("get_stats"), &WebGPUSingleton::get_stats);
++
++	ClassDB::bind_method(D_METHOD("get_async_pipelines_enabled"), &WebGPUSingleton::get_async_pipelines_enabled);
++	ClassDB::bind_method(D_METHOD("set_async_pipelines_enabled", "enabled"), &WebGPUSingleton::set_async_pipelines_enabled);
++	ClassDB::bind_method(D_METHOD("clear_async_pipelines_override"), &WebGPUSingleton::clear_async_pipelines_override);
++
++	ClassDB::bind_method(D_METHOD("flush_async_pipelines"), &WebGPUSingleton::flush_async_pipelines);
++
++	ClassDB::bind_method(D_METHOD("compile_shader_variants", "shader"), &WebGPUSingleton::compile_shader_variants);
++	ClassDB::bind_method(D_METHOD("prewarm_ubershader_pipelines"), &WebGPUSingleton::prewarm_ubershader_pipelines);
++	ClassDB::bind_method(D_METHOD("prewarm_view", "camera", "resolution"), &WebGPUSingleton::prewarm_view, DEFVAL(Vector2i(256, 256)));
++	ClassDB::bind_method(D_METHOD("get_pending_viewports"), &WebGPUSingleton::get_pending_viewports);
++}
++
++bool WebGPUSingleton::is_available() const {
++	return get_webgpu_driver() != nullptr;
++}
++
++void WebGPUSingleton::log(const String &p_message) {
++#ifdef WEB_ENABLED
++	CharString message = p_message.utf8();
++	EM_ASM({
++		console.log("[WebGPU] " + UTF8ToString($0));
++	}, message.get_data());
++#else
++	print_line("[WebGPU] " + p_message);
++#endif
++}
++
++void WebGPUSingleton::warn(const String &p_message) {
++#ifdef WEB_ENABLED
++	CharString message = p_message.utf8();
++	EM_ASM({
++		console.warn("[WebGPU] " + UTF8ToString($0));
++	}, message.get_data());
++#else
++	print_line("[WebGPU] WARNING: " + p_message);
++#endif
++}
++
++void WebGPUSingleton::error(const String &p_message) {
++#ifdef WEB_ENABLED
++	CharString message = p_message.utf8();
++	EM_ASM({
++		console.error("[WebGPU] " + UTF8ToString($0));
++	}, message.get_data());
++#else
++	ERR_PRINT("[WebGPU] " + p_message);
++#endif
++}
++
++void WebGPUSingleton::time(const String &p_label) {
++#ifdef WEB_ENABLED
++	CharString label = p_label.utf8();
++	EM_ASM({
++		console.time("[WebGPU] " + UTF8ToString($0));
++	}, label.get_data());
++#else
++	print_line("[WebGPU] timer start: " + p_label);
++#endif
++}
++
++void WebGPUSingleton::time_end(const String &p_label) {
++#ifdef WEB_ENABLED
++	CharString label = p_label.utf8();
++	EM_ASM({
++		console.timeEnd("[WebGPU] " + UTF8ToString($0));
++	}, label.get_data());
++#else
++	print_line("[WebGPU] timer end: " + p_label);
++#endif
++}
++
++Dictionary WebGPUSingleton::get_device_info() const {
++	Dictionary info;
++	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
++	if (driver != nullptr) {
++		info = driver->get_debug_device_info();
++	}
++#ifdef WEB_ENABLED
++	info["cross_origin_isolated"] = EM_ASM_INT({
++		return self.crossOriginIsolated ? 1 : 0;
++	}) != 0;
++	info["hardware_concurrency"] = EM_ASM_INT({
++		return navigator.hardwareConcurrency || 0;
++	});
++#endif
++	info["driver"] = "WebGPU";
++	return info;
++}
++
++Dictionary WebGPUSingleton::get_stats() const {
++	Dictionary stats;
++	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
++	if (driver != nullptr) {
++		stats = driver->get_debug_stats();
++	}
++	stats["pending_viewports"] = get_pending_viewports();
++	return stats;
++}
++
++bool WebGPUSingleton::get_async_pipelines_enabled() const {
++	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
++	if (driver == nullptr) {
++		return false;
++	}
++	return driver->is_async_pipeline_compilation_enabled();
++}
++
++void WebGPUSingleton::set_async_pipelines_enabled(bool p_enabled) {
++	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
++	if (driver == nullptr) {
++		return;
++	}
++	driver->set_async_pipeline_compilation_enabled(p_enabled);
++}
++
++void WebGPUSingleton::clear_async_pipelines_override() {
++	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
++	if (driver == nullptr) {
++		return;
++	}
++	driver->clear_async_pipeline_compilation_override();
++}
++
++void WebGPUSingleton::flush_async_pipelines() {
++	RenderingDevice *rd = RenderingDevice::get_singleton();
++	if (rd == nullptr) {
++		return;
++	}
++	// Delivers finished async creations to the renderer right away instead of
++	// waiting for the next frame's begin_frame() poll.
++	rd->poll_async_pipeline_creations();
++}
++
++void WebGPUSingleton::compile_shader_variants(const Ref<Shader> &p_shader) {
++	ERR_FAIL_COND(p_shader.is_null());
++	RenderingServer *rs = RenderingServer::get_singleton();
++	ERR_FAIL_NULL(rs);
++	rs->shader_compile_all_variants(p_shader->get_rid());
++}
++
++int WebGPUSingleton::prewarm_ubershader_pipelines() {
++	RenderingServer *rs = RenderingServer::get_singleton();
++	ERR_FAIL_NULL_V(rs, 0);
++	return rs->prewarm_ubershader_pipelines();
++}
++
++int WebGPUSingleton::get_pending_viewports() const {
++	return pending_viewports.size();
++}
++
++void WebGPUSingleton::_ensure_post_draw_connection() {
++	if (post_draw_connected) {
++		return;
++	}
++	RenderingServer *rs = RenderingServer::get_singleton();
++	if (rs == nullptr) {
++		return;
++	}
++	rs->connect(SNAME("frame_post_draw"), callable_mp(this, &WebGPUSingleton::_on_frame_post_draw));
++	post_draw_connected = true;
++}
++
++void WebGPUSingleton::_on_frame_post_draw() {
++	post_draw_frames++;
++	RenderingServer *rs = RenderingServer::get_singleton();
++	if (rs == nullptr) {
++		return;
++	}
++	// A viewport is drawn by the draw that follows its creation. Free it on the
++	// first post-draw after that draw; keeping it one extra frame would render the
++	// scene twice for no reason, freeing it earlier would never compile anything.
++	int kept = 0;
++	for (int i = 0; i < pending_viewports.size(); i++) {
++		const PendingViewport &pending = pending_viewports[i];
++		if (pending.created_frame + 1 <= post_draw_frames) {
++			rs->free_rid(pending.viewport);
++		} else {
++			pending_viewports.write[kept++] = pending;
++		}
++	}
++	pending_viewports.resize(kept);
++}
++
++void WebGPUSingleton::prewarm_view(Camera3D *p_camera, const Vector2i &p_resolution) {
++	ERR_FAIL_NULL(p_camera);
++	ERR_FAIL_COND_MSG(!p_camera->is_inside_tree(), "prewarm_view(): the camera must be inside the scene tree.");
++	RenderingServer *rs = RenderingServer::get_singleton();
++	ERR_FAIL_NULL(rs);
++
++	RID camera = p_camera->get_camera();
++	ERR_FAIL_COND_MSG(camera.is_null(), "prewarm_view(): the camera has no rendering server camera RID.");
++
++	Ref<World3D> world = p_camera->get_world_3d();
++	ERR_FAIL_COND_MSG(world.is_null(), "prewarm_view(): the camera has no World3D.");
++	RID scenario = world->get_scenario();
++	ERR_FAIL_COND_MSG(scenario.is_null(), "prewarm_view(): the camera's world has no scenario.");
++
++	RID viewport = rs->viewport_create();
++	rs->viewport_set_size(viewport, MAX(16, p_resolution.x), MAX(16, p_resolution.y));
++	rs->viewport_set_active(viewport, true);
++	rs->viewport_set_scenario(viewport, scenario);
++	rs->viewport_attach_camera(viewport, camera);
++	// ONE-ONCE: the renderer draws it during the next frame, which compiles the
++	// specialized pipelines that this camera's view needs, then disables it.
++	rs->viewport_set_update_mode(viewport, RSE::VIEWPORT_UPDATE_ONCE);
++
++	_ensure_post_draw_connection();
++	PendingViewport pending;
++	pending.viewport = viewport;
++	pending.created_frame = post_draw_frames;
++	pending_viewports.push_back(pending);
++}
+diff --git a/drivers/webgpu/webgpu_singleton.h b/drivers/webgpu/webgpu_singleton.h
+new file mode 100644
+index 00000000000..05151812f4b
+--- /dev/null
++++ b/drivers/webgpu/webgpu_singleton.h
+@@ -0,0 +1,122 @@
++/**************************************************************************/
++/*  webgpu_singleton.h                                                    */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/object/object.h"
++#include "core/object/ref_counted.h"
++#include "core/string/ustring.h"
++#include "core/templates/vector.h"
++#include "servers/rendering/rendering_server_enums.h"
++
++class Camera3D;
++class Shader;
++
++/// GDScript-facing `WebGPU` engine singleton for the WebGPU backend.
++///
++/// It exposes three groups of helpers that are otherwise engine-internal:
++///
++/// * browser-console debugging (`log`/`warn`/`error`/`time`/`time_end`),
++/// * introspection (`get_device_info`, `get_stats`, async pipeline toggling and
++///   flushing),
++/// * explicit warm-up triggers: `compile_shader_variants()` (shader source to
++///   SPIR-V), `prewarm_ubershader_pipelines()` (the renderer's safe ubershader
++///   pipeline set) and `prewarm_view()` (renders the supplied camera once into a
++///   small off-screen viewport so the specialized Forward+ pipelines that a real
++///   frame needs get compiled before the frame is shown).
++///
++/// The singleton only exists on web builds with the WebGPU driver; scripts should
++/// guard their use with `Engine.has_singleton("WebGPU")` or `OS.has_feature("web")`.
++class WebGPUSingleton : public Object {
++	GDCLASS(WebGPUSingleton, Object);
++
++	static WebGPUSingleton *singleton;
++
++	struct PendingViewport {
++		RID viewport;
++		uint64_t created_frame = 0;
++	};
++
++	Vector<PendingViewport> pending_viewports;
++	uint64_t post_draw_frames = 0;
++	bool post_draw_connected = false;
++
++	void _ensure_post_draw_connection();
++	void _on_frame_post_draw();
++
++protected:
++	static void _bind_methods();
++
++public:
++	static WebGPUSingleton *get_singleton();
++
++	/// True when a WebGPU rendering device (and its driver) is active.
++	bool is_available() const;
++
++	// Browser console output. Messages are prefixed with "[WebGPU] ".
++	void log(const String &p_message);
++	void warn(const String &p_message);
++	void error(const String &p_message);
++	void time(const String &p_label);
++	void time_end(const String &p_label);
++
++	/// Adapter/device name, selected limits, feature bits and runtime flags.
++	Dictionary get_device_info() const;
++	/// Cumulative shader/pipeline creation counters and WGSL cache statistics.
++	Dictionary get_stats() const;
++
++	/// Runtime switch for `rendering/webgpu/async_pipeline_compilation`.
++	bool get_async_pipelines_enabled() const;
++	void set_async_pipelines_enabled(bool p_enabled);
++	/// Drop the runtime override and follow the project setting again.
++	void clear_async_pipelines_override();
++
++	/// Deliver any finished createRenderPipelineAsync results right now.
++	void flush_async_pipelines();
++
++	/// Compile every enabled variant of a shader from source to SPIR-V on the CPU.
++	void compile_shader_variants(const Ref<Shader> &p_shader);
++
++	/// Compile the ubershader pipeline set for every surface the renderer knows
++	/// about. Returns the number of surface caches processed.
++	int prewarm_ubershader_pipelines();
++
++	/// Render `p_camera`'s view once into a small off-screen viewport so the
++	/// specialized pipelines for the current scene get compiled. The temporary
++	/// viewport is freed automatically after the frame that draws it; await one or
++	/// two processed frames before relying on the result.
++	void prewarm_view(Camera3D *p_camera, const Vector2i &p_resolution = Vector2i(256, 256));
++
++	/// Number of off-screen prewarm viewports that still have to be drawn/freed.
++	int get_pending_viewports() const;
++
++	WebGPUSingleton();
++	~WebGPUSingleton();
++};
 diff --git a/drivers/webgpu/wgsl_cache_blob.h b/drivers/webgpu/wgsl_cache_blob.h
 new file mode 100644
 index 00000000000..2f6d80eaea6
@@ -22587,3 +23135,43 @@ index 00000000000..8bca09294d5
 +    if count == 0:
 +        print("WARNING: No shaders were precompiled!", file=sys.stderr)
 +        sys.exit(1)
+diff --git a/platform/web/api/api.cpp b/platform/web/api/api.cpp
+index deb78471830..52c31896b9a 100644
+--- a/platform/web/api/api.cpp
++++ b/platform/web/api/api.cpp
+@@ -31,20 +31,35 @@
+ #include "api.h"
+ 
+ #include "javascript_bridge_singleton.h"
++#ifdef WEBGPU_ENABLED
++#include "drivers/webgpu/webgpu_singleton.h"
++#endif
+ 
+ #include "core/config/engine.h"
+ #include "core/object/class_db.h"
+ 
+ static JavaScriptBridge *javascript_bridge_singleton;
++#ifdef WEBGPU_ENABLED
++static WebGPUSingleton *webgpu_singleton;
++#endif
+ 
+ void register_web_api() {
+ 	GDREGISTER_ABSTRACT_CLASS(JavaScriptObject);
+ 	GDREGISTER_ABSTRACT_CLASS(JavaScriptBridge);
+ 	javascript_bridge_singleton = memnew(JavaScriptBridge);
+ 	Engine::get_singleton()->add_singleton(Engine::Singleton("JavaScriptBridge", javascript_bridge_singleton));
++
++#ifdef WEBGPU_ENABLED
++	GDREGISTER_CLASS(WebGPUSingleton);
++	webgpu_singleton = memnew(WebGPUSingleton);
++	Engine::get_singleton()->add_singleton(Engine::Singleton("WebGPU", webgpu_singleton));
++#endif
+ }
+ 
+ void unregister_web_api() {
++#ifdef WEBGPU_ENABLED
++	memdelete(webgpu_singleton);
++#endif
+ 	memdelete(javascript_bridge_singleton);
+ }
+ 

@@ -9,20 +9,25 @@ It covers the two patch layers with a GDScript surface:
 
 | layer | what it adds |
 |---|---|
-| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler scaling mode (mode 6): enum constants only (the engine dynamic-resolution governor was removed 2026-12-03) |
+| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler scaling mode (mode 6): enum constants only (the engine dynamic-resolution governor was removed 2026-12-03), plus 2 `RenderingServer` warm-up methods |
+| `0004-webgpu-driver` | the **`WebGPU`** engine singleton (16 methods) and 2 backing `RenderingServer` warm-up methods, web builds only |
 | `0002-modules-cffi` | the **CFFI** native-FFI module: 14 classes (one engine singleton) with 77 explicit methods and 17 properties |
 
-Everything else in the stack (Grit AOT compiler `0001`, the web/HTML5 Fast platform `0003`, the
-WebGPU driver `0004`, third-party sources `0006`, tools/fixtures/docs `0007`, the `0099` misc layer)
-adds **no** GDScript classes or methods — see [§3](#3-layers-with-no-gdscript-api).
+Everything else in the stack (Grit AOT compiler `0001`, the web/HTML5 Fast platform `0003`,
+third-party sources `0006`, tools/fixtures/docs `0007`, the `0099` misc layer) adds **no**
+GDScript classes or methods — see [§3](#3-layers-with-no-gdscript-api).
 
-**Verified against:** `~/Applications/Fast_Godot_4.8.app` — `4.8.rc.custom_build [12a5eba844c]` —
+**Verified against:** `~/Applications/Fast_Godot_4.8.app` at the build recorded in
+`out/editor-staging/Fast_Godot_4.8_BUILD.txt` (the `WebGPU` singleton was additionally verified by
+an in-browser self-test on the TPS demo, see [`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md)), and the
+`4.8.rc.custom_build [12a5eba844c]` build used for the original CFFI/MABA counts —
 by dumping `ClassDB` from the shipping editor and by diffing every `ClassDB` registration site in the
 stack against the pinned upstream commit (commands in [§5](#5-how-this-list-was-produced)). The
 ClassDB dump is the source of the signatures below; the counts are exact for this build.
 
-**Totals:** 98 GDScript methods (all CFFI, of which 21 are property accessors), 17 properties,
-2 new enum constants (both the MABA 3 scaling mode), 14 new classes.
+**Totals:** 116 GDScript methods (98 CFFI, of which 21 are property accessors; 16 `WebGPU`
+singleton; 2 `RenderingServer`), 17 properties, 2 new enum constants (both the MABA 3 scaling
+mode), 15 new classes, 2 engine singletons (`CFFI`, `WebGPU`; the latter on web builds only).
 
 ---
 
@@ -65,6 +70,40 @@ and writes `scaling_3d_scale` itself.
 
 Behaviour details and verification numbers:
 [`docs/MABA_UPSCALER.md`](MABA_UPSCALER.md).
+
+---
+
+## 1b. Engine: `WebGPU` singleton (patch `0004`, web builds only)
+
+HTML5 Fast templates built with `webgpu=yes` register a `WebGPUSingleton` class and an engine
+singleton named `WebGPU` (`platform/web/api/api.cpp`, next to `JavaScriptBridge`). On web builds it
+is also reachable as the global `WebGPU` identifier; native builds do not have it, so guard with
+`Engine.has_singleton("WebGPU")`. Full reference and usage examples:
+[`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md).
+
+| method | signature |
+|---|---|
+| `is_available` | `bool is_available()` |
+| `log` / `warn` / `error` | `void log(String message)`, `void warn(String message)`, `void error(String message)` |
+| `time` / `time_end` | `void time(String label)`, `void time_end(String label)` |
+| `get_device_info` | `Dictionary get_device_info()` |
+| `get_stats` | `Dictionary get_stats()` |
+| `get_async_pipelines_enabled` | `bool get_async_pipelines_enabled()` |
+| `set_async_pipelines_enabled` | `void set_async_pipelines_enabled(bool enabled)` |
+| `clear_async_pipelines_override` | `void clear_async_pipelines_override()` |
+| `flush_async_pipelines` | `void flush_async_pipelines()` |
+| `compile_shader_variants` | `void compile_shader_variants(Shader shader)` |
+| `prewarm_ubershader_pipelines` | `int prewarm_ubershader_pipelines()` |
+| `prewarm_view` | `void prewarm_view(Camera3D camera, Vector2i resolution = Vector2i(256, 256))` |
+| `get_pending_viewports` | `int get_pending_viewports()` |
+
+Two `RenderingServer` methods back the singleton (engine layer, `0005`; OpenGL builds get the no-op
+defaults):
+
+| method | signature |
+|---|---|
+| `shader_compile_all_variants` | `void shader_compile_all_variants(RID shader)` |
+| `prewarm_ubershader_pipelines` | `int prewarm_ubershader_pipelines()` |
 
 ---
 

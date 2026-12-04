@@ -89099,7 +89099,7 @@ index 496e7ac3594..b4c668c2a26 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..4745dbb62b4 100644
+index 028f18de6bc..81199f3ede1 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 @@ -30,7 +30,10 @@
@@ -89521,7 +89521,31 @@ index 028f18de6bc..4745dbb62b4 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5233,6 +5400,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5005,6 +5172,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+ 	}
+ }
+ 
++int RenderForwardClustered::prewarm_ubershader_pipelines() {
++	// The ubershader keys depend on the global pipeline data (framebuffer formats,
++	// feature bits), which the renderer computes while drawing. Calling this from
++	// GDScript before the first frame would compile against uninitialized keys.
++	if (global_pipeline_data_required.key == 0) {
++		WARN_PRINT_ONCE("prewarm_ubershader_pipelines() was called before the renderer computed its pipeline keys; call it after at least one frame has been drawn.");
++		return 0;
++	}
++
++	int count = 0;
++	for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
++		_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
++		count++;
++	}
++	return count;
++}
++
+ void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
+ 	switch (p_notification) {
+ 		case Dependency::DEPENDENCY_CHANGED_MATERIAL:
+@@ -5233,6 +5417,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -89597,7 +89621,7 @@ index 028f18de6bc..4745dbb62b4 100644
  RenderForwardClustered::RenderForwardClustered() {
  	singleton = this;
  
-@@ -5297,6 +5533,34 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5550,34 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -89632,7 +89656,7 @@ index 028f18de6bc..4745dbb62b4 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5390,7 +5654,6 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5390,7 +5671,6 @@ RenderForwardClustered::RenderForwardClustered() {
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -89640,7 +89664,7 @@ index 028f18de6bc..4745dbb62b4 100644
  	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
  #endif
  }
-@@ -5411,16 +5674,21 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,16 +5691,21 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -89666,7 +89690,7 @@ index 028f18de6bc..4745dbb62b4 100644
  #endif
  
  	RD::get_singleton()->free_rid(shadow_sampler);
-@@ -5460,4 +5728,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5745,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -89676,7 +89700,7 @@ index 028f18de6bc..4745dbb62b4 100644
 +	}
  }
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
-index aff29be18d2..61bc1a593cc 100644
+index aff29be18d2..adc34c352fe 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
 @@ -34,6 +34,7 @@
@@ -89746,7 +89770,16 @@ index aff29be18d2..61bc1a593cc 100644
  
  	struct GeometryInstanceData;
  	class GeometryInstanceForwardClustered;
-@@ -763,6 +779,7 @@ private:
+@@ -686,6 +702,8 @@ private:
+ 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+ 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+ 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
++
++	virtual int prewarm_ubershader_pipelines() override;
+ 	void _update_dirty_geometry_instances();
+ 	void _update_dirty_geometry_pipelines();
+ 
+@@ -763,6 +781,7 @@ private:
  
  	RendererRD::TAA *taa = nullptr;
  	RendererRD::FSR2Effect *fsr2_effect = nullptr;
@@ -89754,7 +89787,7 @@ index aff29be18d2..61bc1a593cc 100644
  	RendererRD::SSEffects *ss_effects = nullptr;
  
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -824,7 +841,7 @@ protected:
+@@ -824,7 +843,7 @@ protected:
  
  	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
  	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
@@ -92281,20 +92314,48 @@ index 8df2444a6ea..3361a89343a 100644
  		const Light *light = light_owner.get_or_null(p_light);
  		ERR_FAIL_NULL_V(light, RSE::LIGHT_DIRECTIONAL);
 diff --git a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
-index 05f9d8841ad..aa75bf3ac13 100644
+index 05f9d8841ad..2f6ebfed445 100644
 --- a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
 +++ b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
-@@ -36,7 +36,9 @@
+@@ -36,7 +36,10 @@
  #include "core/math/projection.h"
  #include "core/templates/local_vector.h"
  #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
++#include "servers/rendering/renderer_rd/shader_rd.h"
 +#ifdef MOBILE_RD_ENABLED
  #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 +#endif // MOBILE_RD_ENABLED
  #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
  #include "servers/rendering/storage/variant_converters.h"
  
-@@ -2575,10 +2577,22 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
+@@ -2406,6 +2409,26 @@ MaterialStorage::ShaderData *MaterialStorage::shader_get_data(RID p_shader) cons
+ 	return shader->data;
+ }
+ 
++void MaterialStorage::shader_compile_all_variants(RID p_shader) {
++	Shader *shader = get_shader(p_shader);
++	ERR_FAIL_NULL(shader);
++	ERR_FAIL_NULL(shader->data);
++
++	Pair<ShaderRD *, RID> native = shader->data->get_native_shader_and_version();
++	if (native.first == nullptr || native.second.is_null()) {
++		return;
++	}
++	ShaderRD *rd = native.first;
++	const int variant_count = rd->get_variant_count();
++	for (int i = 0; i < variant_count; i++) {
++		if (rd->is_variant_enabled(i)) {
++			// version_get_shader() forces the group that contains this variant to
++			// compile (GLSL -> SPIR-V) before returning its RID.
++			rd->version_get_shader(native.second, i);
++		}
++	}
++}
++
+ RenderingServerTypes::ShaderNativeSourceCode MaterialStorage::shader_get_native_source_code(RID p_shader) const {
+ 	Shader *shader = shader_owner.get_or_null(p_shader);
+ 	ERR_FAIL_NULL_V(shader, RenderingServerTypes::ShaderNativeSourceCode());
+@@ -2575,10 +2598,22 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
  	Material *material = material_owner.get_or_null(p_material);
  	ERR_FAIL_NULL(material);
  
@@ -92318,6 +92379,18 @@ index 05f9d8841ad..aa75bf3ac13 100644
  		material->params[p_param] = p_value;
  	}
  
+diff --git a/servers/rendering/renderer_rd/storage_rd/material_storage.h b/servers/rendering/renderer_rd/storage_rd/material_storage.h
+index 1d2cec36ee2..6e66b3b1a08 100644
+--- a/servers/rendering/renderer_rd/storage_rd/material_storage.h
++++ b/servers/rendering/renderer_rd/storage_rd/material_storage.h
+@@ -477,6 +477,7 @@ public:
+ 	ShaderData *shader_get_data(RID p_shader) const;
+ 
+ 	virtual RenderingServerTypes::ShaderNativeSourceCode shader_get_native_source_code(RID p_shader) const override;
++	virtual void shader_compile_all_variants(RID p_shader) override;
+ 	virtual void shader_embedded_set_lock() override;
+ 	virtual const HashSet<RID> &shader_embedded_set_get() const override;
+ 	virtual void shader_embedded_set_unlock() override;
 diff --git a/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp b/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
 index 8577ffb718e..d5b6aafdebf 100644
 --- a/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
@@ -92738,6 +92811,21 @@ index a5157cbe50a..d22d6310a10 100644
  	}
  }
  
+diff --git a/servers/rendering/renderer_scene_render.h b/servers/rendering/renderer_scene_render.h
+index 3afde4eb4e1..3d779707d3f 100644
+--- a/servers/rendering/renderer_scene_render.h
++++ b/servers/rendering/renderer_scene_render.h
+@@ -344,6 +344,10 @@ public:
+ 
+ 	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+ 
++	/// Force the ubershader pipeline set for every surface the renderer knows
++	/// about to be compiled now (warm-up hook; no-op for renderers without it).
++	virtual int prewarm_ubershader_pipelines() { return 0; }
++
+ 	virtual bool free(RID p_rid) = 0;
+ 
+ 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) = 0;
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
 index 60374910e21..49cc6c08a78 100644
 --- a/servers/rendering/renderer_viewport.cpp
@@ -94696,10 +94784,19 @@ index 3c0215f14ea..a587552186e 100644
  	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
  	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
-index 319e83c72b3..c4d0383bf8a 100644
+index 319e83c72b3..82ea403f692 100644
 --- a/servers/rendering/rendering_server.cpp
 +++ b/servers/rendering/rendering_server.cpp
-@@ -2934,6 +2934,7 @@ void RenderingServer::_bind_methods() {
+@@ -2327,6 +2327,8 @@ void RenderingServer::_bind_methods() {
+ 
+ 	ClassDB::bind_method(D_METHOD("shader_create"), &RenderingServer::shader_create);
+ 	ClassDB::bind_method(D_METHOD("shader_set_code", "shader", "code"), &RenderingServer::shader_set_code);
++	ClassDB::bind_method(D_METHOD("shader_compile_all_variants", "shader"), &RenderingServer::shader_compile_all_variants);
++	ClassDB::bind_method(D_METHOD("prewarm_ubershader_pipelines"), &RenderingServer::prewarm_ubershader_pipelines);
+ 	ClassDB::bind_method(D_METHOD("shader_set_path_hint", "shader", "path"), &RenderingServer::shader_set_path_hint);
+ 	ClassDB::bind_method(D_METHOD("shader_get_code", "shader"), &RenderingServer::shader_get_code);
+ 	ClassDB::bind_method(D_METHOD("get_shader_parameter_list", "shader"), &RenderingServer::_shader_get_shader_parameter_list);
+@@ -2934,6 +2936,7 @@ void RenderingServer::_bind_methods() {
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL);
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
@@ -94707,7 +94804,7 @@ index 319e83c72b3..c4d0383bf8a 100644
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
  
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
-@@ -3675,7 +3676,13 @@ void RenderingServer::init() {
+@@ -3675,7 +3678,13 @@ void RenderingServer::init() {
  	// import the texture formats that the host platform needs.
  	// See `const bool can_s3tc_bptc` in the resource importer.
  	GLOBAL_DEF_RST("rendering/textures/vram_compression/import_s3tc_bptc", false);
@@ -94721,7 +94818,7 @@ index 319e83c72b3..c4d0383bf8a 100644
  	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
  	GLOBAL_DEF("rendering/textures/vram_compression/cache_gpu_compressor", true);
  
-@@ -3778,11 +3785,11 @@ void RenderingServer::init() {
+@@ -3778,11 +3787,11 @@ void RenderingServer::init() {
  		String mode_hints;
  		String mode_hints_metal;
  		{
@@ -94736,8 +94833,28 @@ index 319e83c72b3..c4d0383bf8a 100644
  			mode_hints_metal = String(",").join(mode_hints_arr);
  		}
  
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+index 07791137f1b..6585bb29ebc 100644
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -178,6 +178,15 @@ public:
+ 
+ 	virtual RenderingServerTypes::ShaderNativeSourceCode shader_get_native_source_code(RID p_shader) const = 0;
+ 
++	/// Force the CPU-side compilation of every enabled shader variant (source -> SPIR-V).
++	/// GPU pipelines are still created lazily.
++	virtual void shader_compile_all_variants(RID p_shader) = 0;
++
++	/// Prewarm the ubershader pipeline set known to the scene renderer. Returns the
++	/// number of surface caches processed (0 if the renderer has no such hook or
++	/// has not drawn a frame yet).
++	virtual int prewarm_ubershader_pipelines() = 0;
++
+ 	/* COMMON MATERIAL API */
+ 
+ 	virtual RID material_create() = 0;
 diff --git a/servers/rendering/rendering_server_default.cpp b/servers/rendering/rendering_server_default.cpp
-index 82eebf5e8db..3fb4e18bf98 100644
+index 82eebf5e8db..5f4cfd5f773 100644
 --- a/servers/rendering/rendering_server_default.cpp
 +++ b/servers/rendering/rendering_server_default.cpp
 @@ -30,6 +30,8 @@
@@ -94749,7 +94866,17 @@ index 82eebf5e8db..3fb4e18bf98 100644
  #include "core/object/callable_mp.h"
  #include "core/os/os.h"
  #include "core/profiling/profiling.h"
-@@ -96,23 +98,29 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+@@ -37,6 +39,9 @@
+ #include "servers/rendering/renderer_canvas_cull.h"
+ #include "servers/rendering/renderer_scene_cull.h"
+ #include "servers/rendering/rendering_device.h"
++#include "servers/rendering/renderer_compositor.h"
++#include "servers/rendering/renderer_scene_render.h"
++#include "servers/rendering/storage/material_storage.h"
+ #include "servers/rendering/rendering_server_globals.h"
+ 
+ #ifndef XR_DISABLED
+@@ -96,23 +101,29 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
  	RSG::scene->update(); //update scenes stuff before updating instances
  	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
  	RSG::canvas->update();
@@ -94779,6 +94906,32 @@ index 82eebf5e8db..3fb4e18bf98 100644
  
  #ifndef XR_DISABLED
  	if (xr_server != nullptr) {
+@@ -477,3 +488,11 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
+ 
+ RenderingServerDefault::~RenderingServerDefault() {
+ }
++
++void RenderingServerDefault::shader_compile_all_variants(RID p_shader) {
++	RSG::material_storage->shader_compile_all_variants(p_shader);
++}
++
++int RenderingServerDefault::prewarm_ubershader_pipelines() {
++	return RSG::rasterizer->get_scene()->prewarm_ubershader_pipelines();
++}
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+index 811858e47e9..033b84af1af 100644
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -320,6 +320,9 @@ public:
+ 
+ 	FUNC1RC(RenderingServerTypes::ShaderNativeSourceCode, shader_get_native_source_code, RID)
+ 
++	virtual void shader_compile_all_variants(RID p_shader) override;
++	virtual int prewarm_ubershader_pipelines() override;
++
+ 	/* COMMON MATERIAL API */
+ 
+ 	FUNCRIDSPLIT(material)
 diff --git a/servers/rendering/rendering_server_enums.h b/servers/rendering/rendering_server_enums.h
 index eaa833a45bf..f0d9a69c5d9 100644
 --- a/servers/rendering/rendering_server_enums.h
@@ -94920,6 +95073,21 @@ index d9faead5bdd..5ac0bd3a258 100644
  protected:
  	using RDC = RenderingDeviceCommons;
  
+diff --git a/servers/rendering/storage/material_storage.h b/servers/rendering/storage/material_storage.h
+index 2c30cade413..8dc6371aeae 100644
+--- a/servers/rendering/storage/material_storage.h
++++ b/servers/rendering/storage/material_storage.h
+@@ -70,6 +70,10 @@ public:
+ 	virtual Variant shader_get_parameter_default(RID p_material, const StringName &p_param) const = 0;
+ 
+ 	virtual RenderingServerTypes::ShaderNativeSourceCode shader_get_native_source_code(RID p_shader) const = 0;
++	/// Force the CPU-side compilation of every enabled shader variant of a shader
++	/// (shader source -> SPIR-V). GPU pipelines are still created lazily. Renderers
++	/// without runtime shader compilation (OpenGL) keep the no-op default.
++	virtual void shader_compile_all_variants(RID p_shader) {}
+ 	virtual void shader_embedded_set_lock() = 0;
+ 	virtual const HashSet<RID> &shader_embedded_set_get() const = 0;
+ 	virtual void shader_embedded_set_unlock() = 0;
 diff --git a/thirdparty/spirv-headers/LICENSE b/thirdparty/spirv-headers/LICENSE
 index 111e0fc82d7..b929b417890 100644
 --- a/thirdparty/spirv-headers/LICENSE

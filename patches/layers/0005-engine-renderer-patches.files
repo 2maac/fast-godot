@@ -171,3 +171,6 @@ thirdparty/spirv-headers/include/spirv/unified1/NonSemanticShaderDebugInfo.h
 thirdparty/spirv-headers/include/spirv/unified1/OpenCL.std.h
 thirdparty/spirv-headers/include/spirv/unified1/OpenCLDebugInfo100.h
 thirdparty/spirv-headers/include/spirv/unified1/spirv.hpp11
+servers/rendering/storage/material_storage.h
+servers/rendering/renderer_scene_render.h
+servers/rendering/renderer_rd/storage_rd/material_storage.h
