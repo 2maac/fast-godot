@@ -38,6 +38,16 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 - **HTML5 exports never bake shaders.** `EditorExportPlatformWeb::get_shader_baker_driver()`
   returns an empty string, so the shader-baker feature is omitted for web and
   shaders compile/translate at runtime on first load (published PCK ≈ 597 MB unbaked).
+- **WebGPU async render pipeline compilation (on by default).** Specialized Forward+
+  pipelines are created with `wgpuDeviceCreateRenderPipelineAsync` (driver trait
+  `API_TRAIT_ASYNC_PIPELINE_COMPILATION` + per-frame completion poll in
+  `RenderingDevice::_begin_frame()`) instead of blocking the engine frame on the browser's
+  WGSL→HLSL/DXIL + PSO compile; the draw loop keeps using the ubershader until the
+  specialized pipeline arrives. On Windows this removes ~7.3 s of main-thread blocking in a
+  TPS level load (Play→level running 200.7→159.2 s cold, 134.7→117.8 s warm session); macOS
+  is unchanged in practice because Dawn/Metal already defers the compile. Per-project
+  opt-out: `rendering/webgpu/async_pipeline_compilation=false`.
+  Details: [`docs/ASYNC_PIPELINE_COMPILATION.md`](docs/ASYNC_PIPELINE_COMPILATION.md).
 - **MABA 3 temporal upscaler** is a first-class scaling mode: `Viewport.SCALING_3D_MODE_MABA`
   = 6 (`SCALING_3D_MODE_MAX` = 7), native + WebGPU. Contract/constants/verification
   numbers: [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md); A/B scene:

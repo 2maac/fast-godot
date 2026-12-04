@@ -2059,10 +2059,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..c4afa979e7d
+index 00000000000..677c8259ff1
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11587 @@
+@@ -0,0 +1,11756 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2105,6 +2105,8 @@ index 00000000000..c4afa979e7d
 +#include "core/debugger/frame_profile.h"
 +#include "core/io/dir_access.h"
 +#include "core/io/file_access.h"
++#include "core/os/mutex.h"
++#include "core/os/mutex.h"
 +#include "core/os/os.h"
 +#include "core/templates/hash_map.h"
 +#include "core/version.h"
@@ -2674,6 +2676,11 @@ index 00000000000..c4afa979e7d
 +	// 0 disables it. Diagnostic only; the per-second [PERF] line always reports
 +	// the window's worst frame and 20/40 ms drop counts.
 +	GLOBAL_DEF("rendering/webgpu/hitch_log_ms", 0);
++	// Asynchronous render pipeline compilation: the browser compiles specialized
++	// pipelines in the GPU process while the renderer keeps drawing with ubershaders.
++	// On by default for every project; a project can opt out by setting it to false
++	// (kept for A/B testing and as an emergency escape hatch).
++	GLOBAL_DEF("rendering/webgpu/async_pipeline_compilation", true);
 +}
 +
 +RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
@@ -12137,6 +12144,60 @@ index 00000000000..c4afa979e7d
 +	return mod;
 +}
 +
++// -----------------------------------------------------------------------------
++// Asynchronous render pipeline compilation (WebGPU).
++//
++// wgpuDeviceCreateRenderPipelineAsync() lets the browser's GPU process compile a
++// pipeline in the background and resolve a Promise later. emdawnwebgpu delivers
++// the result through a callback; we use AllowSpontaneous so the callback fires
++// from the JS microtask queue between engine frames (AllowProcessEvents does not
++// deliver render-pipeline callbacks without Asyncify). The callback only pushes a
++// record onto this queue; RenderingDevice drains it once per frame and hands the
++// finished pipeline to the renderer, which keeps using the ubershader variant
++// until then.
++namespace {
++
++struct AsyncPipelineJob {
++	void *userdata = nullptr;
++	WGShader *shader = nullptr;
++	WGPUShaderModule specialized_vertex = nullptr;
++	WGPUShaderModule specialized_fragment = nullptr;
++	uint32_t stencil_reference = 0;
++	bool depth_write = false;
++};
++
++struct AsyncPipelineResult {
++	AsyncPipelineJob *job = nullptr;
++	WGPURenderPipeline handle = nullptr;
++	RDD::PipelineID ready_pipeline; // set when the result is already a finished wrapper (strip fallback)
++};
++
++LocalVector<AsyncPipelineResult> async_pipeline_results;
++Mutex async_pipeline_results_mutex;
++
++void _async_pipeline_completed(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline, WGPUStringView message, void *userdata1, void *userdata2) {
++	(void)message;
++	(void)userdata2;
++	AsyncPipelineJob *job = (AsyncPipelineJob *)userdata1;
++	if (job == nullptr) {
++		if (pipeline) {
++			wgpuRenderPipelineRelease(pipeline);
++		}
++		return;
++	}
++	AsyncPipelineResult result;
++	result.job = job;
++	if (status == WGPUCreatePipelineAsyncStatus_Success) {
++		result.handle = pipeline;
++	} else if (pipeline) {
++		wgpuRenderPipelineRelease(pipeline);
++	}
++	MutexLock lock(async_pipeline_results_mutex);
++	async_pipeline_results.push_back(result);
++}
++
++} // namespace
++
 +RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 +		ShaderID p_shader,
 +		VertexFormatID p_vertex_format,
@@ -12150,6 +12211,82 @@ index 00000000000..c4afa979e7d
 +		RenderPassID p_render_pass,
 +		uint32_t p_render_subpass,
 +		VectorView<PipelineSpecializationConstant> p_specialization_constants) {
++	return _render_pipeline_create_impl(p_shader, p_vertex_format, p_render_primitive, p_rasterization_state, p_multisample_state, p_depth_stencil_state, p_blend_state, p_color_attachments, p_dynamic_state, p_render_pass, p_render_subpass, p_specialization_constants, false, nullptr);
++}
++
++void RenderingDeviceDriverWebGPU::render_pipeline_create_async(
++		ShaderID p_shader,
++		VertexFormatID p_vertex_format,
++		RenderPrimitive p_render_primitive,
++		PipelineRasterizationState p_rasterization_state,
++		PipelineMultisampleState p_multisample_state,
++		PipelineDepthStencilState p_depth_stencil_state,
++		PipelineColorBlendState p_blend_state,
++		VectorView<int32_t> p_color_attachments,
++		BitField<PipelineDynamicStateFlags> p_dynamic_state,
++		RenderPassID p_render_pass,
++		uint32_t p_render_subpass,
++		VectorView<PipelineSpecializationConstant> p_specialization_constants,
++		void *p_userdata) {
++	_render_pipeline_create_impl(p_shader, p_vertex_format, p_render_primitive, p_rasterization_state, p_multisample_state, p_depth_stencil_state, p_blend_state, p_color_attachments, p_dynamic_state, p_render_pass, p_render_subpass, p_specialization_constants, true, p_userdata);
++}
++
++void RenderingDeviceDriverWebGPU::poll_async_pipeline_creations(LocalVector<AsyncRenderPipelineCompletion> &r_completions) {
++	LocalVector<AsyncPipelineResult> local;
++	{
++		MutexLock lock(async_pipeline_results_mutex);
++		while (!async_pipeline_results.is_empty()) {
++			local.push_back(async_pipeline_results[0]);
++			async_pipeline_results.remove_at(0);
++		}
++	}
++	for (uint32_t i = 0; i < local.size(); i++) {
++		AsyncPipelineResult &result = local[i];
++		AsyncRenderPipelineCompletion completion;
++		completion.userdata = result.job->userdata;
++		if (result.ready_pipeline) {
++			completion.pipeline = result.ready_pipeline;
++		} else if (result.handle) {
++			WGPipelineWrapper *pw = new WGPipelineWrapper();
++			pw->type = WGPipelineWrapper::RENDER;
++			pw->render_handle = result.handle;
++			pw->shader = result.job->shader;
++			pw->specialized_modules[SHADER_STAGE_VERTEX] = result.job->specialized_vertex;
++			pw->specialized_modules[SHADER_STAGE_FRAGMENT] = result.job->specialized_fragment;
++			pw->stencil_reference = result.job->stencil_reference;
++			pw->depth_write = result.job->depth_write;
++			pw->is_strip = false;
++			completion.pipeline = PipelineID(pw);
++		} else {
++			if (result.job->specialized_vertex) {
++				wgpuShaderModuleRelease(result.job->specialized_vertex);
++			}
++			if (result.job->specialized_fragment) {
++				wgpuShaderModuleRelease(result.job->specialized_fragment);
++			}
++			completion.pipeline = PipelineID();
++			ERR_PRINT("WebGPU: asynchronous render pipeline creation failed.");
++		}
++		r_completions.push_back(completion);
++		delete result.job;
++	}
++}
++
++RDD::PipelineID RenderingDeviceDriverWebGPU::_render_pipeline_create_impl(
++		ShaderID p_shader,
++		VertexFormatID p_vertex_format,
++		RenderPrimitive p_render_primitive,
++		PipelineRasterizationState p_rasterization_state,
++		PipelineMultisampleState p_multisample_state,
++		PipelineDepthStencilState p_depth_stencil_state,
++		PipelineColorBlendState p_blend_state,
++		VectorView<int32_t> p_color_attachments,
++		BitField<PipelineDynamicStateFlags> p_dynamic_state,
++		RenderPassID p_render_pass,
++		uint32_t p_render_subpass,
++		VectorView<PipelineSpecializationConstant> p_specialization_constants,
++		bool p_async,
++		void *p_async_userdata) {
 +	WGShader *shader = (WGShader *)(p_shader.id);
 +	ERR_FAIL_COND_V(!shader, PipelineID());
 +	ERR_FAIL_COND_V(!_shader_ensure_built(shader), PipelineID());
@@ -12589,6 +12726,22 @@ index 00000000000..c4afa979e7d
 +	CharString _pipeline_label_cs = _pipeline_label_str.utf8();
 +	desc.label = { _pipeline_label_cs.get_data(), WGPU_STRLEN };
 +
++	if (p_async && !is_strip) {
++		AsyncPipelineJob *job = new AsyncPipelineJob();
++		job->userdata = p_async_userdata;
++		job->shader = shader;
++		job->specialized_vertex = specialized_vertex;
++		job->specialized_fragment = specialized_fragment;
++		job->stencil_reference = p_depth_stencil_state.front_op.reference;
++		job->depth_write = ds_ptr != nullptr && p_depth_stencil_state.enable_depth_write;
++		WGPUCreateRenderPipelineAsyncCallbackInfo cb_info = {};
++		cb_info.mode = WGPUCallbackMode_AllowSpontaneous;
++		cb_info.callback = _async_pipeline_completed;
++		cb_info.userdata1 = job;
++		wgpuDeviceCreateRenderPipelineAsync(device, &desc, cb_info);
++		return PipelineID();
++	}
++
 +	WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &desc);
 +	if (!pipeline) {
 +		if (specialized_vertex) wgpuShaderModuleRelease(specialized_vertex);
@@ -12614,6 +12767,18 @@ index 00000000000..c4afa979e7d
 +		if (!pw->render_handle_u16) {
 +			WARN_PRINT_ONCE("WebGPU: failed to create Uint16 strip pipeline variant.");
 +		}
++	}
++	if (p_async) {
++		// Strip topologies create a second (Uint16) pipeline, so they stay
++		// synchronous but still report through the async completion queue.
++		AsyncPipelineJob *job = new AsyncPipelineJob();
++		job->userdata = p_async_userdata;
++		AsyncPipelineResult result;
++		result.job = job;
++		result.ready_pipeline = PipelineID(pw);
++		MutexLock lock(async_pipeline_results_mutex);
++		async_pipeline_results.push_back(result);
++		return PipelineID();
 +	}
 +	return PipelineID(pw);
 +}
@@ -13576,6 +13741,10 @@ index 00000000000..c4afa979e7d
 +		// buffer_map() returns a CPU shadow copy; RenderingDevice::_end_frame() must
 +		// unmap every upload staging block every frame to flush it via wgpuQueueWriteBuffer.
 +		case API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY: return 1;
++		// The browser can compile render pipelines asynchronously in the GPU process
++		// (wgpuDeviceCreateRenderPipelineAsync), so the renderer can keep drawing with
++		// ubershaders instead of blocking the main thread for seconds per pipeline.
++		case API_TRAIT_ASYNC_PIPELINE_COMPILATION: return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation")) ? 1 : 0;
 +		default: return RenderingDeviceDriver::api_trait_get(p_trait);
 +	}
 +}
@@ -13652,10 +13821,10 @@ index 00000000000..c4afa979e7d
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..dfdf7f58f67
+index 00000000000..815bb3fbad9
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,906 @@
+@@ -0,0 +1,942 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -14457,6 +14626,42 @@ index 00000000000..dfdf7f58f67
 +			RenderPassID p_render_pass,
 +			uint32_t p_render_subpass,
 +			VectorView<PipelineSpecializationConstant> p_specialization_constants) override final;
++
++	// Asynchronous render pipeline compilation: the browser's GPU process compiles
++	// the pipeline and resolves a Promise, which the emdawnwebgpu callback delivers
++	// between frames (AllowSpontaneous). Results are drained by
++	// poll_async_pipeline_creations() from RenderingDevice::_begin_frame().
++	virtual void render_pipeline_create_async(
++			ShaderID p_shader,
++			VertexFormatID p_vertex_format,
++			RenderPrimitive p_render_primitive,
++			PipelineRasterizationState p_rasterization_state,
++			PipelineMultisampleState p_multisample_state,
++			PipelineDepthStencilState p_depth_stencil_state,
++			PipelineColorBlendState p_blend_state,
++			VectorView<int32_t> p_color_attachments,
++			BitField<PipelineDynamicStateFlags> p_dynamic_state,
++			RenderPassID p_render_pass,
++			uint32_t p_render_subpass,
++			VectorView<PipelineSpecializationConstant> p_specialization_constants,
++			void *p_userdata) override final;
++	virtual void poll_async_pipeline_creations(LocalVector<AsyncRenderPipelineCompletion> &r_completions) override final;
++
++	PipelineID _render_pipeline_create_impl(
++			ShaderID p_shader,
++			VertexFormatID p_vertex_format,
++			RenderPrimitive p_render_primitive,
++			PipelineRasterizationState p_rasterization_state,
++			PipelineMultisampleState p_multisample_state,
++			PipelineDepthStencilState p_depth_stencil_state,
++			PipelineColorBlendState p_blend_state,
++			VectorView<int32_t> p_color_attachments,
++			BitField<PipelineDynamicStateFlags> p_dynamic_state,
++			RenderPassID p_render_pass,
++			uint32_t p_render_subpass,
++			VectorView<PipelineSpecializationConstant> p_specialization_constants,
++			bool p_async,
++			void *p_async_userdata);
 +
 +	// -----------------------------------------------------------------------
 +	// COMPUTE

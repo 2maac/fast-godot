@@ -89752,10 +89752,40 @@ index aff29be18d2..61bc1a593cc 100644
  
  public:
 diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
-index ab3a4a9f4b9..68ea8b1a295 100644
+index ab3a4a9f4b9..19ea2560837 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
-@@ -474,8 +474,13 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
+@@ -328,6 +328,29 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
+ 	}
+ }
+ 
++namespace {
++
++// Completion context for an asynchronous specialized-pipeline request. The driver
++// compiles the pipeline in the browser GPU process and calls back between frames;
++// the finished RID (or an empty one on failure) is published to the shader's
++// PipelineHashMapRD, which the draw loop polls on its next pipeline lookup.
++struct AsyncPipelineRequest {
++	SceneShaderForwardClustered::ShaderData *shader_data = nullptr;
++	uint32_t hash = 0;
++};
++
++void _async_pipeline_ready(void *p_userdata, RID p_pipeline) {
++	AsyncPipelineRequest *request = (AsyncPipelineRequest *)p_userdata;
++	if (p_pipeline.is_valid()) {
++		request->shader_data->pipeline_hash_map.add_compiled_pipeline(request->hash, p_pipeline);
++	} else {
++		request->shader_data->pipeline_hash_map.add_failed_pipeline(request->hash);
++	}
++	memdelete(request);
++}
++
++} // namespace
++
+ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pipeline_key) {
+ #if PRINT_PIPELINE_COMPILATION_KEYS
+ 	print_line(
+@@ -474,8 +497,13 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
  			case PIPELINE_VERSION_DEPTH_PASS:
  			case PIPELINE_VERSION_DEPTH_PASS_DP:
  			case PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW:
@@ -89770,7 +89800,29 @@ index ab3a4a9f4b9..68ea8b1a295 100644
  				break;
  		}
  	}
-@@ -656,7 +661,15 @@ void SceneShaderForwardClustered::init(const String p_defines) {
+@@ -502,7 +530,20 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
+ 	RID shader_rid = get_shader_variant(p_pipeline_key.version, p_pipeline_key.color_pass_flags, p_pipeline_key.ubershader);
+ 	ERR_FAIL_COND(shader_rid.is_null());
+ 
+-	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
++	RD *rd = RD::get_singleton();
++	// Ubershader variants are the fallback the draw loop needs immediately (and the
++	// loader waits for them), so only specialized pipelines may be compiled
++	// asynchronously. On WebGPU the browser compiles them in the GPU process while
++	// the renderer keeps drawing with the ubershader; other backends stay sync.
++	if (!p_pipeline_key.ubershader && rd->supports_async_pipeline_compilation()) {
++		AsyncPipelineRequest *request = memnew(AsyncPipelineRequest);
++		request->shader_data = this;
++		request->hash = p_pipeline_key.hash();
++		rd->render_pipeline_create_async(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants, _async_pipeline_ready, request);
++		return;
++	}
++
++	RID pipeline = rd->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
+ 	ERR_FAIL_COND(pipeline.is_null());
+ 
+ 	pipeline_hash_map.add_compiled_pipeline(p_pipeline_key.hash(), pipeline);
+@@ -656,7 +697,15 @@ void SceneShaderForwardClustered::init(const String p_defines) {
  			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_MULTIVIEW, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_MULTIVIEW
  			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED_MULTIVIEW, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n#define MODE_RENDER_VOXEL_GI\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW
  			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_MATERIAL\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL
@@ -89832,10 +89884,26 @@ index 54e512986eb..322f8e6d038 100644
  
  	void _wait() {
 diff --git a/servers/rendering/renderer_rd/pipeline_hash_map_rd.h b/servers/rendering/renderer_rd/pipeline_hash_map_rd.h
-index 18a5ef6d7e1..79db82b978d 100644
+index 18a5ef6d7e1..af968a6c62b 100644
 --- a/servers/rendering/renderer_rd/pipeline_hash_map_rd.h
 +++ b/servers/rendering/renderer_rd/pipeline_hash_map_rd.h
-@@ -147,9 +147,15 @@ public:
+@@ -106,6 +106,15 @@ public:
+ 		compiled_queue_mutex.unlock();
+ 	}
+ 
++	// Asynchronous compilation failed. Cache an empty RID so get_pipeline() keeps
++	// returning an invalid pipeline (the caller falls back to the ubershader)
++	// instead of requesting compilation again on every draw.
++	void add_failed_pipeline(uint32_t p_hash) {
++		compiled_queue_mutex.lock();
++		compiled_queue.push_back({ p_hash, RID() });
++		compiled_queue_mutex.unlock();
++	}
++
+ 	// Start compilation of a pipeline ahead of time in the background. Returns true if the compilation was started, false if it wasn't required. Source is only used for collecting statistics.
+ 	void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
+ 		DEV_ASSERT((creation_object != nullptr) && (creation_function != nullptr) && "Creation object and function was not set before attempting to compile a pipeline.");
+@@ -147,9 +156,15 @@ public:
  		print_line("HASH:", p_key_hash, "SOURCE:", source_name);
  #endif
  
@@ -92755,7 +92823,7 @@ index 2c70de5eb89..6cdadc71139 100644
  	RSE::ViewportUpdateMode viewport_get_update_mode(RID p_viewport) const;
  	void viewport_set_vflip(RID p_viewport, bool p_enable);
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..c1d4a1049df 100644
+index eceb8b7ab67..335afbefe37 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
 @@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
@@ -93453,7 +93521,128 @@ index eceb8b7ab67..c1d4a1049df 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -6127,7 +6524,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -4955,7 +5352,7 @@ bool RenderingDevice::uniform_sets_have_linear_pools() const {
+ /**** PIPELINES ****/
+ /*******************/
+ 
+-RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants) {
++RID RenderingDevice::_render_pipeline_create_internal(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants, void (*p_async_callback)(void *p_userdata, RID p_pipeline), void *p_async_userdata) {
+ 	// Needs a shader.
+ 	Shader *shader = shader_owner.get_or_null(p_shader);
+ 	ERR_FAIL_NULL_V(shader, RID());
+@@ -5074,6 +5471,43 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+ 	}
+ 
+ 	RenderPipeline pipeline;
++	pipeline.shader = p_shader;
++	pipeline.shader_driver_id = shader->driver_id;
++	pipeline.shader_layout_hash = shader->layout_hash;
++	pipeline.set_formats = shader->set_formats;
++	pipeline.push_constant_size = shader->push_constant_size;
++	pipeline.stage_bits = shader->stage_bits;
++
++	if (p_async_callback != nullptr) {
++		ERR_FAIL_COND_V_MSG(!supports_async_pipeline_compilation(), RID(),
++				"render_pipeline_create_async() was called but the rendering driver does not support asynchronous pipeline compilation.");
++		PendingAsyncRenderPipeline *pending = memnew(PendingAsyncRenderPipeline);
++		pending->pipeline = pipeline;
++		pending->callback = p_async_callback;
++		pending->userdata = p_async_userdata;
++		{
++			_THREAD_SAFE_METHOD_
++			pending_async_render_pipelines.push_back(pending);
++		}
++		// Builds the same descriptor as the synchronous path, but asks the driver
++		// to defer compilation. The completion arrives via the driver's poll.
++		driver->render_pipeline_create_async(
++				shader->driver_id,
++				driver_vertex_format,
++				p_render_primitive,
++				p_rasterization_state,
++				p_multisample_state,
++				p_depth_stencil_state,
++				p_blend_state,
++				pass.color_attachments,
++				p_dynamic_state_flags,
++				fb_format.render_pass,
++				p_for_render_pass,
++				p_specialization_constants,
++				pending);
++		return RID();
++	}
++
+ 	pipeline.driver_id = driver->render_pipeline_create(
+ 			shader->driver_id,
+ 			driver_vertex_format,
+@@ -5099,13 +5533,6 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+ 		update_pipeline_cache();
+ 	}
+ 
+-	pipeline.shader = p_shader;
+-	pipeline.shader_driver_id = shader->driver_id;
+-	pipeline.shader_layout_hash = shader->layout_hash;
+-	pipeline.set_formats = shader->set_formats;
+-	pipeline.push_constant_size = shader->push_constant_size;
+-	pipeline.stage_bits = shader->stage_bits;
+-
+ #ifdef DEBUG_ENABLED
+ 	pipeline.validation.dynamic_state = p_dynamic_state_flags;
+ 	pipeline.validation.framebuffer_format = p_framebuffer_format;
+@@ -5148,6 +5575,53 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+ 	return id;
+ }
+ 
++RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants) {
++	return _render_pipeline_create_internal(p_shader, p_framebuffer_format, p_vertex_format, p_render_primitive, p_rasterization_state, p_multisample_state, p_depth_stencil_state, p_blend_state, p_dynamic_state_flags, p_for_render_pass, p_specialization_constants, nullptr, nullptr);
++}
++
++bool RenderingDevice::supports_async_pipeline_compilation() const {
++	return driver->api_trait_get(RDD::API_TRAIT_ASYNC_PIPELINE_COMPILATION) != 0;
++}
++
++RID RenderingDevice::render_pipeline_create_async(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants, RenderPipelineAsyncCallback p_callback, void *p_userdata) {
++	ERR_FAIL_NULL_V(p_callback, RID());
++	return _render_pipeline_create_internal(p_shader, p_framebuffer_format, p_vertex_format, p_render_primitive, p_rasterization_state, p_multisample_state, p_depth_stencil_state, p_blend_state, p_dynamic_state_flags, p_for_render_pass, p_specialization_constants, p_callback, p_userdata);
++}
++
++void RenderingDevice::poll_async_pipeline_creations() {
++	if (pending_async_render_pipelines.is_empty()) {
++		return;
++	}
++	LocalVector<RDD::AsyncRenderPipelineCompletion> completions;
++	driver->poll_async_pipeline_creations(completions);
++	for (uint32_t i = 0; i < completions.size(); i++) {
++		PendingAsyncRenderPipeline *pending = (PendingAsyncRenderPipeline *)completions[i].userdata;
++		if (pending == nullptr) {
++			continue;
++		}
++		for (uint32_t j = 0; j < pending_async_render_pipelines.size(); j++) {
++			if (pending_async_render_pipelines[j] == pending) {
++				pending_async_render_pipelines.remove_at(j);
++				break;
++			}
++		}
++		RID id;
++		if (completions[i].pipeline) {
++			pending->pipeline.driver_id = completions[i].pipeline;
++			if (pipeline_cache_enabled) {
++				update_pipeline_cache();
++			}
++			id = render_pipeline_owner.make_rid(pending->pipeline);
++			{
++				_THREAD_SAFE_METHOD_
++				_add_dependency(id, pending->pipeline.shader);
++			}
++		}
++		pending->callback(pending->userdata, id);
++		memdelete(pending);
++	}
++}
++
+ bool RenderingDevice::render_pipeline_is_valid(RID p_pipeline) {
+ 	_THREAD_SAFE_METHOD_
+ 
+@@ -6127,7 +6601,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -93462,7 +93651,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6659,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6736,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -93471,7 +93660,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6681,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6758,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -93480,7 +93669,19 @@ index eceb8b7ab67..c1d4a1049df 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8369,6 +8766,33 @@ void RenderingDevice::_end_frame() {
+@@ -8307,6 +8781,11 @@ void RenderingDevice::_begin_frame(bool p_presented) {
+ 	// Before writing to this frame, wait for it to be finished.
+ 	_stall_for_frame(frame);
+ 
++	// Pick up any render pipelines the driver finished compiling asynchronously
++	// between frames (WebGPU createRenderPipelineAsync), before command recording
++	// asks the renderers for them.
++	poll_async_pipeline_creations();
++
+ 	if (command_pool_reset_enabled) {
+ 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
+ 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
+@@ -8369,6 +8848,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -93514,7 +93715,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +8890,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8972,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -93532,7 +93733,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +8912,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8994,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -93579,8 +93780,7 @@ index eceb8b7ab67..c1d4a1049df 100644
 +		deferred_downloads.remove_at(0);
 +	}
 +}
- 
--				request.callback.call(packed_byte_array);
++
 +bool RenderingDevice::_download_batch_ready(const DownloadBatch &p_batch) {
 +	for (RDD::BufferID buffer : p_batch.download_buffer_staging_buffers) {
 +		if (!driver->buffer_map_ready(buffer)) {
@@ -93607,7 +93807,8 @@ index eceb8b7ab67..c1d4a1049df 100644
 +
 +void RenderingDevice::_download_batch_flush(DownloadBatch &p_batch) {
 +	thread_local PackedByteArray packed_byte_array;
-+
+ 
+-				request.callback.call(packed_byte_array);
 +	GodotProfileZoneGroupedFirst(_profile_zone, "flush asynchronous downloads");
 +
 +	// Flush any pending requests for asynchronous buffer downloads.
@@ -93746,7 +93947,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	}
  }
  
-@@ -8643,11 +9136,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9218,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	if (is_main_instance) {
  		// Only the singleton instance with a display should print this information.
  		String rendering_method;
@@ -93763,7 +93964,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  
  		// Output our device version.
  		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
-@@ -8812,6 +9310,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8812,6 +9392,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -93778,7 +93979,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	upload_staging_buffers.max_size *= 1024 * 1024;
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
-@@ -8968,6 +9474,10 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
+@@ -8968,6 +9556,10 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
  	}
  }
  
@@ -93790,7 +93991,7 @@ index eceb8b7ab67..c1d4a1049df 100644
  	ERR_RENDER_THREAD_GUARD();
  
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..1af1f7d42be 100644
+index f54a109b61f..5b0a94c7673 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
 @@ -46,6 +46,7 @@
@@ -93920,7 +94121,44 @@ index f54a109b61f..1af1f7d42be 100644
  	uint64_t shader_get_vertex_input_attribute_mask(RID p_shader);
  
  	/******************/
-@@ -1568,7 +1630,7 @@ public:
+@@ -1248,6 +1310,17 @@ private:
+ 	String pipeline_cache_file_path;
+ 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+ 
++	// Render pipeline compilation that the driver finishes between frames (WebGPU
++	// createRenderPipelineAsync). Contexts are heap allocated at request time and
++	// consumed by poll_async_pipeline_creations().
++	struct PendingAsyncRenderPipeline {
++		RenderPipeline pipeline;
++		void (*callback)(void *p_userdata, RID p_pipeline) = nullptr;
++		void *userdata = nullptr;
++	};
++	LocalVector<PendingAsyncRenderPipeline *> pending_async_render_pipelines;
++	RID _render_pipeline_create_internal(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants, void (*p_async_callback)(void *p_userdata, RID p_pipeline), void *p_async_userdata);
++
+ 	Vector<uint8_t> _load_pipeline_cache();
+ 	static void _save_pipeline_cache(void *p_data);
+ 
+@@ -1282,6 +1355,18 @@ private:
+ 
+ public:
+ 	RID render_pipeline_create(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags = 0, uint32_t p_for_render_pass = 0, const Vector<PipelineSpecializationConstant> &p_specialization_constants = Vector<PipelineSpecializationConstant>());
++
++	// Asynchronous render pipeline compilation. The returned RID is invalid: the
++	// pipeline (or an empty RID on failure) is delivered to p_callback once the
++	// driver reports completion, which happens from poll_async_pipeline_creations()
++	// (called once per frame). Only valid when the driver reports
++	// API_TRAIT_ASYNC_PIPELINE_COMPILATION; otherwise the creation falls back to
++	// the synchronous path and p_callback is called before returning.
++	typedef void (*RenderPipelineAsyncCallback)(void *p_userdata, RID p_pipeline);
++	bool supports_async_pipeline_compilation() const;
++	RID render_pipeline_create_async(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants, RenderPipelineAsyncCallback p_callback, void *p_userdata);
++	void poll_async_pipeline_creations();
++
+ 	bool render_pipeline_is_valid(RID p_pipeline);
+ 
+ 	RID compute_pipeline_create(RID p_shader, const Vector<PipelineSpecializationConstant> &p_specialization_constants = Vector<PipelineSpecializationConstant>());
+@@ -1568,7 +1653,7 @@ public:
  	void draw_list_set_line_width(DrawListID p_list, float p_width);
  	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
  
@@ -93929,7 +94167,7 @@ index f54a109b61f..1af1f7d42be 100644
  	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
  
  	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
-@@ -1799,7 +1861,26 @@ private:
+@@ -1799,7 +1884,26 @@ private:
  	// nature of the GPU. They will get deleted
  	// when the frame is cycled.
  
@@ -93957,7 +94195,7 @@ index f54a109b61f..1af1f7d42be 100644
  		// List in usage order, from last to free to first to free.
  		List<Buffer> buffers_to_dispose_of;
  		List<Texture> textures_to_dispose_of;
-@@ -1812,17 +1893,6 @@ private:
+@@ -1812,17 +1916,6 @@ private:
  		List<AccelerationStructure> acceleration_structures_to_dispose_of;
  		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
  
@@ -93975,7 +94213,7 @@ index f54a109b61f..1af1f7d42be 100644
  		// The command pool used by the command buffer.
  		RDD::CommandPoolID command_pool;
  
-@@ -1900,6 +1970,9 @@ public:
+@@ -1900,6 +1993,9 @@ public:
  	void _end_frame();
  	void _execute_frame(bool p_present);
  	void _stall_for_frame(uint32_t p_frame);
@@ -93985,7 +94223,7 @@ index f54a109b61f..1af1f7d42be 100644
  	void _stall_for_previous_frames();
  	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
  
-@@ -1929,6 +2002,10 @@ public:
+@@ -1929,6 +2025,10 @@ public:
  	/****************/
  
  	void capture_timestamp(const String &p_name);
@@ -94057,10 +94295,10 @@ index 0e40f754971..68dd484350a 100644
  	static uint32_t get_image_format_required_size(DataFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_depth, uint32_t p_mipmaps, uint32_t *r_blockw = nullptr, uint32_t *r_blockh = nullptr, uint32_t *r_depth = nullptr);
  	static uint32_t get_image_required_mipmaps(uint32_t p_width, uint32_t p_height, uint32_t p_depth);
 diff --git a/servers/rendering/rendering_device_driver.cpp b/servers/rendering/rendering_device_driver.cpp
-index 1fc530fa2e8..1dae98432f8 100644
+index 1fc530fa2e8..31af8161705 100644
 --- a/servers/rendering/rendering_device_driver.cpp
 +++ b/servers/rendering/rendering_device_driver.cpp
-@@ -59,6 +59,18 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
+@@ -59,6 +59,19 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
  			return true;
  		case API_TRAIT_TEXTURE_OUTPUTS_REQUIRE_CLEARS:
  			return false;
@@ -94075,11 +94313,12 @@ index 1fc530fa2e8..1dae98432f8 100644
 +		case API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID:
 +		case API_TRAIT_RENDER_PASS_REGION_CLEAR_UNSUPPORTED:
 +		case API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY:
++		case API_TRAIT_ASYNC_PIPELINE_COMPILATION:
 +			return 0;
  		default:
  			ERR_FAIL_V(0);
  	}
-@@ -72,4 +84,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
+@@ -72,4 +85,12 @@ void RenderingDeviceDriver::command_begin_compute_pass(CommandBufferID p_cmd_buf
  void RenderingDeviceDriver::command_end_compute_pass(CommandBufferID p_cmd_buffer) {
  }
  
@@ -94093,7 +94332,7 @@ index 1fc530fa2e8..1dae98432f8 100644
 +
  RenderingDeviceDriver::~RenderingDeviceDriver() {}
 diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
-index e6bb1dfd629..14f5f839616 100644
+index e6bb1dfd629..b1a2c9ed74d 100644
 --- a/servers/rendering/rendering_device_driver.h
 +++ b/servers/rendering/rendering_device_driver.h
 @@ -193,6 +193,16 @@ public:
@@ -94232,7 +94471,42 @@ index e6bb1dfd629..14f5f839616 100644
  	};
  
  	struct AttachmentReference {
-@@ -837,6 +933,11 @@ public:
+@@ -723,6 +819,34 @@ public:
+ 			uint32_t p_render_subpass,
+ 			VectorView<PipelineSpecializationConstant> p_specialization_constants) = 0;
+ 
++	// ----- ASYNCHRONOUS RENDER PIPELINE COMPILATION -----
++	// Only used when API_TRAIT_ASYNC_PIPELINE_COMPILATION is non-zero.
++	// Requests the same render pipeline as render_pipeline_create(), but returns
++	// before the backend compiler has finished. Exactly one completion for the
++	// request is later returned by poll_async_pipeline_creations(), carrying
++	// p_userdata back unchanged; the pipeline ID is null if creation failed.
++	struct AsyncRenderPipelineCompletion {
++		void *userdata = nullptr;
++		PipelineID pipeline;
++	};
++	virtual void render_pipeline_create_async(
++			ShaderID p_shader,
++			VertexFormatID p_vertex_format,
++			RenderPrimitive p_render_primitive,
++			PipelineRasterizationState p_rasterization_state,
++			PipelineMultisampleState p_multisample_state,
++			PipelineDepthStencilState p_depth_stencil_state,
++			PipelineColorBlendState p_blend_state,
++			VectorView<int32_t> p_color_attachments,
++			BitField<PipelineDynamicStateFlags> p_dynamic_state,
++			RenderPassID p_render_pass,
++			uint32_t p_render_subpass,
++			VectorView<PipelineSpecializationConstant> p_specialization_constants,
++			void *p_userdata) {
++		ERR_FAIL_MSG("render_pipeline_create_async() is not implemented by this rendering driver.");
++	}
++	virtual void poll_async_pipeline_creations(LocalVector<AsyncRenderPipelineCompletion> &r_completions) {}
++
+ 	/*****************/
+ 	/**** COMPUTE ****/
+ 	/*****************/
+@@ -837,6 +961,11 @@ public:
  	virtual void command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) = 0;
  	virtual void command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) = 0;
  
@@ -94244,7 +94518,7 @@ index e6bb1dfd629..14f5f839616 100644
  	/****************/
  	/**** LABELS ****/
  	/****************/
-@@ -921,6 +1022,75 @@ public:
+@@ -921,6 +1050,81 @@ public:
  		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
  		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
  		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
@@ -94317,10 +94591,16 @@ index e6bb1dfd629..14f5f839616 100644
 +		// whole lifetime (Vulkan/Metal/D3D12) must NOT do this — re-unmapping an
 +		// already-unmapped persistent allocation is undefined behavior (VMA asserts on it).
 +		API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY,
++		// If non-zero, the backend can start a render pipeline creation and return
++		// before the shader/pipeline compiler has finished (WebGPU: the browser
++		// compiles in the GPU process and resolves a Promise later). RenderingDevice
++		// then exposes render_pipeline_create_async() and polls the driver once per
++		// frame with poll_async_pipeline_creations().
++		API_TRAIT_ASYNC_PIPELINE_COMPILATION,
  	};
  
  	enum ShaderChangeInvalidation {
-@@ -943,6 +1113,9 @@ public:
+@@ -943,6 +1147,9 @@ public:
  		DeviceFamily device_family = DEVICE_UNKNOWN;
  		uint32_t version_major = 1;
  		uint32_t version_minor = 0;
