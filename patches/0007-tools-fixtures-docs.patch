@@ -22711,10 +22711,10 @@ index 00000000000..5607002b10a
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..cedc2f4d05f
+index 00000000000..ff2f5f9d87a
 --- /dev/null
 +++ b/tools/grit_build.py
-@@ -0,0 +1,1038 @@
+@@ -0,0 +1,1162 @@
 +#!/usr/bin/env python3
 +"""The one build script for Fast_Godot: editor, native export and HTML5 export.
 +
@@ -23046,6 +23046,118 @@ index 00000000000..cedc2f4d05f
 +    shutil.rmtree(stage, ignore_errors=True)
 +
 +
++# Threaded web templates bake a wasm memory ceiling into the module at link time.
++# Size it from the project instead of a fixed 2 GiB: the web runtime preloads the
++# whole PCK into wasm memory, so the previous export's pack (or the imported
++# resources, on a first export) is the best estimate of what the game needs.
++# Observed: the TPS demo needs ~1.7 GiB of page memory with a 597 MB pack.
++WEB_MAX_MEMORY_FLOOR_MB = 2048
++WEB_MAX_MEMORY_CEIL_MB = 3072
++WEB_MAX_MEMORY_HEADROOM_MB = 1536
++
++
++def _dir_bytes(path, skip_dirs=()):
++    total = 0
++    for root, dirs, files in os.walk(path):
++        dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".")]
++        for name in files:
++            try:
++                total += os.path.getsize(os.path.join(root, name))
++            except OSError:
++                pass
++    return total
++
++
++def _project_root_from_generated(generated_dir):
++    path = os.path.abspath(generated_dir)
++    while path and path != os.path.dirname(path):
++        if os.path.basename(path) == ".godot":
++            return os.path.dirname(path)
++        path = os.path.dirname(path)
++    # <project>/.godot/grit/{generated,vm}
++    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(generated_dir))))
++
++
++def _export_presets(project_root):
++    # Minimal export_presets.cfg reader: enough to find the HTML5 Fast preset's
++    # export path, because the previous pack sits next to the exported HTML.
++    presets = []
++    current = None
++    try:
++        with open(os.path.join(project_root, "export_presets.cfg"), encoding="utf-8") as handle:
++            for line in handle:
++                line = line.strip()
++                if line.startswith("[preset."):
++                    current = {}
++                    presets.append(current)
++                elif current is not None and "=" in line:
++                    key, value = line.split("=", 1)
++                    current[key.strip()] = value.strip().strip('"')
++    except OSError:
++        pass
++    return presets
++
++
++def _web_pack_estimate_bytes(generated_dir):
++    project = _project_root_from_generated(generated_dir)
++    for preset in _export_presets(project):
++        if preset.get("platform") == "HTML5 Fast":
++            export_path = preset.get("export_path", "")
++            if export_path:
++                pck = os.path.splitext(os.path.join(project, export_path))[0] + ".pck"
++                if os.path.isfile(pck):
++                    return os.path.getsize(pck)
++    # First export: the pack is built from the imported resources plus the
++    # project's own resource files.
++    imported = os.path.join(project, ".godot", "imported")
++    return _dir_bytes(imported) + _dir_bytes(project, skip_dirs=("exports",))
++
++
++def _project_max_memory_override(project_root):
++    # Per-project override, read straight from the project file so the export needs
++    # no editor-side setting registry:
++    #   [grit]
++    #   export/web_max_memory_mb=2304
++    # 0 (or absent) means automatic. Set with a text edit; the editor preserves it.
++    try:
++        with open(os.path.join(project_root, "project.godot"), encoding="utf-8") as handle:
++            section = ""
++            for line in handle:
++                line = line.strip()
++                if line.startswith("[") and line.endswith("]"):
++                    section = line[1:-1]
++                elif section == "grit" and line.startswith("export/web_max_memory_mb="):
++                    try:
++                        return max(0, int(line.split("=", 1)[1].strip().strip('"')))
++                    except ValueError:
++                        return 0
++    except OSError:
++        pass
++    return 0
++
++
++def web_max_memory_mb(generated_dir):
++    project = _project_root_from_generated(generated_dir)
++    # Priority: explicit environment override (CI / one-off), then the project
++    # setting, then automatic sizing.
++    env_override = os.environ.get("GRIT_WEB_MAX_MEMORY", "").strip()
++    if env_override:
++        try:
++            return max(0, int(env_override))
++        except ValueError:
++            pass
++    override = _project_max_memory_override(project)
++    if override:
++        return override
++    estimate = _web_pack_estimate_bytes(generated_dir)
++    if estimate <= 0:
++        return 0
++    pack_mb = (estimate + (1 << 20) - 1) >> 20
++    target = pack_mb + WEB_MAX_MEMORY_HEADROOM_MB
++    rounded = ((target + 255) // 256) * 256
++    return max(WEB_MAX_MEMORY_FLOOR_MB, min(WEB_MAX_MEMORY_CEIL_MB, rounded))
++
++
 +def export_main(argv):
 +    if len(argv) < 8:
 +        fail(__doc__, 2)
@@ -23258,6 +23370,14 @@ index 00000000000..cedc2f4d05f
 +        extra.append("threads=yes" if threads_mode else "threads=no")
 +        if threads_mode:
 +            announce("Grit: building a threaded web template (the host must send COOP/COEP)")
++            # Link-time wasm memory ceiling, sized from the project (see above).
++            # An explicit maximum_memory= in the build environment still wins.
++            explicit_max = any(arg.split("=", 1)[0] == "maximum_memory" for arg in extra)
++            if not explicit_max:
++                max_mb = web_max_memory_mb(generated)
++                if max_mb:
++                    extra.append("maximum_memory=%d" % max_mb)
++                    announce("Grit: web wasm memory ceiling %d MiB (auto from project size)" % max_mb)
 +        # This fork ships the WebGPU rendering backend (dwalter/godotwebgpu port), so
 +        # the Fast web template is built with it instead of the default GLES3/WebGL2
 +        # driver: a project's scripts are linked into a template that only contains
@@ -23511,6 +23631,10 @@ index 00000000000..cedc2f4d05f
 +        extras = [
 +            (os.path.join(shell_dir, "full-size.html"), "godot.html"),
 +            (os.path.join(shell_dir, "offline.html"), "godot.offline.html"),
++            # PWA exports: the editor extracts this from the template and fills in its
++            # placeholders. Without it a PWA-enabled export dies with
++            # "PWA: Could not read file: .../index.service.worker.js".
++            (os.path.join(shell_dir, "service-worker.js"), "godot.service.worker.js"),
 +            # The engine fetches these at runtime; without them the page logs
 +            # "Failed to load worklet module script" 404s and has no audio.
 +            (os.path.join(libs_dir, "audio.worklet.js"), "godot.audio.worklet.js"),
