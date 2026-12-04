@@ -51,45 +51,63 @@ per-preset choice with the same trade-off.
    `_spv_to_wgsl_cached()` (Tint). The `WebGPU` singleton's `get_stats()` exposes
    `wgsl_baked_hits`.
 
-## 3. Why the editor must be started with `FAST_SHADER_BAKE_TARGET=webgpu`
+## 3. The editor must build its renderer with the WebGPU feature set — handled automatically
 
 A shader-cache file is named after a hash that covers the shader source, the variant
 defines **and the driver-feature-dependent general `#define`s** (image atomics, half
 float, side-effect-only fragments, point size, descriptor arrays, ...). The exporting
 editor normally builds its renderer with its own native device (Metal/Vulkan), so its
-group hashes differ from the WebGPU build's and every baked file is missed at runtime —
-the bake would silently be useless.
+group hashes differ from the WebGPU build's and every baked file would be missed at
+runtime — the bake would silently be useless. For a web bake the renderer therefore has
+to be created with the WebGPU driver's feature set: no `SUPPORTS_HALF_FLOAT`, no
+`SUPPORTS_FRAGMENT_SHADER_WITH_ONLY_SIDE_EFFECTS`, no image atomics, no multiview/VRS,
+no MetalFX, no buffer device address, no Vulkan memory model, no depth resolve, no point
+size, and no texture binding arrays. The renderer then builds the same general defines
+the web build uses, and the baked cache hashes match exactly.
 
-`FAST_SHADER_BAKE_TARGET=webgpu` (read once when the process creates its
-`RenderingDevice`) makes `RenderingDevice::has_feature()` and
-`texture_binding_arrays_supported()` answer with the WebGPU driver's feature set:
-no `SUPPORTS_HALF_FLOAT`, no `SUPPORTS_FRAGMENT_SHADER_WITH_ONLY_SIDE_EFFECTS`, no image
-atomics, no multiview/VRS, no MetalFX, no buffer device address, no Vulkan memory model,
-no depth resolve, no point size, and no texture binding arrays. The renderer then builds
-the same general defines the web build uses, so the baked cache hashes match exactly.
+That feature set is fixed when the editor creates its renderer (shader group hashes are
+computed then), so a plain per-export switch cannot change it. The editor handles this
+automatically:
 
-Because the renderer feature set is fixed at editor startup, the exporter **rejects** a
-bake when the variable is missing (`_get_shader_baker_mismatch()`), rather than shipping
-a mis-baked PCK. The variable is only for the exporting editor; it compiles nothing into
-the template (a browser process never has it set).
+1. **At startup** (in `Main::setup2()`, before the rendering server exists), the editor
+   reads `res://export_presets.cfg`; if any HTML5 Fast preset has
+   `shader_baker/enabled=true`, it calls
+   `RenderingDevice::set_shader_bake_target_webgpu(true)` and the process runs with the
+   WebGPU feature set (the log prints "Shader Baker: emulating the WebGPU device feature
+   set ...").
+2. **CLI exports** (`--export-release`) are a fresh editor process, so they get this
+   automatically — no environment variable, no wrapper script.
+3. **In the editor GUI**, toggling the option shows the standard restart banner at the
+   bottom of the Options tab — the one project settings use for restart-only settings:
+   *"Changed settings will be applied to the editor after restarting."* with a
+   **Save & Restart** button (the option's `PropertyInfo` is marked
+   `PROPERTY_USAGE_RESTART_IF_CHANGED`; the button saves the presets and edited scenes,
+   then reloads the editor). Exporting without restarting is rejected with a message
+   saying the option takes effect after a restart, so a mis-baked PCK cannot be shipped.
+4. **Restart-only modes are guarded:** a native Shader Baker export from an editor that
+   is emulating the WebGPU feature set is refused (its bake would use the wrong defines);
+   so is a `--headless` export (the shader baker needs a real renderer).
+
+`FAST_SHADER_BAKE_TARGET=webgpu` is no longer needed; it stays as a manual override that
+forces the feature-set emulation at startup (debugging/testing, or a project whose preset
+file cannot be read). The detection itself compiles nothing into an exported template (a
+browser process never emulates anything).
 
 A **clean export** is also required: the editor reuses converted scenes between exports,
 and the baker's per-material pass only runs for resources it actually re-customizes.
 Delete `<project>/.godot/exported` and `<project>/.godot/shader_cache` when toggling the
-bake (or after changing the bake target) so every scene and material is visited again.
-Otherwise only the embedded/default shaders are baked.
+bake so every scene and material is visited again; otherwise only the embedded/default
+shaders are baked.
 
 ```sh
-# one-time clean, then export (terminal; the editor needs a real renderer, so no --headless)
+# 1. enable the option in the HTML5 Fast export settings, then click "Save & Restart"
+#    (or, for a CLI export, just edit the preset and export)
+# 2. one-time clean so materials are re-baked
 rm -rf <project>/.godot/exported <project>/.godot/shader_cache
-
-FAST_SHADER_BAKE_TARGET=webgpu GRIT_JOBS=6 \
-  ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot \
+# 3. export: no environment variable, no --headless (the bake needs a real renderer)
+GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot \
   --path <project> --export-release "HTML5 Fast" /path/to/site/index.html
 ```
-
-The variable must be present at editor **startup** (a GUI editor launched from Finder
-cannot set it; launch it from a terminal for the bake export, or keep the preset off).
 
 ## 4. Measured effect (TPS demo, HTML5 Fast, threads=yes, V2 encrypted pack)
 
@@ -119,6 +137,15 @@ shell by the verification server). *cold* = fresh Chrome profile and empty cache
   (51,140,372 B). The baked build renders the unchanged scene correctly (screenshots
   match; 0 GPU/script errors).
 
+The automatic preset detection and restart flow (`6a72d5a49c0`) were verified with the
+TPS demo: enabling `shader_baker/enabled` and exporting **without** an environment
+variable prints the "Shader Baker: emulating the WebGPU device feature set ..." line once
+and produces the same baked PCK (997,581,628 B) and the same runtime behaviour as the
+earlier env-var build — 9 Tint translations (164 ms) and the 16 expected cache misses on a
+verbose cold Chrome/WebGPU run. An editor GUI smoke run with the preset enabled starts
+with the emulation line, exits cleanly and constructs the restart banner without a theme
+warning (the export dialog is created during editor startup).
+
 ## 5. When to use it
 
 * **Use it** when cold first-load latency matters more than download size, or when the
@@ -133,8 +160,10 @@ shell by the verification server). *cold* = fresh Chrome profile and empty cache
 
 | file | role |
 |---|---|
-| `platform/web/export/export_plugin.{h,cpp}` | preset option `shader_baker/enabled`, `shader_baker` feature, `get_shader_baker_driver()` returns `"webgpu"`, export-time validation of the bake target and editor renderer |
-| `servers/rendering/rendering_device.{h,cpp}` | `FAST_SHADER_BAKE_TARGET=webgpu` feature-set emulation for the exporting editor |
+| `platform/web/export/export_plugin.{h,cpp}` | preset option `shader_baker/enabled` (restart-required), `shader_baker` feature, `get_shader_baker_driver()` returns `"webgpu"`, export-time validation of the bake target/editor renderer/headless |
+| `servers/rendering/rendering_device.{h,cpp}` | WebGPU feature-set emulation for the exporting editor (`set_shader_bake_target_webgpu()`; `FAST_SHADER_BAKE_TARGET=webgpu` manual override) |
+| `main/main.cpp` + `editor/export/editor_export_platform.{h,cpp}` | startup detection of a web preset with Shader Baker enabled (`project_has_web_shader_bake_preset()`) before the rendering server is created |
+| `editor/export/project_export.{h,cpp}` + `editor/export/editor_export.{h,cpp}` | the export dialog's restart banner ("Save & Restart") for restart-required options, and the immediate preset save |
 | `editor/export/shader_baker/shader_baker_export_plugin.cpp` | existing baker: compiles variants, customizes exported scenes/materials, packs the cache |
 | `drivers/webgpu/rendering_shader_container_webgpu.{h,cpp}` | WebGPU container with baked WGSL + specialization-override handling (`WEBGPU_BAKE_WGSL`) |
 | `drivers/webgpu/rendering_device_driver_webgpu.cpp` | runtime consumption of baked WGSL (`get_stage_wgsl()`, `wgsl_baked_hits`) |
@@ -142,13 +171,13 @@ shell by the verification server). *cold* = fresh Chrome profile and empty cache
 ## 7. Reproduce
 
 ```sh
-# 1. Enable the option in the HTML5 Fast preset (export_presets.cfg):
-#    shader_baker/enabled=true
+# 1. Enable the option in the HTML5 Fast preset (export dialog → Save & Restart, or
+#    shader_baker/enabled=true in export_presets.cfg for a CLI export).
 # 2. Clean the editor's export caches so materials are re-baked:
 rm -rf <project>/.godot/exported <project>/.godot/shader_cache
-# 3. Export with the WebGPU feature set emulated (see §3):
-FAST_SHADER_BAKE_TARGET=webgpu GRIT_JOBS=6 \
-  ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot \
+# 3. Export; the editor detects the preset at startup and emulates the WebGPU feature
+#    set by itself (see §3):
+GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot \
   --path <project> --export-release "HTML5 Fast" /tmp/tps-baked/index.html
 # 4. Check the pack carries baked containers:
 #    .godot/shader_cache/.../*.webgpu.cache entries (the pack directory is encrypted;
