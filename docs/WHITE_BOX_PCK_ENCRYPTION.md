@@ -479,7 +479,13 @@ order); only the concurrency changes.
 The V2 loader and tag checks are compiled for wasm exactly as for native, so the
 on-disk format and its verification are the same:
 
-* **`threads=yes`** web templates use the worker pool exactly like native Fast templates;
+* **`threads=yes`** web templates use the worker pool exactly like native Fast templates,
+  **except** when the read is already running on a loader worker-pool task (threaded
+  `ResourceLoader`): a decode that fans out more pool tasks from inside a pool task deadlocks
+  the browser pthread pool, stalling the pack at the first multi-megabyte read. In that case a
+  web build decodes serially on the loader task. Reads from the main thread (the pack directory
+  verification at open) still use the parallel windows, native keeps them everywhere, and the
+  format/authentication are identical;
 * **`threads=no`** web templates (the published default) decode the same chunk windows
   **synchronously on the calling thread** with the same bounded slab memory and the same
   per-chunk authentication. `THREADS_ENABLED` is false there, so no thread is spawned;

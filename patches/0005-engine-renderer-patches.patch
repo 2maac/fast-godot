@@ -1197,7 +1197,7 @@ index 00000000000..ccb045535c4
 +
 +} // namespace FrameProf
 diff --git a/core/io/file_access_encrypted.cpp b/core/io/file_access_encrypted.cpp
-index e4bbe875818..236ae91b900 100644
+index e4bbe875818..cfef3fea7c2 100644
 --- a/core/io/file_access_encrypted.cpp
 +++ b/core/io/file_access_encrypted.cpp
 @@ -30,8 +30,241 @@
@@ -1459,7 +1459,7 @@ index e4bbe875818..236ae91b900 100644
  		if (p_iv.is_empty()) {
  			iv.resize(16);
  			Error err = CryptoCore::generate_random(iv.ptrw(), 16);
-@@ -56,45 +293,388 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
+@@ -56,45 +293,400 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
  
  	} else if (p_mode == MODE_READ) {
  		writing = false;
@@ -1744,7 +1744,19 @@ index e4bbe875818..236ae91b900 100644
 +
 +#ifdef THREADS_ENABLED
 +	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-+	if (pool != nullptr && p_len >= STREAM_PARALLEL_MIN_BYTES) {
++	// Web threaded exports run ResourceLoader itself on WorkerThreadPool tasks. A
++	// nested decode-task graph from a pool task deadlocks the browser pthread pool:
++	// every loader task waits on its own decode tasks and the pack stops loading at
++	// the first multi-megabyte chunked read. Decode serially when the read is
++	// already inside a pool task on web; the main thread (pack directory
++	// verification at open) and native builds keep the parallel path.
++	bool can_decode_in_parallel = pool != nullptr;
++#ifdef WEB_ENABLED
++	if (can_decode_in_parallel && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID) {
++		can_decode_in_parallel = false;
++	}
++#endif
++	if (can_decode_in_parallel && p_len >= STREAM_PARALLEL_MIN_BYTES) {
 +		const int tasks = stream_parallel_task_limit();
 +		const uint64_t end = p_pos + p_len;
 +		// Only whole 64 KiB chunks go to the pool; the head and tail (and the
@@ -1871,7 +1883,7 @@ index e4bbe875818..236ae91b900 100644
  Error FileAccessEncrypted::open_and_parse_password(Ref<FileAccess> p_base, const String &p_key, Mode p_mode) {
  	String cs = p_key.md5_text();
  	ERR_FAIL_COND_V(cs.length() != 32, ERR_INVALID_PARAMETER);
-@@ -112,38 +692,99 @@ Error FileAccessEncrypted::open_internal(const String &p_path, int p_mode_flags)
+@@ -112,38 +704,99 @@ Error FileAccessEncrypted::open_internal(const String &p_path, int p_mode_flags)
  }
  
  void FileAccessEncrypted::_close() {
@@ -1983,7 +1995,7 @@ index e4bbe875818..236ae91b900 100644
  	file.unref();
  }
  
-@@ -185,7 +826,7 @@ uint64_t FileAccessEncrypted::get_position() const {
+@@ -185,7 +838,7 @@ uint64_t FileAccessEncrypted::get_position() const {
  }
  
  uint64_t FileAccessEncrypted::get_length() const {
@@ -1992,7 +2004,7 @@ index e4bbe875818..236ae91b900 100644
  }
  
  bool FileAccessEncrypted::eof_reached() const {
-@@ -203,7 +844,22 @@ uint64_t FileAccessEncrypted::get_buffer(uint8_t *p_dst, uint64_t p_length) cons
+@@ -203,7 +856,22 @@ uint64_t FileAccessEncrypted::get_buffer(uint8_t *p_dst, uint64_t p_length) cons
  
  	uint64_t to_copy = MIN(p_length, get_length() - pos);
  
@@ -2016,7 +2028,7 @@ index e4bbe875818..236ae91b900 100644
  	pos += to_copy;
  
  	if (to_copy < p_length) {
-@@ -214,6 +870,9 @@ uint64_t FileAccessEncrypted::get_buffer(uint8_t *p_dst, uint64_t p_length) cons
+@@ -214,6 +882,9 @@ uint64_t FileAccessEncrypted::get_buffer(uint8_t *p_dst, uint64_t p_length) cons
  }
  
  Error FileAccessEncrypted::get_error() const {
