@@ -1,0 +1,158 @@
+diff --git a/main/main.gd b/main/main.gd
+--- a/main/main.gd	2026-12-04 09:22:19
++++ b/main/main.gd	2026-12-04 09:22:19
+@@ -6,7 +6,13 @@
+ 	if DisplayServer.get_name() == "headless":
+ 		Engine.max_fps = 60
+ 	randomize()
+-	get_window().mode = Settings.config_file.get_value("video", "display_mode")
++	if OS.has_feature("web"):
++		# This runs without a user gesture, so the browser would deny a fullscreen
++		# request here (and log a console warning). Record the intent instead: the
++		# first click restores fullscreen (see menu/web_immersive.gd).
++		WebImmersive.wants_fullscreen = WebImmersive.configured_fullscreen()
++	else:
++		get_window().mode = Settings.config_file.get_value("video", "display_mode")
+ 	go_to_main_menu()
+ 
+ 
+@@ -27,6 +33,9 @@
+ 		remove_child(child)
+ 		child.queue_free()
+ 	add_child(node)
++	# On the Web platform the level requests pointer lock itself; remember that the
++	# game wants it so a click restores it after the browser drops it.
++	WebImmersive.wants_capture = resource.resource_path.ends_with("level.tscn")
+ 	if node.has_signal(&"quit"):
+ 		node.quit.connect(go_to_main_menu)
+ 	if node.has_signal(&"replace_main_scene"):
+diff --git a/menu/settings.gd b/menu/settings.gd
+--- a/menu/settings.gd	2026-12-04 09:22:19
++++ b/menu/settings.gd	2026-12-04 09:22:19
+@@ -59,7 +59,11 @@
+ 
+ func _input(input_event: InputEvent) -> void:
+ 	if input_event.is_action_pressed(&"toggle_fullscreen"):
+-		get_window().mode = Window.MODE_EXCLUSIVE_FULLSCREEN if (!((get_window().mode == Window.MODE_EXCLUSIVE_FULLSCREEN) or (get_window().mode == Window.MODE_FULLSCREEN))) else Window.MODE_WINDOWED
++		var entering_fullscreen: bool = !((get_window().mode == Window.MODE_EXCLUSIVE_FULLSCREEN) or (get_window().mode == Window.MODE_FULLSCREEN))
++		get_window().mode = Window.MODE_EXCLUSIVE_FULLSCREEN if entering_fullscreen else Window.MODE_WINDOWED
++		# Keep the web recovery helper in sync: a deliberate toggle must not be
++		# undone by the click-to-restore path (menu/web_immersive.gd).
++		WebImmersive.wants_fullscreen = entering_fullscreen
+ 		get_viewport().set_input_as_handled()
+ 
+ 
+@@ -193,7 +197,16 @@
+ 
+ 
+ func apply_graphics_settings(window: Window, environment: Environment, scene_root: Node) -> void:
+-	get_window().mode = Settings.config_file.get_value("video", "display_mode")
++	var desired_mode: int = Settings.config_file.get_value("video", "display_mode")
++	if OS.has_feature("web"):
++		# On the Web platform only a user gesture can put the page in fullscreen, and
++		# this runs from scene loads too (menu/level _ready), so record the intent and
++		# let the click handler request it. Leaving fullscreen needs no gesture.
++		WebImmersive.wants_fullscreen = desired_mode == Window.MODE_FULLSCREEN or desired_mode == Window.MODE_EXCLUSIVE_FULLSCREEN
++		if not WebImmersive.wants_fullscreen and WebImmersive.window_is_fullscreen():
++			get_window().mode = Window.MODE_WINDOWED
++	else:
++		get_window().mode = desired_mode
+ 	DisplayServer.window_set_vsync_mode(Settings.config_file.get_value("video", "vsync"))
+ 	Engine.max_fps = Settings.config_file.get_value("video", "max_fps")
+ 	window.scaling_3d_scale = Settings.config_file.get_value("video", "resolution_scale")
+diff --git a/menu/web_immersive.gd b/menu/web_immersive.gd
+--- a/menu/web_immersive.gd	1970-01-01 02:00:00
++++ b/menu/web_immersive.gd	2026-12-04 09:22:19
+@@ -0,0 +1,65 @@
++extends Node
++
++## Web-only helper for the TPS demo: browsers drop pointer lock and fullscreen on
++## Escape, focus loss or tab switching, and refuse to restore either of them
++## without a user gesture (a fullscreen request from `_ready()` is denied and
++## logged as a browser console warning). This node records the state the game
++## wants and re-requests whatever the browser dropped on the next mouse/touch
++## click, which is a valid gesture.
++##
++## The demo clears `wants_capture` when it leaves the level and updates
++## `wants_fullscreen` whenever the display mode setting is applied or toggled.
++
++var wants_capture := false
++var wants_fullscreen := false
++
++var _is_web := false
++
++
++func _ready() -> void:
++	_is_web = OS.has_feature("web")
++	set_process_input(_is_web)
++	if _is_web:
++		wants_fullscreen = configured_fullscreen()
++
++
++## Whether the saved display-mode setting asks for a fullscreen window.
++func configured_fullscreen() -> bool:
++	var mode: int = Settings.config_file.get_value("video", "display_mode")
++	return mode == Window.MODE_FULLSCREEN or mode == Window.MODE_EXCLUSIVE_FULLSCREEN
++
++
++func _input(event: InputEvent) -> void:
++	if not _is_web:
++		return
++	var clicked := false
++	if event is InputEventMouseButton:
++		clicked = event.pressed and event.button_index == MOUSE_BUTTON_LEFT
++	elif event is InputEventScreenTouch:
++		clicked = event.pressed
++	if clicked:
++		restore()
++
++
++## Re-request the fullscreen/pointer-lock state the browser dropped. Must be
++## called from an input callback: the Web platform only grants fullscreen and
++## pointer lock in response to a user gesture.
++func restore() -> void:
++	if not _is_web:
++		return
++	# Pointer lock first: a fullscreen request consumes the click's transient user
++	# activation, and the pointer-lock request right after it would then be refused
++	# ("A user gesture is required to request Pointer Lock"). Fullscreen itself does
++	# not consume the activation needed by pointer lock, so this order restores both
++	# from a single click.
++	if wants_capture and Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
++		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
++	if wants_fullscreen and not window_is_fullscreen():
++		# The browser only has plain fullscreen; the demo's exclusive-fullscreen
++		# setting maps to it on the Web platform.
++		get_window().mode = Window.MODE_FULLSCREEN
++
++
++func window_is_fullscreen() -> bool:
++	var mode: Window.Mode = get_window().mode
++	return mode == Window.MODE_FULLSCREEN or mode == Window.MODE_EXCLUSIVE_FULLSCREEN
+diff --git a/player/player_input.gd b/player/player_input.gd
+--- a/player/player_input.gd	2026-12-04 09:22:19
++++ b/player/player_input.gd	2026-12-04 09:22:19
+@@ -38,7 +38,11 @@
+ func _ready() -> void:
+ 	if get_multiplayer_authority() == multiplayer.get_unique_id():
+ 		camera_camera.make_current()
+-		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
++		# The Web platform only grants pointer lock from a user gesture, and this runs
++		# during a scene transition; the WebImmersive helper captures the mouse on the
++		# first click in the level instead.
++		if not OS.has_feature("web"):
++			Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+ 	else:
+ 		set_process(false)
+ 		set_process_input(false)
+diff --git a/project.godot b/project.godot
+--- a/project.godot	2026-12-04 09:22:19
++++ b/project.godot	2026-12-04 09:22:19
+@@ -19,6 +19,7 @@
+ [autoload]
+ 
+ Settings="*res://menu/settings.gd"
++WebImmersive="*res://menu/web_immersive.gd"
+ 
+ [display]
+ 
