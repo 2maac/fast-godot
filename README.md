@@ -12,7 +12,7 @@ machine disagree, the machine wins: re-run the [verification](#verification)
 commands and update the tables here. Superseded documentation (the old handoff,
 dated build/port logs) is not kept in the tree; git history has it if needed.
 
-## Current state (verified 2026-12-03)
+## Current state (verified 2026-12-04)
 
 | item | value |
 |---|---|
@@ -24,8 +24,8 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
 | editor | `4.8.rc.custom_build [b1276f2498c]` — built 2026-12-03 23:49 from the committed stack (web demo fixes + dead-code-free WGSL + stack-keyed WGSL cache on top of the V2 encryption work), staged/installed into `out/editor-staging/Fast_Godot_4.8.app`, `out/editor-staging/Fast_Godot_4.8-macos.zip` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified, zip integrity verified; the raw, staged and installed binaries all report the identity |
 | PCK encryption | **V2 authenticated streaming** (implemented in this stack, native + web Fast templates): `GDE2` header + 16-byte `GDE2GMAC` signature, 64 KiB CFB chunks with one keyed GMAC tag per chunk, O(1) open, on-demand chunk decode with a one-chunk cache, reads ≥1 MiB decoded as parallel worker-pool windows (`GRIT_DECODE_THREADS=1..8`; synchronous on `threads=no` web), encrypted pack directory verified eagerly at load, `FileAccessPack` propagates short reads/`ERR_FILE_CORRUPT`. Verified 2026-12-03: `tests=yes` 13 cases / 492 assertions; encrypted 256 MiB-asset HTML5 Fast (`threads=no`) and macOS Fast exports boot (web in headless Chrome/WebGPU) with 9 `GDE2GMAC` bodies, 0 `res://` strings, 0 pack-key occurrences, O(1) open, whole-256-MiB reads at ~685 MiB/s native / ~111 MiB/s web, 0 console errors; bench 256 MiB 0.263-0.286 s at 8 tasks vs 1.363-1.382 s at `GRIT_DECODE_THREADS=1`. **V1/MD5 packs are refused — re-export templates and packs together.** Details: [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) |
-| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The V2 verification project's templates were built by this editor (19:06/19:08); the TPS demo's `exports/web_fast.zip` is the last *published-artifact* template (rebuilt 2026-12-03 17:36, carries `12a5eba844c`) and predates V2: its next export stamps the current stack commit and writes the V2 format, so its pack must be regenerated with it |
-| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, **re-exported 2026-12-04 09:21 with the `[b1276f2498c]` editor** (encrypted V2 pack + per-project template; the banner reports the identity, hashes in the build record). Headless Chrome/WebGPU boot after the re-export: **0 console error/pageerror lines, 0 WGSL compilation-log blocks and no `[PERF]`/`[FRAME]` telemetry** (previously 13,040 volumetric-fog uniform-set errors, the MSAA resolve-format error, 21 WGSL `code is unreachable` warning blocks, a 1 Hz `[PERF]` line from the driver, and a one-time `[FRAME]` hitch report). The only non-banner console output left is the demo's own `[TPS]` line. The demo also recovers from the browser dropping fullscreen/pointer lock: the next click re-enters fullscreen and re-captures the mouse (project-side fix, see `docs/WEB_IMMERSIVE.md`; verified with a CDP-driven headless Chrome session on the published site) A returning browser no longer sees the old WGSL warnings: the persistent WGSL shader cache is now keyed by the stack build, so the first load of a new deploy prunes the previous build's cached translations |
+| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The V2 verification project's templates were built by this editor (19:06/19:08); the TPS demo's `exports/web_fast.zip` is the last *published-artifact* template (rebuilt 2026-12-04 09:18 with the web-immersive fix, carries `b1276f2498c` and the V2 pack format) |
+| published site | `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) — published web demo **threads=no, unbaked** Forward+ export, **re-exported 2026-12-04 09:18 and deployed 09:21 with the `[b1276f2498c]` editor** (encrypted V2 pack + per-project template; the banner reports the identity, hashes in the build record). Headless Chrome/WebGPU boot after the re-export: **0 console error/pageerror lines, 0 WGSL compilation-log blocks and no `[PERF]`/`[FRAME]` telemetry** (previously 13,040 volumetric-fog uniform-set errors, the MSAA resolve-format error, 21 WGSL `code is unreachable` warning blocks, a 1 Hz `[PERF]` line from the driver, and a one-time `[FRAME]` hitch report). The only non-banner console output left is the demo's own `[TPS]` line. The demo also recovers from the browser dropping fullscreen/pointer lock: the next click re-enters fullscreen and re-captures the mouse (project-side fix, see `docs/WEB_IMMERSIVE.md`; verified with a CDP-driven headless Chrome session on the published site) A returning browser no longer sees the old WGSL warnings: the persistent WGSL shader cache is now keyed by the stack build, so the first load of a new deploy prunes the previous build's cached translations |
 | hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (**updated 2026-12-04 09:30**, the web-immersive-recovery record is at the top; it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
@@ -110,7 +110,7 @@ web path (2026-11-30), and the 4.7.2 stack (dropped 2026-11-26).
 | `0007-tools-fixtures-docs` | 252 | `tools/` (grit_build.py, toolchain provisioning), test project, SPIR-V fixtures, docs |
 | `0099-misc` | 34 | remaining touched files, the `[<stack commit>]` version identity, Fast Godot icons/splash, native export plugin cleanups |
 
-The eight layers total the 1,824 listed paths above (1,818 of them changed); the
+The eight layers total the 1,825 listed paths above (1,819 of them changed); the
 bundle is applied in this order and regenerated from the build tree with
 `tools/make-patches.sh`.
 
@@ -207,8 +207,8 @@ tag is shown in:
 - an exported HTML5 Fast template reports the same tag: the editor writes its
   stack hash next to the project's generated sources, the Grit build exports it as
   `FG_VERSION_HASH`, and the template's wasm carries `GODOT_VERSION_FG_HASH`
-  (verified 2026-12-03: the TPS demo's rebuilt `exports/web_fast.zip` embeds
-  `12a5eba844c` and the exported game's banner prints `[12a5eba844c]`).
+  (verified 2026-12-04: the TPS demo's rebuilt `exports/web_fast.zip` embeds
+  `b1276f2498c` and the published site's banner reports `[b1276f2498c]`).
 
 Builds made **without** the patch repo (e.g. a toolchain bootstrap from the branch
 archive) have no hash to name and show the plain upstream version string. The
@@ -222,7 +222,7 @@ shasum -a 256 out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot \
   out/editor-staging/Fast_Godot_4.8-macos.zip ~/site/index.wasm ~/site/index.pck
 
 # editor build identity and the API that must/must not be there
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [12a5eba844c]
+~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --version   # 4.8.rc.custom_build [b1276f2498c]
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c dynamic_resolution  # 0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c SCALING_3D_MODE_MABA # >0
 strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c "base 7c97c2977"     # >0 (banner base line)
@@ -243,7 +243,7 @@ NODE=${NODE:-/Users/orangetek/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies
 $NODE /tmp/fg-verify/cdp.mjs \
   --url 'http://127.0.0.1:8325/index.html' \
   --tag web-check --timeout 300 --quiet-console
-# expect: Godot Engine v4.8.rc.custom_build [12a5eba844c] (base 7c97c2977, ...), "WebGPU 1.0 - Forward+",
+# expect: Godot Engine v4.8.rc.custom_build [b1276f2498c] (base 7c97c2977, ...), "WebGPU 1.0 - Forward+",
 # 60 fps, 0 GPUValidationError / "SPIR-V to WGSL failed" / script errors.
 ```
 
@@ -283,7 +283,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
   fetch the branch archive as their toolchain bootstrap. Never force-push it
   silently; the repo is tag-free by design.
 - After a rebuild/re-export, refresh `out/editor-staging/Fast_Godot_4.8_BUILD.txt`
-  (build record) and update the [Current state](#current-state-verified-2026-12-03)
+  (build record) and update the [Current state](#current-state-verified-2026-12-04)
   table here if the state changed. Do not copy sizes/hashes into other docs —
   point at the build record.
 - The published site is exported straight to `~/site`; browsers cache
