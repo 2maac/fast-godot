@@ -21,7 +21,10 @@ Fast — each boot with a **V2 pack**, 0 plaintext resource paths, 0 occurrences
 pack key in the shipped files, an O(1) encrypted-file open, and a whole 256 MiB
 encrypted asset read back correctly (native ≈685 MiB/s through the worker pool, web
 ≈111 MiB/s synchronously). Numbers and recipes:
-[Tests and verification](#9-tests-and-verification).
+[Tests and verification](#9-tests-and-verification). **Update 2026-12-05
+(`2b2630811a0`):** threaded web builds no longer decode loader-task reads serially — a
+dedicated decode pool runs the parallel windows (§7) — measured on the TPS demo as
+Play→level 3.87 s → 2.94 s (warm browser profile, threads=yes, encrypted V2 pack).
 
 This document is engine reference material for the implementation as it exists in
 the patch stack. The stack's current-state summary and build/export rules stay in the
@@ -479,20 +482,28 @@ order); only the concurrency changes.
 The V2 loader and tag checks are compiled for wasm exactly as for native, so the
 on-disk format and its verification are the same:
 
-* **`threads=yes`** web templates use the worker pool exactly like native Fast templates,
-  **except** when the read is already running on a loader worker-pool task (threaded
-  `ResourceLoader`): a decode that fans out more pool tasks from inside a pool task deadlocks
-  the browser pthread pool, stalling the pack at the first multi-megabyte read. In that case a
-  web build decodes serially on the loader task. Reads from the main thread (the pack directory
-  verification at open) still use the parallel windows, native keeps them everywhere, and the
-  format/authentication are identical;
+* **`threads=yes`** web templates: reads from the main thread (the pack directory
+  verification at open, and any other main-thread read) use the worker pool exactly like
+  native. A read that is already running inside a threaded `ResourceLoader` task is the
+  case that cannot fan decode tasks out of the worker pool (a nested decode-task graph
+  deadlocked the browser pthread pool), so those reads submit their 256 KiB windows to a
+  **dedicated decode pool**: plain threads owned by the decoder (not `WorkerThreadPool`
+  tasks), started once from the main thread when the encrypted pack is opened, that only
+  ever run decode windows and never wait on another task. The bounded slab pipeline (one
+  in-flight slab per worker, joined in submission order) is the same as the native path,
+  and the format/authentication are identical. The pool uses
+  `min(4, cores / 2)` workers by default; `GRIT_DECODE_THREADS` capping is still honoured
+  where an environment can be set (a stocked browser export cannot), and if the threads
+  cannot start the reader falls back to the serial path (the pre-2026-12-05 behaviour);
 * **`threads=no`** web templates decode the same chunk windows **synchronously on the calling
   thread** with the same bounded slab memory and the same per-chunk authentication.
   `THREADS_ENABLED` is false there, so no thread is spawned; the parallel branch compiles out.
   Behaviour, format and authentication are identical; only the concurrency differs.
 
-The published TPS demo export is currently `threads=yes` + encrypted V2 and loads through the
-loader-task serial decode above; its browser check is recorded in the README's current-state rows.
+A `threads=yes` TPS demo export (encrypted V2) was measured with this path: the verbose log
+reports "Grit: started 4 parallel encrypted-pack decode workers", Play→level loaded 2.94 s
+(3.87 s before the dedicated pool) and no authentication or script errors. The published
+site export's browser check is recorded in the README's current-state rows.
 
 ### Which builds stream
 
@@ -581,6 +592,12 @@ Verified 2026-12-03 on the build machine: a `tests=yes` editor build of this sta
 and a macOS Fast preset, and encrypted exports of a 256 MiB-asset project booted both
 natively and in headless Chrome/WebGPU. Recorded results:
 
+* **web parallel decode (2026-12-05, `2b2630811a0`):** the TPS demo HTML5 Fast export
+  (`threads=yes`, encrypted V2, cold and warm Chrome 158/WebGPU profiles) loads with the
+  dedicated decode pool ("Grit: started 4 parallel encrypted-pack decode workers"),
+  0 authentication/script/GPU errors, Play→level 2.94 s warm (3.87 s with the previous
+  loader-task serial decode); cold/warm full-run timings are in
+  `out/editor-staging/Fast_Godot_4.8_BUILD.txt` / [`docs/WEB_SHADER_BAKING.md`](WEB_SHADER_BAKING.md).
 * **unit suites:** 13 test cases / 492 assertions passed, 0 failed —
   `FileAccessEncrypted` 8 cases / 154 assertions (seven V2 cases plus the
   `GRIT_FAE_BENCH` case, whose body only runs when that env var is set), `GHASH`
@@ -763,7 +780,7 @@ remains the cheapest regression check whenever the plain path is touched.
 | `core/core_builders.py` | `0005` | table-network generator, split-share form, anti-debug prelude, `encryption_key_builder` |
 | `core/SCsub` | `0005` | `CommandNoCache` key source (`env.Value` for user key, seed, pack key) |
 | `core/crypto/ghash.{h,cpp}` | `0005` | GHASH/GMAC GF(2^128) multiply: 8-bit table path + PMULL/PCLMULQDQ hardware path, per-key 64 KiB table, `GHASHState` accumulator |
-| `core/io/file_access_encrypted.{h,cpp}` | `0005` | V2 header/tag writer, `BlockEncryptFunc`, `open_and_parse_keystream()` (eager/lazy), on-demand chunk decode + one-chunk cache, parallel 64 KiB windows, GMAC verification, wiping |
+| `core/io/file_access_encrypted.{h,cpp}` | `0005` | V2 header/tag writer, `BlockEncryptFunc`, `open_and_parse_keystream()` (eager/lazy), on-demand chunk decode + one-chunk cache, parallel 64 KiB windows (WorkerThreadPool, plus the web loader-task dedicated decode pool), GMAC verification, wiping |
 | `core/io/file_access_pack.{h,cpp}` | `0005` | eager authentication of the encrypted pack directory, lazy per-chunk authentication of entries, keystream/key fallback, short-read and `ERR_FILE_CORRUPT` propagation, unreadable-on-failure |
 | `core/object/script_language.h` | `0005` | declarations of the three generated symbols |
 | `modules/grit/editor/grit_export_plugin.{h,cpp}` | `0001` | export wiring: pack-key generation, env injection/restore, key files, stale-key invalidation, helper gates, filter defaulting |

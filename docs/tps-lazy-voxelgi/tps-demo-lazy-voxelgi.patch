@@ -1,0 +1,35 @@
+diff --git a/level/level.gd b/level/level.gd
+--- a/level/level.gd
++++ b/level/level.gd
+@@ -61,6 +61,12 @@
+ 
+ func setup_voxelgi() -> void:
+ 	world_environment.environment.sdfgi_enabled = false
++	# The VoxelGI bake is a ~40 MB resource that only this mode needs, so the scene
++	# does not reference it as an ext_resource and the level load does not read it
++	# (or upload it to the GPU) when SDFGI or LightmapGI is selected.
++	var voxel_gi: VoxelGI = $VoxelGI
++	if voxel_gi.data == null:
++		voxel_gi.data = load("res://level/geometry/giprobe_data.res")
+ 	$VoxelGI.show()
+ 	$ReflectionProbes.hide()
+ 	# LightmapGI nodes override VoxelGI (even when hidden)
+diff --git a/level/level.tscn b/level/level.tscn
+--- a/level/level.tscn
++++ b/level/level.tscn
+@@ -2,7 +2,6 @@
+ 
+ [ext_resource type="Script" uid="uid://ccxbls23ev7u3" path="res://level/level.gd" id="1"]
+ [ext_resource type="PackedScene" uid="uid://bpihm2o3g658" path="res://level/geometry/scenes/props.tscn" id="2"]
+-[ext_resource type="VoxelGIData" uid="uid://bw86lhn5p1ovp" path="res://level/geometry/giprobe_data.res" id="5"]
+ [ext_resource type="AudioStream" uid="uid://vxxm8xm1fr6y" path="res://level/level_music.ogg" id="8"]
+ [ext_resource type="Script" uid="uid://6ec6m14rhsxi" path="res://level/debug.gd" id="9"]
+ [ext_resource type="CompressedTexture3D" uid="uid://b2x2pkclq230n" path="res://level/level.GPUParticlesCollisionSDF3D_data.exr" id="11_mt3nw"]
+@@ -90,7 +89,6 @@
+ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.09263, 1.28266, 2.88598)
+ subdiv = 2
+ size = Vector3(227.892, 97.6096, 234.056)
+-data = ExtResource("5")
+ 
+ [node name="ReflectionProbes" type="Node3D" parent="." unique_id=233873039]
+ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0316315, 0.30191, -0.240242)
