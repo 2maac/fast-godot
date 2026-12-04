@@ -49,7 +49,8 @@ checkout of the demo can be fixed again:
 ## Verification
 
 CDP-driven headless Chrome/WebGPU session against the published site (engine
-`[b1276f2498c]`), with focus emulation so fullscreen/pointer lock are real:
+`[b1276f2498c]` at the time of that run; the site has since been re-exported at `[2d025146601]`
+with no WebImmersive changes), with focus emulation so fullscreen/pointer lock are real:
 
 | step | state after |
 |---|---|

@@ -9,21 +9,23 @@ It covers the two patch layers with a GDScript surface:
 
 | layer | what it adds |
 |---|---|
-| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler scaling mode (mode 6): enum constants only (the engine dynamic-resolution governor was removed 2026-12-03), plus 2 `RenderingServer` warm-up methods |
-| `0004-webgpu-driver` | the **`WebGPU`** engine singleton (16 methods) and 2 backing `RenderingServer` warm-up methods, web builds only |
+| `0005-engine-renderer-patches` | the MABA 3 temporal upscaler scaling mode (mode 6): enum constants only (the engine dynamic-resolution governor was removed 2026-12-03) |
+| `0004-webgpu-driver` | the **`WebGPU`** engine singleton (16 methods) and 2 backing `RenderingServer` warm-up methods, web builds only (the 2 `RenderingServer` methods are counted once, here) |
 | `0002-modules-cffi` | the **CFFI** native-FFI module: 14 classes (one engine singleton) with 77 explicit methods and 17 properties |
 
 Everything else in the stack (Grit AOT compiler `0001`, the web/HTML5 Fast platform `0003`,
 third-party sources `0006`, tools/fixtures/docs `0007`, the `0099` misc layer) adds **no**
-GDScript classes or methods — see [§3](#3-layers-with-no-gdscript-api).
+GDScript classes or methods — see [§3](#3-layers-with-no-gdscript-api). Layer `0004` adds the
+web-only `WebGPU` singleton described in [§1b](#1b-engine-webgpu-singleton-patch-0004-web-builds-only).
 
-**Verified against:** `~/Applications/Fast_Godot_4.8.app` at the build recorded in
-`out/editor-staging/Fast_Godot_4.8_BUILD.txt` (the `WebGPU` singleton was additionally verified by
-an in-browser self-test on the TPS demo, see [`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md)), and the
-`4.8.rc.custom_build [12a5eba844c]` build used for the original CFFI/MABA counts —
-by dumping `ClassDB` from the shipping editor and by diffing every `ClassDB` registration site in the
-stack against the pinned upstream commit (commands in [§5](#5-how-this-list-was-produced)). The
-ClassDB dump is the source of the signatures below; the counts are exact for this build.
+**Verified against:** the shipping editor at the build recorded in
+`out/editor-staging/Fast_Godot_4.8_BUILD.txt` (`4.8.rc.custom_build [2d025146601]` at the time of
+writing; the CFFI/MABA tables were originally read from `[12a5eba844c]`), by dumping `ClassDB` from
+the shipping editor and by diffing every `ClassDB` registration site in the stack against the
+pinned upstream commit (commands in [§5](#5-how-this-list-was-produced)). The ClassDB dump is the
+source of the signatures below; the counts are exact for that build. The `WebGPU` singleton was
+additionally verified by an in-browser self-test on the TPS demo, including `Engine.get_singleton("WebGPU")`
+and all 16 methods (see [`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md)).
 
 **Totals:** 116 GDScript methods (98 CFFI, of which 21 are property accessors; 16 `WebGPU`
 singleton; 2 `RenderingServer`), 17 properties, 2 new enum constants (both the MABA 3 scaling
@@ -33,8 +35,8 @@ mode), 15 new classes, 2 engine singletons (`CFFI`, `WebGPU`; the latter on web 
 
 ## 1. Engine: MABA 3 temporal upscaler (patch `0005`)
 
-The only engine-layer addition with a GDScript surface is the MABA 3 temporal upscaler
-(scaling mode 6). It is selected through the existing built-in `Viewport.scaling_3d_mode`
+The MABA 3 temporal upscaler (scaling mode 6) adds enum constants only; the other engine-layer
+GDScript surface is the web-only [`WebGPU` singleton](#1b-engine-webgpu-singleton-patch-0004-web-builds-only). It is selected through the existing built-in `Viewport.scaling_3d_mode`
 property and uses the normal `Viewport.scaling_3d_scale`; the patch adds **no new engine
 methods or properties**.
 
@@ -383,13 +385,13 @@ var buf: PackedByteArray = CFFI.null_terminated_utf8_buffer("hi")
 |---|---|---|
 | `0001-modules-grit` | Grit AOT GDScript→C++ compiler, editor plugin, toolchain provisioner | none — editor-side tooling, export plugin and settings only |
 | `0003-web-html5-fast-export` | HTML5 Fast export platform, web hooks (occlusion culling, threads fix, refresh-rate probe) | none — platform/export options and project settings only |
-| `0004-webgpu-driver` | WebGPU RenderingDevice driver | none — rendering driver internals; debug project settings (`rendering/webgpu/debug_frames`, `rendering/webgpu/hitch_log_ms`) |
+| `0004-webgpu-driver` | WebGPU RenderingDevice driver, the `WebGPU` engine singleton, debug project settings (`rendering/webgpu/debug_frames`, `rendering/webgpu/hitch_log_ms`) | 16 methods on the singleton (web builds only), see [§1b](#1b-engine-webgpu-singleton-patch-0004-web-builds-only) |
 | `0006-thirdparty-vendored` | Tint, SPIRV-Tools, MABA license files | none |
 | `0007-tools-fixtures-docs` | build/export tooling, test project, docs | none |
 | `0099-misc` | icons/splash, macOS export plugin options, debug-symbol export | none — export-preset options only |
 
-The engine additions outside `0005` are project settings, export options and editor plugins, not
-GDScript methods/properties/classes, so they are out of scope for this list.
+The engine additions outside `0004`/`0005` are project settings, export options and editor
+plugins, not GDScript methods/properties/classes, so they are out of scope for this list.
 
 ## 4. Class-reference text
 
@@ -481,5 +483,8 @@ func _initialize() -> void:
     quit()
 ```
 
-Verified 2026-12-03 against the shipping editor (`4.8.rc.custom_build [12a5eba844c]`); the later
-2026-12-03 GPU-time driver change adds no ClassDB surface, so this list is unchanged by it.
+Verified 2026-12-04 against the shipping editor (`4.8.rc.custom_build [2d025146601]`): the
+`WebGPU` singleton section came from the ClassDB dump plus an in-browser self-test on the TPS demo
+(all 16 methods called, see [`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md)); the CFFI and
+MABA 3 sections were verified against `[12a5eba844c]` and no later commit changed their ClassDB
+surface, so their tables are unchanged.

@@ -204,7 +204,7 @@ built by Grit can be encrypted: on macOS that is **HTML5 Fast** and **macOS Fast
 on Linux or Windows it is **HTML5 Fast** plus that host's **Linux Fast** /
 **Windows Fast** preset. The V2 streaming decoder is the same C++ code in **web and
 native** Fast templates: `threads=yes` web templates and native templates decode large
-reads on the worker pool, and the published `threads=no` web default decodes the same
+reads on the worker pool, and a `threads=no` web build decodes the same
 windows synchronously on the calling thread (§7). The 4.8 white-box port and its
 recorded verification were done on HTML5 Fast (the case the README calls out), and the
 generated anti-debug prelude has hooks for macOS, Windows and Linux, which is what a
@@ -474,7 +474,7 @@ independent CFB windows on Godot's `WorkerThreadPool`:
 The decode work is identical to the serial path (same table lookups, same keystream
 order); only the concurrency changes.
 
-### Web: identical code, `threads=no` decodes synchronously
+### Web: identical code; threaded builds use the pool, `threads=no` decodes synchronously
 
 The V2 loader and tag checks are compiled for wasm exactly as for native, so the
 on-disk format and its verification are the same:
@@ -486,11 +486,13 @@ on-disk format and its verification are the same:
   web build decodes serially on the loader task. Reads from the main thread (the pack directory
   verification at open) still use the parallel windows, native keeps them everywhere, and the
   format/authentication are identical;
-* **`threads=no`** web templates (the published default) decode the same chunk windows
-  **synchronously on the calling thread** with the same bounded slab memory and the same
-  per-chunk authentication. `THREADS_ENABLED` is false there, so no thread is spawned;
-  the parallel branch compiles out. Behaviour, format and authentication are identical;
-  only the concurrency differs.
+* **`threads=no`** web templates decode the same chunk windows **synchronously on the calling
+  thread** with the same bounded slab memory and the same per-chunk authentication.
+  `THREADS_ENABLED` is false there, so no thread is spawned; the parallel branch compiles out.
+  Behaviour, format and authentication are identical; only the concurrency differs.
+
+The published TPS demo export is currently `threads=yes` + encrypted V2 and loads through the
+loader-task serial decode above; its browser check is recorded in the README's current-state rows.
 
 ### Which builds stream
 
@@ -601,7 +603,9 @@ natively and in headless Chrome/WebGPU. Recorded results:
   `BIG-PART open_us=65 read64k_us=615`, `BIG-FULL open_us=20 read_us=2301435`
   (268,435,456 B ≈111 MiB/s, synchronous chunk windows because the template has no
   threads), seeked 4,194,309 B read 35,560 us; no pack, authentication or script
-  errors (only the usual unbaked-WGSL compile warnings).
+  errors (only the usual unbaked-WGSL compile warnings). That run predates the loader-task
+  serial-decode fix above; the published TPS export now uses `threads=yes` + encrypted V2 and
+  boots with the same 0-error check (README current-state rows).
 
 The numbers above come from a build of the same tree the stack commit with this
 document reproduces (round-trip re-verified 2026-12-03); timings vary with machine

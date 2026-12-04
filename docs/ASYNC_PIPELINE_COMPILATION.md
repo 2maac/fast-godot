@@ -54,6 +54,13 @@ browser profile, warm = second load in the same session. "Total" = Play pressed 
 | Play→level running, cold | 43.6 s | 41.5 s | 200.7 s | **159.2 s** |
 | Play→level running, warm session | 10.0 s | 10.9 s | 134.7 s | **117.8 s** |
 
+Those A/B runs used a `threads=no` export (the then-published build). The current published TPS
+site is an HTML5 Fast `threads=yes` + encrypted V2 export: the async path is active there too
+(2026-12-04 headless Chrome/WebGPU check: 229 sync `createRenderPipeline` calls / 3.3 ms, Play->level
+21.4 s, level running 49.4 s). The `WebGPU` singleton exposes `get_stats()` (including
+`async_pipelines_pending`) and `flush_async_pipelines()` for measuring or forcing this, see
+[`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md).
+
 Rendering output is identical with and without the async path (A/B screenshots), and no run logged
 `asynchronous render pipeline creation failed`. On macOS the win is small because Dawn/Metal already
 defers pipeline creation; the change matters on backends where pipeline creation blocks. It does

@@ -102,8 +102,10 @@ if wgpu != null and camera != null:
 ```
 
 `get_pending_viewports()` reports how many warm-up viewports are still waiting for their draw/free.
-The demo project's loading screen uses these hooks in
-`menu/menu.gd::_prewarm_level()`; they pair well with the async pipeline feature
+The TPS demo's loading screen keeps its own reveal-based warm-up in
+`menu/menu.gd::_prewarm_level()` (it does not call the singleton); the hooks above are the
+engine-driven alternative, verified on that demo with a temporary self-test (§6). They pair well
+with the async pipeline feature and its demo-side pattern
 ([`ASYNC_PIPELINE_COMPILATION.md`](ASYNC_PIPELINE_COMPILATION.md)).
 
 ## 4. Engine API added alongside
