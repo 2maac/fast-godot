@@ -3003,6 +3003,22 @@ index f395e1e2721..59a97650022 100644
  
  	static Error set_name(const String &p_name) { return ERR_UNAVAILABLE; }
  
+diff --git a/core/register_core_types.cpp b/core/register_core_types.cpp
+index e6f64c7fbdc..2b930355687 100644
+--- a/core/register_core_types.cpp
++++ b/core/register_core_types.cpp
+@@ -366,6 +366,11 @@ void register_core_settings() {
+ 
+ 	GLOBAL_DEF("threading/worker_pool/max_threads", -1);
+ 	GLOBAL_DEF("threading/worker_pool/low_priority_thread_ratio", 0.3);
++	// Web only: extra pthread workers preallocated at page load for GDScript
++	// Threads (and the engine's own non-pool threads). Lazy worker spawning cannot
++	// serve a blocking wait_to_finish() from the main thread, so script threads
++	// need preallocated workers to behave like native ones.
++	GLOBAL_DEF("threading/worker_pool/web_pthread_headroom", 8);
+ }
+ 
+ void register_early_core_singletons() {
 diff --git a/core/variant/variant.h b/core/variant/variant.h
 index 0aadc3b886b..4c3607801cb 100644
 --- a/core/variant/variant.h

@@ -21,6 +21,7 @@ core/os/secure_memory.cpp
 core/os/secure_memory.h
 core/os/thread.cpp
 core/os/thread.h
+core/register_core_types.cpp
 core/variant/variant.h
 core/variant/variant_internal.h
 doc/classes/OS.xml

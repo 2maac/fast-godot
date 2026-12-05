@@ -330,7 +330,7 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..e3b78f82b70 100644
+index 7b130205a65..4099e3c6b10 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
 @@ -37,6 +37,7 @@
@@ -341,7 +341,7 @@ index 7b130205a65..e3b78f82b70 100644
  #include "editor/editor_string_names.h"
  #include "editor/export/editor_export.h"
  #include "editor/file_system/editor_paths.h"
-@@ -153,8 +154,17 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
+@@ -153,8 +154,18 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
  	config["fileSizes"] = p_file_sizes;
  	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
  
@@ -357,11 +357,12 @@ index 7b130205a65..e3b78f82b70 100644
 +	// a positive value preallocates exactly that many workers.
 +	if (p_preset->get("variant/thread_support")) {
 +		config["pthreadPoolSize"] = get_project_setting(p_preset, "threading/worker_pool/max_threads");
++		config["pthreadPoolHeadroom"] = get_project_setting(p_preset, "threading/worker_pool/web_pthread_headroom");
 +	}
  
  	String head_include;
  	if (p_preset->get("html/export_icon")) {
-@@ -368,8 +378,6 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
+@@ -368,8 +379,6 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
  }
  
  void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) const {
@@ -370,7 +371,7 @@ index 7b130205a65..e3b78f82b70 100644
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
-@@ -391,26 +399,237 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+@@ -391,26 +400,237 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_180x180", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_512x512", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::COLOR, "progressive_web_app/background_color", PROPERTY_HINT_COLOR_NO_ALPHA), Color()));
@@ -619,7 +620,7 @@ index 7b130205a65..e3b78f82b70 100644
  }
  
  String EditorExportPlatformWeb::get_os_name() const {
-@@ -429,28 +648,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
+@@ -429,28 +649,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
  	return false;
  #else
  
@@ -657,7 +658,7 @@ index 7b130205a65..e3b78f82b70 100644
  	valid = dvalid || rvalid;
  	r_missing_templates = !valid;
  
-@@ -468,6 +682,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
+@@ -468,6 +683,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
  
  	// Validate the project configuration.
  
@@ -673,7 +674,7 @@ index 7b130205a65..e3b78f82b70 100644
  	if (p_preset->get("vram_texture_compression/for_mobile")) {
  		if (!ResourceImporterTextureSettings::should_import_etc2_astc()) {
  			if (EditorNode::is_cmdline_mode()) {
-@@ -493,8 +716,27 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+@@ -493,8 +717,27 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
@@ -703,7 +704,7 @@ index 7b130205a65..e3b78f82b70 100644
  	const String custom_html = p_preset->get("html/custom_html_shell");
  	const bool export_icon = p_preset->get("html/export_icon");
  	const bool pwa = p_preset->get("progressive_web_app/enabled");
-@@ -509,13 +751,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+@@ -509,13 +752,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
  	}
  
  	// Find the correct template
@@ -860,10 +861,10 @@ index 30cc1df979f..1d748a437c6 100644
  extern int godot_js_display_touchscreen_is_available();
  extern int godot_js_display_is_swap_ok_cancel();
 diff --git a/platform/web/js/engine/config.js b/platform/web/js/engine/config.js
-index d78f1e61fc4..51d78f5795a 100644
+index d78f1e61fc4..844fbbe0fd4 100644
 --- a/platform/web/js/engine/config.js
 +++ b/platform/web/js/engine/config.js
-@@ -11,6 +11,45 @@
+@@ -11,6 +11,65 @@
   */
  const EngineConfig = {}; // eslint-disable-line no-unused-vars
  
@@ -906,10 +907,30 @@ index d78f1e61fc4..51d78f5795a 100644
 +	return defaultEmscriptenPoolSize();
 +}
 +
++/**
++ * Extra pthread workers to preallocate beyond the WorkerThreadPool and the two
++ * engine threads that also run as pthreads. GDScript `Thread`s created at runtime
++ * reuse these; a lazily spawned Worker cannot serve a blocking `wait_to_finish()`
++ * from the main thread (the main thread must yield to the JS event loop for the
++ * new Worker to start, so an immediate join deadlocks), which is why script
++ * threads need preallocated workers to behave like native ones.
++ * Comes from `threading/worker_pool/web_pthread_headroom` via the export shell
++ * config; defaults to 8 when the key is absent (older exports).
++ * @param {number|undefined} projectSetting
++ * @return {number}
++ * @ignore
++ */
++function resolveScriptThreadHeadroom(projectSetting) {
++	if (typeof projectSetting === 'number' && projectSetting >= 0) {
++		return Math.floor(projectSetting);
++	}
++	return 8;
++}
++
  /**
   * @struct
   * @constructor
-@@ -138,23 +177,33 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -138,23 +197,33 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  		 */
  		gdextensionLibs: [],
  		/**
@@ -954,7 +975,7 @@ index d78f1e61fc4..51d78f5795a 100644
  		/**
  		 * A MessagePort used to send debug messages when using protocol messageport://
  		 * @export
-@@ -289,14 +338,39 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -289,14 +358,40 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  	 */
  	Config.prototype.update = function (opts) {
  		const config = opts || {};
@@ -996,26 +1017,29 @@ index d78f1e61fc4..51d78f5795a 100644
 +		this.preinitializedWebGPUDevice = parse('preinitializedWebGPUDevice', this.preinitializedWebGPUDevice);
 +		this.fileSizes = parse('fileSizes', this.fileSizes);
 +		this.pthreadPoolSize = parse('pthreadPoolSize', this.pthreadPoolSize);
++		this.pthreadPoolHeadroom = parse('pthreadPoolHeadroom', this.pthreadPoolHeadroom);
 +		this.args = parse('args', this.args);
 +		this.onExecute = parse('onExecute', this.onExecute);
 +		this.onExit = parse('onExit', this.onExit);
  	};
  
  	/**
-@@ -314,7 +388,11 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -314,7 +409,13 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  			'thisProgram': this.executable,
  			'noExitRuntime': false,
  			'dynamicLibraries': [`${loadPath}.side.wasm`].concat(this.gdextensionLibs),
 -			'emscriptenPoolSize': this.emscriptenPoolSize,
 +			// The project's threading/worker_pool/max_threads setting, mirrored into the
-+			// shell config by the exporter; -1/unset = one worker per reported core.
-+			'emscriptenPoolSize': resolveEmscriptenPoolSize(this.pthreadPoolSize),
++			// shell config by the exporter; -1/unset = auto (cores - 3).
++			// Preallocate the pool plus the 2 engine threads that are pthreads too plus
++			// the script-thread headroom, so GDScript Threads can be joined synchronously.
++			'emscriptenPoolSize': resolveEmscriptenPoolSize(this.pthreadPoolSize) + 2 + resolveScriptThreadHeadroom(this.pthreadPoolHeadroom),
 +			// WebGPU: pass pre-initialized device if provided (for emscripten_webgpu_get_device()).
 +			...(this.preinitializedWebGPUDevice ? { 'preinitializedWebGPUDevice': this.preinitializedWebGPUDevice } : {}),
  			'instantiateWasm': function (imports, onSuccess) {
  				function done(result) {
  					onSuccess(result['instance'], result['module']);
-@@ -388,7 +466,6 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -388,7 +489,6 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  			'canvasResizePolicy': this.canvasResizePolicy,
  			'locale': locale,
  			'virtualKeyboard': this.experimentalVK,
