@@ -149,6 +149,8 @@ asset compression; there is no per-call quality argument because the other modes
 | macOS editor binary | 109,625,016 B | 108,997,272 B | +627,744 B (+0.57 %) |
 | HTML5 `index.wasm` | 50,667,101 B | 50,067,637 B | +599,464 B (+1.20 %) |
 | per-project web template `exports/web_fast.zip` | 14,343,462 B | 14,081,784 B | +261,678 B |
+| macOS Fast template `exports/macos_fast.zip` | 45,937,159 B | 45,264,545 B | +672,614 B |
+| exported macOS app binary (`Game.app/Contents/MacOS/…`) | 57,491,280 B | 56,780,912 B | +710,368 B |
 
 The wasm delta is the reason the profile entry exists: a web game that never calls
 `compress(COMPRESSION_BROTLI)` can strip ~586 KiB of uncompressed wasm (~256 KiB of compressed
@@ -264,6 +266,34 @@ removes the encoder while decompression (and the rest of the project) keeps work
 bound checks, `FileAccess` roundtrip). Run it from a `tests=yes` build with
 `--test --test-case="*Brotli*"`; it asserts the hook is registered, which is only true in a build
 that includes the module.
+
+### 6.7 Native Fast export (macOS): enabled and disabled
+
+The same project was exported for `macOS Fast` twice — default profile, then a profile with
+`module_brotli_enc_enabled: false` — and both exported `.app` bundles were run headless. Enabled:
+
+```
+native engine=4.8-rc (custom_build)
+PASS compress 76000 -> 43
+PASS roundtrip
+PASS decompress_dynamic
+PASS binary roundtrip comp=131077
+PASS external upstream stream decodes
+PASS FileAccess brotli read
+RESULT: PASS   (elapsed_ms=21)
+# template exports/macos_fast.zip 45,937,159 B, app binary 57,491,280 B
+```
+Disabled (template 45,264,545 B, app binary 56,780,912 B — 672,614 B / 710,368 B smaller):
+
+```
+PASS decompress still works (decoder in core)
+PASS compression reports unsupported gracefully result=0
+RESULT: PASS
+ERROR: Godot was compiled without brotli compression support. Enable the "Brotli Compression" build option for this export.
+```
+This is the native half of §6.4/§6.5: the optional profile entry removes the encoder from native
+Fast templates too, while the exported game still reads Brotli (including the external upstream
+stream from §6.3) and the native app runs the same Brotli roundtrip as the editor build.
 
 ## 7. Limits, gotchas and invariants
 
