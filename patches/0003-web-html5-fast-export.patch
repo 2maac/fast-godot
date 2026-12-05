@@ -329,7 +329,7 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..5bc40a9b921 100644
+index 7b130205a65..8411a0f65e8 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
 @@ -37,6 +37,7 @@
@@ -340,16 +340,7 @@ index 7b130205a65..5bc40a9b921 100644
  #include "editor/editor_string_names.h"
  #include "editor/export/editor_export.h"
  #include "editor/file_system/editor_paths.h"
-@@ -44,6 +45,8 @@
- #include "editor/settings/editor_settings.h"
- #include "editor/themes/editor_scale.h"
- #include "scene/resources/image_texture.h"
-+#include "servers/display/display_server.h"
-+#include "servers/rendering/rendering_device.h"
- 
- #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
- #include "modules/svg/image_loader_svg.h"
-@@ -153,8 +156,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
+@@ -153,8 +154,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
  	config["fileSizes"] = p_file_sizes;
  	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
  
@@ -361,16 +352,7 @@ index 7b130205a65..5bc40a9b921 100644
  
  	String head_include;
  	if (p_preset->get("html/export_icon")) {
-@@ -364,18 +368,30 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
- 	} else {
- 		r_features->push_back("web_noextensions");
- 	}
-+	if (p_preset->get("shader_baker/enabled").operator bool()) {
-+		// Activates the editor's ShaderBakerExportPlugin for this export: it packs
-+		// WebGPU shader containers with baked WGSL (see get_shader_baker_driver()).
-+		r_features->push_back("shader_baker");
-+	}
- 	r_features->push_back("wasm32");
+@@ -368,8 +370,6 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
  }
  
  void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) const {
@@ -379,40 +361,16 @@ index 7b130205a65..5bc40a9b921 100644
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
- 
-+	// Bake the WebGPU shader containers (SPIR-V + WGSL) into the PCK so a cold web
-+	// load does not have to translate every shader stage with Tint in wasm. The
-+	// bake costs PCK size (the TPS demo roughly doubles) and needs an editor with a
-+	// renderer matching the project's web rendering method.
-+	// The bake needs the editor's renderer to be created with the WebGPU feature set,
-+	// which is decided at startup; mark the option restart-required so the export
-+	// dialog offers to save and restart the editor (like project settings do).
-+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/enabled", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_RESTART_IF_CHANGED), false));
-+
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/export_icon"), true));
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
-@@ -391,26 +407,286 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
+@@ -391,26 +391,237 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_180x180", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_512x512", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::COLOR, "progressive_web_app/background_color", PROPERTY_HINT_COLOR_NO_ALPHA), Color()));
 +}
-+
-+String EditorExportPlatformWeb::get_name() const {
-+	return "Web";
-+}
  
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/emscripten_pool_size"), 8));
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/godot_pool_size"), 4));
-+String EditorExportPlatformWeb::get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const {
-+	// Web templates run the WebGPU driver only, so the bake must produce WebGPU
-+	// shader containers. Disabled: no "shader_baker" feature -> no bake at all.
-+	if (!p_preset->get("shader_baker/enabled").operator bool()) {
-+		return String();
-+	}
-+	return "webgpu";
++String EditorExportPlatformWeb::get_name() const {
++	return "Web";
  }
  
 -bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
@@ -422,7 +380,7 @@ index 7b130205a65..5bc40a9b921 100644
 +String EditorExportPlatformWeb::_get_web_target_renderer(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
- 	}
++	}
 +	// The project's `rendering/renderer/rendering_method.web` override decides
 +	// which driver the exported HTML requests; fall back to the base method when
 +	// the override is absent. EditorExportPreset::get_project_setting() is not
@@ -431,7 +389,7 @@ index 7b130205a65..5bc40a9b921 100644
 +	String target_renderer = const_cast<EditorExportPreset *>(p_preset)->get_project_setting("rendering/renderer/rendering_method.web");
 +	if (target_renderer.is_empty()) {
 +		target_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
-+	}
+ 	}
 +	return ProjectSettings::normalize_web_rendering_method(target_renderer);
 +}
  
@@ -440,57 +398,15 @@ index 7b130205a65..5bc40a9b921 100644
 +String EditorExportPlatformWeb::_get_web_rendering_method_error(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
- 	}
++	}
 +	const String target_renderer = _get_web_target_renderer(p_preset);
 +	if (target_renderer == "forward_plus") {
 +		return String();
-+	}
+ 	}
 +	return vformat(TTR("Unsupported Web rendering method \"%s\". Set rendering/renderer/rendering_method.web to \"forward_plus\" (WebGPU)."), target_renderer);
 +}
  
 -	return true;
-+String EditorExportPlatformWeb::_get_shader_baker_mismatch(const EditorExportPreset *p_preset) const {
-+	if (p_preset == nullptr || !bool(p_preset->get("shader_baker/enabled"))) {
-+		return String();
-+	}
-+	// A web bake is only usable if the editor built its renderer with the WebGPU
-+	// feature set: the shader-cache group hashes cover the driver-feature-dependent
-+	// general defines, so an editor started with its native (Metal/Vulkan) features
-+	// bakes containers the web build can never find (and silently pays runtime
-+	// translation again). The feature set is decided when the editor creates its
-+	// renderer, and the editor reads the export presets at startup (Main::setup2())
-+	// to enable the emulation when this preset asks for it, so the option takes
-+	// effect after an editor restart - no environment variable is involved.
-+	if (!RenderingDevice::is_shader_bake_target_webgpu()) {
-+		return TTR("\"Shader Baker\" for web takes effect after the editor is restarted: the editor chooses the renderer feature set the bake depends on when it starts and reads this preset then. Restart the editor to export with \"Shader Baker\", or disable it.");
-+	}
-+	if (DisplayServer::get_singleton() != nullptr && DisplayServer::get_singleton()->get_name() == "headless") {
-+		return TTR("\"Shader Baker\" needs a real renderer to compile shaders; this editor is running headless. Export without --headless, or disable \"Shader Baker\".");
-+	}
-+	// Web export is WebGPU/Forward+ only, so the bake target is always forward_plus.
-+	// The baker compiles the editor's *active* renderer: a mismatch bakes no core
-+	// scene shaders for the target renderer, which then all compile at runtime.
-+	const String target_renderer = _get_web_target_renderer(p_preset);
-+	const String editor_renderer = OS::get_singleton()->get_current_rendering_method();
-+	if (editor_renderer == target_renderer) {
-+		return String();
-+	}
-+	if (editor_renderer == "gl_compatibility") {
-+		return TTR("\"Shader Baker\" is not supported when the editor is using the Compatibility renderer.");
-+	}
-+	return vformat(TTR("The editor is using the \"%s\" renderer, but this web export will run the \"%s\" renderer. \"Shader Baker\" bakes the editor's renderer, so the exported PCK would not contain any \"%s\" core scene shaders and the build would compile (and hitch on) every one of them at runtime. Export with `--rendering-method %s`, or switch the editor to the \"%s\" renderer temporarily."),
-+			editor_renderer, target_renderer, target_renderer, target_renderer, target_renderer);
- }
- 
--String EditorExportPlatformWeb::get_name() const {
--	return "Web";
-+String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
-+	if (p_name == "shader_baker/enabled" && p_preset != nullptr) {
-+		return _get_shader_baker_mismatch(p_preset);
-+	}
-+	return String();
-+}
-+
 +namespace {
 +
 +// GDScript-visible classes registered by modules/cffi/register_types.cpp (the CFFI
@@ -521,8 +437,10 @@ index 7b130205a65..5bc40a9b921 100644
 +		}
 +	}
 +	return false;
-+}
-+
+ }
+ 
+-String EditorExportPlatformWeb::get_name() const {
+-	return "Web";
 +// Textual scan of one GDScript source: skips comments and string literals and
 +// reports the line of the first code token that names a CFFI class or the CFFI
 +// singleton. Textual on purpose — the exporter cannot compile the scripts it ships,
@@ -692,7 +610,7 @@ index 7b130205a65..5bc40a9b921 100644
  }
  
  String EditorExportPlatformWeb::get_os_name() const {
-@@ -429,28 +705,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
+@@ -429,28 +640,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
  	return false;
  #else
  
@@ -730,7 +648,7 @@ index 7b130205a65..5bc40a9b921 100644
  	valid = dvalid || rvalid;
  	r_missing_templates = !valid;
  
-@@ -468,6 +739,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
+@@ -468,6 +674,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
  
  	// Validate the project configuration.
  
@@ -746,7 +664,7 @@ index 7b130205a65..5bc40a9b921 100644
  	if (p_preset->get("vram_texture_compression/for_mobile")) {
  		if (!ResourceImporterTextureSettings::should_import_etc2_astc()) {
  			if (EditorNode::is_cmdline_mode()) {
-@@ -493,8 +773,37 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+@@ -493,8 +708,27 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
@@ -759,16 +677,6 @@ index 7b130205a65..5bc40a9b921 100644
 +		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), rendering_method_error);
 +		ERR_PRINT(rendering_method_error);
 +		return ERR_UNCONFIGURED;
-+	}
-+
-+	// Fail loudly instead of shipping a silently mis-baked PCK: with a renderer
-+	// mismatch the bake contains no core scene shaders for the target renderer, so
-+	// every one of them compiles at runtime on the web build.
-+	const String shader_baker_mismatch = _get_shader_baker_mismatch(p_preset.ptr());
-+	if (!shader_baker_mismatch.is_empty()) {
-+		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), shader_baker_mismatch);
-+		ERR_PRINT(shader_baker_mismatch);
-+		return ERR_INVALID_PARAMETER;
 +	}
 +
 +	// The web templates have no CFFI module, so their scripts would fail to load.
@@ -786,7 +694,7 @@ index 7b130205a65..5bc40a9b921 100644
  	const String custom_html = p_preset->get("html/custom_html_shell");
  	const bool export_icon = p_preset->get("html/export_icon");
  	const bool pwa = p_preset->get("progressive_web_app/enabled");
-@@ -509,13 +818,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+@@ -509,13 +743,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
  	}
  
  	// Find the correct template
@@ -804,32 +712,17 @@ index 7b130205a65..5bc40a9b921 100644
  	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
  		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), template_path));
 diff --git a/platform/web/export/export_plugin.h b/platform/web/export/export_plugin.h
-index 11782c6d0be..3c263000003 100644
+index 11782c6d0be..a274dc63e7b 100644
 --- a/platform/web/export/export_plugin.h
 +++ b/platform/web/export/export_plugin.h
-@@ -116,10 +116,44 @@ public:
+@@ -116,10 +116,29 @@ public:
  	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
  
  	virtual void get_export_options(List<ExportOption> *r_options) const override;
 -	virtual bool get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const override;
  
  	virtual String get_name() const override;
-+	// The web shader baker produces WebGPU (Forward+) shader containers: the web
-+	// templates are WebGPU-only, so the containers carry the runtime-translated
-+	// WGSL for every baked shader stage and the browser skips Tint on first use.
-+	// Returns an empty driver when the preset has `shader_baker/enabled` off, which
-+	// makes EditorExportPlatform::get_export_features() omit the "shader_baker"
-+	// feature so ShaderBakerExportPlugin never activates for this export.
-+	virtual String get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const override;
  	virtual String get_os_name() const override;
-+	// The shader baker compiles (and bakes WGSL for) the *active* renderer's
-+	// shaders, so a bake made while the editor runs a different renderer than the
-+	// web build silently ships a PCK without the target renderer's scene shaders
-+	// and the build compiles every one of them at runtime. Returns a non-empty
-+	// message in that case (shown as the export option warning and rejected at
-+	// export time).
-+	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
-+	String _get_shader_baker_mismatch(const EditorExportPreset *p_preset) const;
 +	// The renderer the exported web build will run: `forward_plus` (WebGPU), from
 +	// rendering/renderer/rendering_method.web (legacy values are normalized to it).
 +	String _get_web_target_renderer(const EditorExportPreset *p_preset) const;

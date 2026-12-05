@@ -193,10 +193,10 @@ index 00000000000..24c02bb2792
 +clear error message if the browser doesn't support it.
 diff --git a/drivers/webgpu/SCsub b/drivers/webgpu/SCsub
 new file mode 100644
-index 00000000000..760d93bc64c
+index 00000000000..de8ffbe9d75
 --- /dev/null
 +++ b/drivers/webgpu/SCsub
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,764 @@
 +#!/usr/bin/env python
 +from misc.utility.scons_hints import *
 +
@@ -918,21 +918,10 @@ index 00000000000..760d93bc64c
 +# =============================================================================
 +
 +if not env["webgpu"]:
-+    # Editor without the driver: only what the shader baker needs to turn
-+    # SPIR-V into WGSL inside WebGPU shader containers.
-+    env_webgpu.Prepend(CPPPATH=[spirv_tools_dir + "include/", spirv_headers_dir + "include/"])
-+    env_webgpu.Append(CPPDEFINES=["WEBGPU_BAKE_WGSL"])
-+    env_webgpu.add_source_files(
-+        env.drivers_sources,
-+        [
-+            "#drivers/webgpu/spirv_preprocess.cpp",
-+            "#drivers/webgpu/spirv_to_wgsl.cpp",
-+            "#drivers/webgpu/rendering_shader_container_webgpu.cpp",
-+            "#drivers/webgpu/webgpu_project_settings.cpp",
-+        ],
-+    )
-+    env.drivers_sources += spirv_tools_obj
-+    env.drivers_sources += tint_obj
++    # Editor without the WebGPU driver: only the "WebGPU" project-settings
++    # registration is needed (Project Settings UI; the HTML5 Fast templates compile
++    # the driver itself). No Tint/SPIRV-Tools/container code is built into editors.
++    env_webgpu.add_source_files(env.drivers_sources, "#drivers/webgpu/webgpu_project_settings.cpp")
 +    Return()
 +
 +# Driver sources only need SPIRV-Tools/Headers for spirv_preprocess; they
@@ -2063,10 +2052,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..f419e5e27af
+index 00000000000..b66ed34641c
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11834 @@
+@@ -0,0 +1,11830 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2489,7 +2478,6 @@ index 00000000000..f419e5e27af
 +}
 +
 +static uint32_t _spv_to_wgsl_disk_hits = 0;
-+static uint32_t _spv_to_wgsl_baked_hits = 0;
 +
 +// Persistent WGSL cache next to the engine's shader cache (IndexedDB-backed on
 +// the web), so a repeat visit skips Tint. Keyed by build, since the WGSL depends
@@ -6543,7 +6531,7 @@ index 00000000000..f419e5e27af
 +	Vector<RenderingShaderContainer::Shader> &stage_shaders = p_shader_container->shaders;
 +	for (int i = 0; i < stage_shaders.size(); i++) {
 +		const RenderingShaderContainer::Shader &s = stage_shaders[i];
-+		const CharString baked_wgsl = Ref<RenderingShaderContainerWebGPU>(p_shader_container)->get_stage_wgsl(i);
++		const CharString container_wgsl = Ref<RenderingShaderContainerWebGPU>(p_shader_container)->get_stage_wgsl(i);
 +
 +		// The code_compressed_bytes holds raw SPIR-V (no compression — code_decompressed_size == 0).
 +		const PackedByteArray &spv_bytes = s.code_compressed_bytes;
@@ -6552,7 +6540,7 @@ index 00000000000..f419e5e27af
 +		// RenderingDevice::shader_create_from_wgsl() path (docs/WGSL_COMPUTE_PATH.md).
 +		// There is no SPIR-V to store for specialization-constant re-conversion, and
 +		// the Tint-output-specific WGSL rewrites below must be skipped for it.
-+		const bool raw_wgsl = !baked_wgsl.is_empty() && spv_bytes.is_empty();
++		const bool raw_wgsl = !container_wgsl.is_empty() && spv_bytes.is_empty();
 +		if (raw_wgsl) {
 +			raw_wgsl_shader = true;
 +		}
@@ -6578,11 +6566,9 @@ index 00000000000..f419e5e27af
 +		// We convert SPIR-V → WGSL at runtime using Tint (C++, linked directly).
 +		// Many shader stages share SPIR-V bytes; _spv_to_wgsl_cached looks up a
 +		// process-lifetime cache before invoking Tint (see helper definition).
-+		// Baked shaders carry their WGSL; others go through the cache and Tint.
-+		char *wgsl_str = !baked_wgsl.is_empty() ? _malloc_wgsl(baked_wgsl) : _spv_to_wgsl_cached(spv_bytes.ptr(), (int)spv_bytes.size());
-+		if (!baked_wgsl.is_empty()) {
-+			_spv_to_wgsl_baked_hits++;
-+		}
++		// Hand-written WGSL compute stages carry their WGSL; SPIR-V stages go
++		// through the cache and Tint.
++		char *wgsl_str = !container_wgsl.is_empty() ? _malloc_wgsl(container_wgsl) : _spv_to_wgsl_cached(spv_bytes.ptr(), (int)spv_bytes.size());
 +
 +		if (wgsl_str == nullptr) {
 +			error_text = vformat("WebGPU: SPIR-V→WGSL conversion failed for stage %d.", (int)s.shader_stage);
@@ -13536,10 +13522,10 @@ index 00000000000..f419e5e27af
 +				submits_per_frame, replay_write_pack);
 +		const WGCreationStats &cs = _creation_stats;
 +		EM_ASM({
-+			console.log('[PERF] create: shaders=' + $0 + '/' + $12 + '/' + $1.toFixed(0) + 'ms tint=' + $2 + '/' + $3.toFixed(0) + 'ms baked=' + $13 + ' precompiled=' + $4 + ' disk=' + $11 +
-+				' spec_modules=' + $5 + '/' + $6.toFixed(0) + 'ms render_pipelines=' + $7 + '/' + $8.toFixed(0) + 'ms compute_pipelines=' + $9 + '/' + $10.toFixed(0) + 'ms overrides=' + $14 + ' at=' + performance.now().toFixed(0));
++			console.log('[PERF] create: shaders=' + $0 + '/' + $12 + '/' + $1.toFixed(0) + 'ms tint=' + $2 + '/' + $3.toFixed(0) + 'ms precompiled=' + $4 + ' disk=' + $11 +
++				' spec_modules=' + $5 + '/' + $6.toFixed(0) + 'ms render_pipelines=' + $7 + '/' + $8.toFixed(0) + 'ms compute_pipelines=' + $9 + '/' + $10.toFixed(0) + 'ms overrides=' + $13 + ' at=' + performance.now().toFixed(0));
 +		}, cs.shaders, cs.shader_ms, _spv_to_wgsl_cache_misses, cs.tint_ms, _spv_to_wgsl_precompiled_hits,
-+				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, _spv_to_wgsl_baked_hits, cs.override_pipelines);
++				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, cs.override_pipelines);
 +		perf.reset();
 +		perf.reset_frame_window();
 +			perf.frames_since_log = 0;
@@ -13885,7 +13871,6 @@ index 00000000000..f419e5e27af
 +	stats["wgsl_cache_hits"] = int(_spv_to_wgsl_cache_hits);
 +	stats["wgsl_cache_misses"] = int(_spv_to_wgsl_cache_misses);
 +	stats["wgsl_disk_hits"] = int(_spv_to_wgsl_disk_hits);
-+	stats["wgsl_baked_hits"] = int(_spv_to_wgsl_baked_hits);
 +	stats["async_pipelines_pending"] = get_pending_async_pipeline_count();
 +	stats["async_pipeline_compilation"] = is_async_pipeline_compilation_enabled();
 +	return stats;
@@ -14864,10 +14849,10 @@ index 00000000000..737d315c68e
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_shader_container_webgpu.cpp b/drivers/webgpu/rendering_shader_container_webgpu.cpp
 new file mode 100644
-index 00000000000..07e9223e245
+index 00000000000..f3834d33daf
 --- /dev/null
 +++ b/drivers/webgpu/rendering_shader_container_webgpu.cpp
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,329 @@
 +/**************************************************************************/
 +/*  rendering_shader_container_webgpu.cpp                                 */
 +/**************************************************************************/
@@ -14898,21 +14883,10 @@ index 00000000000..07e9223e245
 +/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 +/**************************************************************************/
 +
-+// Built in editors too (shader baker), so not guarded by WEBGPU_ENABLED.
-+
 +#include "rendering_shader_container_webgpu.h"
 +#include "webgpu_project_settings.h"
 +
 +#include "core/templates/hash_set.h"
-+
-+#ifdef WEBGPU_BAKE_WGSL
-+#include "core/os/os.h"
-+
-+#include "spirv_preprocess.h"
-+#include "spirv_to_wgsl.h"
-+
-+#include <cstdlib>
-+#endif
 +
 +// =========================================================================
 +// Raw-WGSL helpers
@@ -15126,110 +15100,6 @@ index 00000000000..07e9223e245
 +		stage_spirv.write[i] = spirv_bytes;
 +	}
 +
-+#ifdef WEBGPU_BAKE_WGSL
-+	// Baking: translate now so the browser skips Tint for this stage.
-+	//
-+	// Tint aborts the process on constructs it cannot lower, and this runs in the
-+	// editor's worker threads while exporting: one such variant would kill the
-+	// export. Skip those stages (the browser only translates a stage it actually
-+	// compiles). See spirv_preprocess::scan_tint_risks().
-+	header_data.flags |= HEADER_FLAG_HAS_WGSL;
-+
-+	// Preferred bake: keep the SpecId decorations so Tint emits WGSL
-+	// `@id(N) override` declarations. The driver then passes the pipeline's
-+	// specialization values as WebGPU pipeline constants and one baked module
-+	// serves every specialization, instead of re-running Tint (in wasm, on the
-+	// main thread) for every distinct set of constants -- the dominant remaining
-+	// first-use cost on web. See docs/WEBGPU_HANDOFF.md.
-+	//
-+	// All-or-nothing per container: if any stage cannot be baked this way the
-+	// whole container falls back to the frozen bake. Mixing frozen and override
-+	// WGSL within one shader would be incorrect (the driver picks the override
-+	// path per shader, so a frozen stage would silently ignore its constants).
-+	bool override_bake_ok = true;
-+	bool have_spec_constants = false;
-+	// Debug/AB escape hatch: bake the pre-override (frozen) way even when the WGSL
-+	// override path is available, so one build can compare both behaviors.
-+	const bool skip_override_bake = OS::get_singleton()->has_environment("WGPU_NO_OVERRIDE_BAKE");
-+	for (uint32_t i = 0; i < stage_count; i++) {
-+		if (spirv_preprocess::has_spec_constants(stage_spirv[i])) {
-+			have_spec_constants = true;
-+			break;
-+		}
-+	}
-+	if (have_spec_constants && skip_override_bake) {
-+		override_bake_ok = false;
-+		if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baking '%s' with frozen specialization constants (WGPU_NO_OVERRIDE_BAKE).", String(shader_name.get_data())));
-+	} else if (have_spec_constants) {
-+		String fallback_reason;
-+		Vector<CharString> override_wgsl;
-+		override_wgsl.resize(stage_count);
-+		for (uint32_t i = 0; i < stage_count; i++) {
-+			// Scan the PREPROCESSED module: our passes already strip or rewrite
-+			// some hazards (Volatile, same-width integer converts), so scanning the
-+			// raw form would skip stages unnecessarily.
-+			Vector<uint8_t> prepared = spirv_preprocess::prepare_for_tint(stage_spirv[i], /*p_freeze_spec_constants=*/false);
-+			String risk;
-+			if (spirv_preprocess::scan_tint_risks(prepared, risk)) {
-+				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, risk);
-+				override_bake_ok = false;
-+				break;
-+			}
-+			if (spirv_preprocess::scan_override_risks(prepared, risk)) {
-+				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, risk);
-+				override_bake_ok = false;
-+				break;
-+			}
-+			String error;
-+			char *wgsl = webgpu_spirv_to_wgsl_prepared(prepared.ptr(), (int)prepared.size(), &error);
-+			if (wgsl == nullptr) {
-+				fallback_reason = vformat("stage %d: %s", (int)p_shader.shader_stages[i].shader_stage, error);
-+				override_bake_ok = false;
-+				break;
-+			}
-+			override_wgsl.write[i] = CharString(wgsl);
-+			free(wgsl);
-+		}
-+		if (override_bake_ok) {
-+			for (uint32_t i = 0; i < stage_count; i++) {
-+				stage_wgsl[i] = override_wgsl[i];
-+			}
-+			if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baked '%s' WGSL with specialization overrides (%d stage(s)).", String(shader_name.get_data()), (int)stage_count));
-+		} else {
-+			if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baking '%s' with frozen specialization constants (%s); its pipelines re-translate per specialization.", String(shader_name.get_data()), fallback_reason));
-+		}
-+	}
-+
-+	// The baked WGSL is specialization-complete when it was translated with the
-+	// SpecIds preserved (every used constant is an @id override), or when the
-+	// module has no specialization constants at all (nothing to specialize).
-+	if (!have_spec_constants || override_bake_ok) {
-+		header_data.flags |= HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE;
-+	}
-+
-+	if (!have_spec_constants || !override_bake_ok) {
-+		// Frozen bake: specialization constants become their default values.
-+		// This is the pre-override behavior (the driver re-translates a patched
-+		// copy for each distinct set of pipeline constants).
-+		for (uint32_t i = 0; i < stage_count; i++) {
-+			Vector<uint8_t> prepared = spirv_preprocess::prepare_for_tint(stage_spirv[i]);
-+			String risk;
-+			if (spirv_preprocess::scan_tint_risks(prepared, risk)) {
-+				WARN_PRINT(vformat("WebGPU: not baking WGSL for '%s' stage %d (%s); the browser will translate it if it is ever used.",
-+						String(shader_name.get_data()), (int)p_shader.shader_stages[i].shader_stage, risk));
-+				continue;
-+			}
-+			String error;
-+			char *wgsl = webgpu_spirv_to_wgsl_prepared(prepared.ptr(), (int)prepared.size(), &error);
-+			if (wgsl) {
-+				stage_wgsl[i] = CharString(wgsl);
-+				free(wgsl);
-+			} else {
-+				WARN_PRINT(vformat("WebGPU: SPIR-V to WGSL failed for '%s', left to the browser: %s", String(shader_name.get_data()), error));
-+			}
-+		}
-+	}
-+#endif
 +
 +	// Decide push constant bind group slot.
 +	if (p_shader.push_constant_size > 0) {
@@ -15314,10 +15184,10 @@ index 00000000000..07e9223e245
 +
 diff --git a/drivers/webgpu/rendering_shader_container_webgpu.h b/drivers/webgpu/rendering_shader_container_webgpu.h
 new file mode 100644
-index 00000000000..153e6cfc206
+index 00000000000..2cef62c2e82
 --- /dev/null
 +++ b/drivers/webgpu/rendering_shader_container_webgpu.h
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,134 @@
 +/**************************************************************************/
 +/*  rendering_shader_container_webgpu.h                                   */
 +/**************************************************************************/
@@ -15350,8 +15220,6 @@ index 00000000000..153e6cfc206
 +
 +#pragma once
 +
-+// Built in editors too (shader baker), so not guarded by WEBGPU_ENABLED.
-+
 +#include "servers/rendering/rendering_shader_container.h"
 +
 +class RenderingShaderContainerWebGPU : public RenderingShaderContainer {
@@ -15363,13 +15231,11 @@ index 00000000000..153e6cfc206
 +	static constexpr uint32_t FORMAT_VERSION = 2; // 2: per-stage WGSL.
 +	static constexpr uint32_t NO_PUSH_CONSTANTS = UINT32_MAX;
 +	static constexpr uint32_t HEADER_FLAG_HAS_WGSL = 1; // Each stage is followed by its WGSL.
-+	// The baked WGSL is specialization-complete: every specialization constant of
-+	// the packed SPIR-V is either present as an @id(N) override declaration or
-+	// provably unused in that stage (Tint only drops a spec constant when the
-+	// stage never reads it). The driver can then pass the pipeline's constants as
-+	// WebGPU pipeline constants instead of re-running Tint over the patched SPIR-V
-+	// for every distinct set of constants. Containers without the flag (unbaked,
-+	// or baked with the constants frozen to their defaults) must keep the legacy
++	// The WGSL is specialization-complete: every specialization constant of the
++	// packed SPIR-V is either present as an @id(N) override declaration or provably
++	// unused. The driver can then pass the pipeline's constants as WebGPU pipeline
++	// constants instead of re-running Tint over the patched SPIR-V for every
++	// distinct set of constants. Containers without the flag keep the legacy
 +	// per-specialization translation path.
 +	static constexpr uint32_t HEADER_FLAG_WGSL_SPECIALIZATION_COMPLETE = 2;
 +
@@ -15381,8 +15247,9 @@ index 00000000000..153e6cfc206
 +
 +protected:
 +	HeaderData header_data;
-+	// WGSL per stage (same order as shaders). Filled only when the editor bakes
-+	// shaders; the web driver translates the SPIR-V itself when it is empty.
++	// WGSL per stage (same order as shaders). Filled by the hand-written WGSL
++	// compute path; empty for SPIR-V containers (the driver translates the SPIR-V
++	// itself with Tint).
 +	LocalVector<CharString> stage_wgsl;
 +
 +	// --- RenderingShaderContainer overrides ---

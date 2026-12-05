@@ -2987,7 +2987,7 @@ index 57618f2eeb1..469504cc7ed 100644
  		</constant>
  		<constant name="MSAA_DISABLED" value="0" enum="MSAA">
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
-index 2fb7e6c4ca8..1f2bf9b0e07 100644
+index 2fb7e6c4ca8..d1edc3bb6d4 100644
 --- a/editor/editor_node.cpp
 +++ b/editor/editor_node.cpp
 @@ -49,6 +49,7 @@
@@ -2998,26 +2998,7 @@ index 2fb7e6c4ca8..1f2bf9b0e07 100644
  #include "editor/animation/animation_player_editor_plugin.h"
  #include "editor/asset_library/asset_library_editor_plugin.h"
  #include "editor/audio/audio_stream_editor_plugin.h"
-@@ -195,6 +196,7 @@
- 
- #ifdef VULKAN_ENABLED
- #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.h"
-+#include "editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.h"
- #endif
- 
- #ifdef D3D12_ENABLED
-@@ -206,6 +208,10 @@
- #endif
- #endif // RD_ENABLED
- 
-+// The WebGPU shader container is device-independent (raw SPIR-V), so the shader
-+// baker can produce HTML5/WebGPU shader caches from any editor build.
-+#include "editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.h"
-+
- #ifndef PHYSICS_2D_DISABLED
- #include "servers/physics_2d/physics_server_2d.h"
- #endif // PHYSICS_2D_DISABLED
-@@ -1467,11 +1473,17 @@ void EditorNode::_fs_changed() {
+@@ -1467,11 +1468,17 @@ void EditorNode::_fs_changed() {
  					if (export_defer.android_build_template) {
  						export_template_manager->install_android_template(export_preset);
  					}
@@ -3037,7 +3018,7 @@ index 2fb7e6c4ca8..1f2bf9b0e07 100644
  						err = platform->export_project(export_preset, export_defer.debug, export_path);
  					}
  				}
-@@ -6204,7 +6216,8 @@ String EditorNode::_get_system_info() const {
+@@ -6204,7 +6211,8 @@ String EditorNode::_get_system_info() const {
  	}
  	const String distribution_version = OS::get_singleton()->get_version_alias();
  
@@ -3047,37 +3028,11 @@ index 2fb7e6c4ca8..1f2bf9b0e07 100644
  	if (String(GODOT_VERSION_BUILD) != "official") {
  		String hash = String(GODOT_VERSION_HASH);
  		hash = hash.is_empty() ? String("unknown") : vformat("(%s)", hash.left(9));
-@@ -9757,6 +9770,10 @@ EditorNode::EditorNode() {
- 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_metal);
- #endif
- 
-+	Ref<ShaderBakerExportPluginPlatformWebGPU> shader_baker_export_plugin_platform_webgpu;
-+	shader_baker_export_plugin_platform_webgpu.instantiate();
-+	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_webgpu);
-+
- 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);
- #endif // RD_ENABLED
- 
 diff --git a/editor/export/editor_export.cpp b/editor/export/editor_export.cpp
-index 02d83601e8c..a2e40cebc17 100644
+index 02d83601e8c..087a07b2175 100644
 --- a/editor/export/editor_export.cpp
 +++ b/editor/export/editor_export.cpp
-@@ -127,6 +127,14 @@ void EditorExport::save_presets() {
- 	save_timer->start();
- }
- 
-+void EditorExport::save_presets_now() {
-+	if (block_save) {
-+		return;
-+	}
-+	save_timer->stop();
-+	_save();
-+}
-+
- void EditorExport::emit_presets_runnable_changed() {
- 	emit_signal(_export_presets_runnable_updated);
- }
-@@ -186,6 +194,7 @@ Ref<EditorExportPlatform> EditorExport::get_export_platform(int p_idx) {
+@@ -186,6 +186,7 @@ Ref<EditorExportPlatform> EditorExport::get_export_platform(int p_idx) {
  }
  
  void EditorExport::add_export_preset(const Ref<EditorExportPreset> &p_preset, int p_at_pos) {
@@ -3085,7 +3040,7 @@ index 02d83601e8c..a2e40cebc17 100644
  	if (p_at_pos < 0) {
  		export_presets.push_back(p_preset);
  	} else {
-@@ -225,6 +234,46 @@ Vector<Ref<EditorExportPlugin>> EditorExport::get_export_plugins() {
+@@ -225,6 +226,46 @@ Vector<Ref<EditorExportPlugin>> EditorExport::get_export_plugins() {
  	return export_plugins;
  }
  
@@ -3133,7 +3088,7 @@ index 02d83601e8c..a2e40cebc17 100644
  	runnable_presets[p_preset->get_platform()] = p_preset;
  	emit_presets_runnable_changed();
 diff --git a/editor/export/editor_export.h b/editor/export/editor_export.h
-index e20baf4d05c..f515b997476 100644
+index e20baf4d05c..673bb8582f0 100644
 --- a/editor/export/editor_export.h
 +++ b/editor/export/editor_export.h
 @@ -59,7 +59,6 @@ class EditorExport : public Node {
@@ -3144,21 +3099,18 @@ index e20baf4d05c..f515b997476 100644
  	void emit_presets_runnable_changed();
  
  	void _notification(int p_what);
-@@ -68,6 +67,13 @@ protected:
+@@ -68,6 +67,10 @@ protected:
  public:
  	static EditorExport *get_singleton() { return singleton; }
  
 +	// Public so a plugin that creates a preset for its platform (the Grit Fast
 +	// platforms do, when the export window first opens) can persist it.
 +	void save_presets();
-+	// Persist immediately (no debounce) for callers that are about to restart the
-+	// editor (e.g. the export dialog's "Save & Restart" for restart-only options).
-+	void save_presets_now();
 +
  	// Encodes a platform/device pair into a single menu/device id and decodes it back.
  	static int encode_platform_device_id(int p_platform_idx, int p_device_idx) { return p_platform_idx * 10000 + p_device_idx; }
  	static int decode_platform_from_id(int p_id) { return p_id / 10000; }
-@@ -88,6 +94,15 @@ public:
+@@ -88,6 +91,15 @@ public:
  	void remove_export_plugin(const Ref<EditorExportPlugin> &p_plugin);
  	Vector<Ref<EditorExportPlugin>> get_export_plugins();
  
@@ -3175,7 +3127,7 @@ index e20baf4d05c..f515b997476 100644
  	void unset_runnable_preset(const Ref<EditorExportPreset> &p_preset);
  	Ref<EditorExportPreset> get_runnable_preset_for_platform(const Ref<EditorExportPlatform> &p_for_platform) const;
 diff --git a/editor/export/editor_export_platform.h b/editor/export/editor_export_platform.h
-index cb6f0e421cd..bd1eb8d2492 100644
+index cb6f0e421cd..ad36185ac4c 100644
 --- a/editor/export/editor_export_platform.h
 +++ b/editor/export/editor_export_platform.h
 @@ -197,9 +197,8 @@ protected:
@@ -3190,31 +3142,6 @@ index cb6f0e421cd..bd1eb8d2492 100644
  	Vector<String> gen_export_flags(BitField<EditorExportPlatform::DebugFlags> p_flags);
  
  	virtual void zip_folder_recursive(zipFile &p_zip, const String &p_root_path, const String &p_folder, const String &p_pkg_name);
-@@ -319,11 +318,24 @@ public:
- 
- 	virtual bool fill_log_messages(RichTextLabel *p_log, Error p_err);
- 
-+	// True when a preset in res://export_presets.cfg enables `shader_baker/enabled`
-+	// for an HTML5 Fast (web) export. Read by Main::setup2() before the rendering
-+	// server exists, so the editor can emulate the WebGPU feature set the bake needs
-+	// without asking the user to launch it with an environment variable.
-+	static bool project_has_web_shader_bake_preset();
-+
- 	virtual void get_export_options(List<ExportOption> *r_options) const = 0;
- 	virtual bool should_update_export_options() { return false; }
- 	virtual bool get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const { return true; }
- 	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const { return String(); }
- 
-+	// Driver whose shader container format the shader baker should produce for this
-+	// platform. Defaults to the preset's resolved rendering device driver; platforms
-+	// whose templates use a fixed driver (e.g. HTML5 Fast) override it.
-+	virtual String get_shader_baker_driver(const Ref<EditorExportPreset> &p_preset) const {
-+		return p_preset->get_project_setting("rendering/rendering_device/driver");
-+	}
-+
- 	virtual String get_os_name() const = 0;
- 	virtual String get_name() const = 0;
- 	virtual Ref<Texture2D> get_logo() const = 0;
 diff --git a/editor/export/editor_export_platform_pc.cpp b/editor/export/editor_export_platform_pc.cpp
 index 66d61532fdc..feab01c5b57 100644
 --- a/editor/export/editor_export_platform_pc.cpp
@@ -3536,7 +3463,7 @@ index fb601bb65a4..0b3f7f209ba 100644
  
  void EditorExportPreset::set_script_export_mode(ScriptExportMode p_mode) {
 diff --git a/editor/export/project_export.cpp b/editor/export/project_export.cpp
-index a7eec1900f6..c561250ef79 100644
+index a7eec1900f6..b996d6d75eb 100644
 --- a/editor/export/project_export.cpp
 +++ b/editor/export/project_export.cpp
 @@ -30,7 +30,12 @@
@@ -3552,15 +3479,15 @@ index a7eec1900f6..c561250ef79 100644
  #include "core/object/callable_mp.h"
  #include "core/object/class_db.h"
  #include "core/os/os.h"
-@@ -45,6 +50,7 @@
- #include "editor/settings/editor_settings.h"
- #include "editor/settings/project_settings_editor.h"
- #include "editor/themes/editor_scale.h"
-+#include "servers/rendering/rendering_device.h"
- #include "scene/gui/check_button.h"
- #include "scene/gui/item_list.h"
- #include "scene/gui/line_edit.h"
-@@ -67,6 +73,31 @@
+@@ -57,7 +62,6 @@
+ #include "scene/gui/spin_box.h"
+ #include "scene/gui/split_container.h"
+ #include "scene/gui/tab_container.h"
+-#include "scene/gui/texture_rect.h"
+ #include "scene/gui/tree.h"
+ #include "servers/display/display_server.h"
+ 
+@@ -67,6 +71,31 @@
  
  #include <zstd.h>
  
@@ -3592,7 +3519,7 @@ index a7eec1900f6..c561250ef79 100644
  void ProjectExportTextureFormatError::_on_fix_texture_format_pressed() {
  	export_dialog->hide();
  	ProjectSettingsEditor *project_settings = EditorNode::get_singleton()->get_project_settings();
-@@ -109,7 +140,10 @@ ProjectExportTextureFormatError::ProjectExportTextureFormatError(ProjectExportDi
+@@ -109,7 +138,10 @@ ProjectExportTextureFormatError::ProjectExportTextureFormatError(ProjectExportDi
  void ProjectExportDialog::_notification(int p_what) {
  	switch (p_what) {
  		case NOTIFICATION_VISIBILITY_CHANGED: {
@@ -3604,7 +3531,7 @@ index a7eec1900f6..c561250ef79 100644
  				EditorSettings::get_singleton()->set_project_metadata("dialog_bounds", "export", Rect2(get_position(), get_size()));
  				show_script_key->set_pressed(false);
  			}
-@@ -124,6 +158,8 @@ void ProjectExportDialog::_notification(int p_what) {
+@@ -124,6 +156,8 @@ void ProjectExportDialog::_notification(int p_what) {
  		case NOTIFICATION_THEME_CHANGED: {
  			_script_encryption_key_visibility_changed(show_script_key->is_pressed());
  			options_filter->set_right_icon(get_editor_theme_icon(SNAME("Search")));
@@ -3613,20 +3540,7 @@ index a7eec1900f6..c561250ef79 100644
  			duplicate_preset->set_button_icon(presets->get_editor_theme_icon(SNAME("Duplicate")));
  			delete_preset->set_button_icon(presets->get_editor_theme_icon(SNAME("Remove")));
  			patch_add_btn->set_button_icon(get_editor_theme_icon(SNAME("Add")));
-@@ -132,6 +168,12 @@ void ProjectExportDialog::_notification(int p_what) {
- 			export_error->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("error_color"), EditorStringName(Editor)));
- 			export_error2->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("error_color"), EditorStringName(Editor)));
- 			export_warning->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("warning_color"), EditorStringName(Editor)));
-+			if (restart_required_icon != nullptr) {
-+				restart_required_icon->set_texture(get_editor_theme_icon(SNAME("StatusWarning")));
-+			}
-+			if (restart_required_close != nullptr) {
-+				restart_required_close->set_button_icon(get_editor_theme_icon(SNAME("Close")));
-+			}
- 		} break;
- 
- 		case NOTIFICATION_TRANSLATION_CHANGED: {
-@@ -162,6 +204,13 @@ void ProjectExportDialog::shortcut_input(const Ref<InputEvent> &p_event) {
+@@ -162,6 +196,13 @@ void ProjectExportDialog::shortcut_input(const Ref<InputEvent> &p_event) {
  }
  
  void ProjectExportDialog::popup_export() {
@@ -3640,7 +3554,7 @@ index a7eec1900f6..c561250ef79 100644
  	add_preset->get_popup()->clear();
  	for (int i = 0; i < EditorExport::get_singleton()->get_export_platform_count(); i++) {
  		Ref<EditorExportPlatform> plat = EditorExport::get_singleton()->get_export_platform(i);
-@@ -213,6 +262,15 @@ void ProjectExportDialog::_add_preset(int p_platform) {
+@@ -213,6 +254,15 @@ void ProjectExportDialog::_add_preset(int p_platform) {
  		EditorExport::get_singleton()->set_runnable_preset(preset);
  	}
  	EditorExport::get_singleton()->add_export_preset(preset);
@@ -3656,44 +3570,9 @@ index a7eec1900f6..c561250ef79 100644
  	_update_presets();
  	_edit_preset(EditorExport::get_singleton()->get_export_preset_count() - 1);
  }
-@@ -227,7 +285,73 @@ void ProjectExportDialog::_update_current_preset() {
- 	_edit_preset(presets->get_current());
+@@ -228,6 +278,38 @@ void ProjectExportDialog::_update_current_preset() {
  }
  
-+void ProjectExportDialog::_restart_requested() {
-+	EditorExportPreset *preset = Object::cast_to<EditorExportPreset>(parameters->get_edited_object());
-+	if (preset == nullptr || restart_required_banner == nullptr) {
-+		return;
-+	}
-+	// Only show the banner when the editor's startup renderer feature set does not
-+	// already match what the preset asks for. Restarting for a no-op would be noise.
-+	const bool wants_shader_bake = bool(preset->get("shader_baker/enabled"));
-+	if (wants_shader_bake == RenderingDevice::is_shader_bake_target_webgpu()) {
-+		restart_required_banner->hide();
-+		return;
-+	}
-+	if (restart_required_label != nullptr) {
-+		restart_required_label->set_text(wants_shader_bake
-+						? TTRC("\"Shader Baker\" for HTML5 Fast will be applied to the editor after restarting.")
-+						: TTRC("Turning \"Shader Baker\" for HTML5 Fast off will be applied to the editor after restarting."));
-+	}
-+	restart_required_banner->show();
-+}
-+
-+void ProjectExportDialog::_close_restart_banner() {
-+	if (restart_required_banner != nullptr) {
-+		restart_required_banner->hide();
-+	}
-+}
-+
-+void ProjectExportDialog::_restart_editor_save() {
-+	// Persist the preset and the edited scenes before the editor restarts, like the
-+	// project settings "Save & Restart" flow does.
-+	EditorExport::get_singleton()->save_presets_now();
-+	EditorNode::get_singleton()->save_all_scenes();
-+	EditorNode::get_singleton()->restart_editor();
-+}
-+
  void ProjectExportDialog::_update_presets() {
 +#ifdef MODULE_GRIT_ENABLED
 +	// Without a toolchain a Fast preset cannot build anything, so the dialog shows
@@ -3730,7 +3609,7 @@ index a7eec1900f6..c561250ef79 100644
  	updating = true;
  
  	Ref<EditorExportPreset> current;
-@@ -256,7 +380,7 @@ void ProjectExportDialog::_update_presets() {
+@@ -256,7 +338,7 @@ void ProjectExportDialog::_update_presets() {
  	}
  
  	settings_vb->set_visible(current_idx != -1);
@@ -3739,7 +3618,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	if (current_idx != -1) {
  		presets->select(current_idx);
-@@ -267,6 +391,11 @@ void ProjectExportDialog::_update_presets() {
+@@ -267,6 +349,11 @@ void ProjectExportDialog::_update_presets() {
  
  void ProjectExportDialog::_update_export_all() {
  	bool can_export = EditorExport::get_singleton()->get_export_preset_count() > 0;
@@ -3751,17 +3630,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	for (int i = 0; i < EditorExport::get_singleton()->get_export_preset_count(); i++) {
  		Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_export_preset(i);
-@@ -288,6 +417,9 @@ void ProjectExportDialog::_update_export_all() {
- }
- 
- void ProjectExportDialog::_edit_preset(int p_index) {
-+	if (restart_required_banner != nullptr) {
-+		restart_required_banner->hide();
-+	}
- 	if (p_index < 0 || p_index >= presets->get_item_count()) {
- 		parameters->edit(nullptr);
- 		presets->deselect_all();
-@@ -452,6 +584,14 @@ void ProjectExportDialog::_edit_preset(int p_index) {
+@@ -452,6 +539,14 @@ void ProjectExportDialog::_edit_preset(int p_index) {
  
  	bool enc_pck_mode = current->get_enc_pck();
  	enc_pck->set_pressed(enc_pck_mode);
@@ -3776,7 +3645,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	uint64_t seed = current->get_seed();
  	if (!updating_seed) {
-@@ -463,6 +603,7 @@ void ProjectExportDialog::_edit_preset(int p_index) {
+@@ -463,6 +558,7 @@ void ProjectExportDialog::_edit_preset(int p_index) {
  	enc_ex_filters->set_editable(enc_pck_mode);
  	script_key->set_editable(enc_pck_mode);
  	show_script_key->set_disabled(!enc_pck_mode);
@@ -3784,7 +3653,7 @@ index a7eec1900f6..c561250ef79 100644
  	seed_input->set_editable(enc_pck_mode);
  
  	bool enc_directory_mode = current->get_enc_directory();
-@@ -709,6 +850,12 @@ void ProjectExportDialog::_enc_pck_changed(bool p_pressed) {
+@@ -709,6 +805,12 @@ void ProjectExportDialog::_enc_pck_changed(bool p_pressed) {
  	ERR_FAIL_COND(current.is_null());
  
  	current->set_enc_pck(p_pressed);
@@ -3797,7 +3666,7 @@ index a7eec1900f6..c561250ef79 100644
  	enc_directory->set_disabled(!p_pressed);
  	enc_in_filters->set_editable(p_pressed);
  	enc_ex_filters->set_editable(p_pressed);
-@@ -764,6 +911,27 @@ void ProjectExportDialog::_script_encryption_key_changed(const String &p_key) {
+@@ -764,6 +866,27 @@ void ProjectExportDialog::_script_encryption_key_changed(const String &p_key) {
  	updating_script_key = false;
  }
  
@@ -3825,7 +3694,7 @@ index a7eec1900f6..c561250ef79 100644
  void ProjectExportDialog::_script_encryption_key_visibility_changed(bool p_visible) {
  	show_script_key->set_button_icon(get_editor_theme_icon(p_visible ? SNAME("GuiVisibilityVisible") : SNAME("GuiVisibilityHidden")));
  	show_script_key->set_tooltip_text(p_visible ? TTRC("Hide encryption key") : TTRC("Show encryption key"));
-@@ -865,6 +1033,8 @@ void ProjectExportDialog::_delete_preset() {
+@@ -865,6 +988,8 @@ void ProjectExportDialog::_delete_preset() {
  
  void ProjectExportDialog::_delete_preset_confirm() {
  	int idx = presets->get_current();
@@ -3834,7 +3703,7 @@ index a7eec1900f6..c561250ef79 100644
  	EditorExport::get_singleton()->remove_export_preset(idx);
  	_edit_preset(idx > 0 || presets->get_item_count() == 1 ? idx - 1 : 0);
  	_update_presets();
-@@ -1480,10 +1650,6 @@ void ProjectExportDialog::_export_pck_zip_selected(const String &p_path) {
+@@ -1480,10 +1605,6 @@ void ProjectExportDialog::_export_pck_zip_selected(const String &p_path) {
  	}
  }
  
@@ -3845,7 +3714,7 @@ index a7eec1900f6..c561250ef79 100644
  
  void ProjectExportDialog::_export_project() {
  	Ref<EditorExportPreset> current = get_current_preset();
-@@ -1515,6 +1681,27 @@ void ProjectExportDialog::_export_project() {
+@@ -1515,6 +1636,27 @@ void ProjectExportDialog::_export_project() {
  	}
  	export_project->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
  	export_project->popup_file_dialog();
@@ -3873,7 +3742,7 @@ index a7eec1900f6..c561250ef79 100644
  }
  
  void ProjectExportDialog::_export_project_to_path(const String &p_path) {
-@@ -1534,10 +1721,40 @@ void ProjectExportDialog::_export_project_to_path(const String &p_path) {
+@@ -1534,10 +1676,40 @@ void ProjectExportDialog::_export_project_to_path(const String &p_path) {
  	current->update_value_overrides();
  	Dictionary fd_option = export_project->get_selected_options();
  	bool export_debug = fd_option.get(TTRC("Export With Debug"), true);
@@ -3915,7 +3784,7 @@ index a7eec1900f6..c561250ef79 100644
  	result_dialog_log->clear();
  	if (err != ERR_SKIP) {
  		if (platform->fill_log_messages(result_dialog_log, err)) {
-@@ -1564,6 +1781,9 @@ void ProjectExportDialog::_export_all(bool p_debug) {
+@@ -1564,6 +1736,9 @@ void ProjectExportDialog::_export_all(bool p_debug) {
  	bool show_dialog = false;
  
  	{ // Scope for the editor progress, we must free it before showing the dialog at the end.
@@ -3925,7 +3794,7 @@ index a7eec1900f6..c561250ef79 100644
  		String export_target = p_debug ? TTR("Debug") : TTR("Release");
  		EditorProgress ep("exportall", TTR("Exporting All") + " " + export_target, EditorExport::get_singleton()->get_export_preset_count(), true);
  
-@@ -1585,6 +1805,12 @@ void ProjectExportDialog::_export_all(bool p_debug) {
+@@ -1585,6 +1760,12 @@ void ProjectExportDialog::_export_all(bool p_debug) {
  
  			platform->clear_messages();
  			preset->update_value_overrides();
@@ -3938,7 +3807,7 @@ index a7eec1900f6..c561250ef79 100644
  			Error err = platform->export_project(preset, p_debug, preset->get_export_path(), 0);
  			if (err == ERR_SKIP) {
  				exporting = false;
-@@ -1630,6 +1856,7 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -1630,6 +1811,7 @@ ProjectExportDialog::ProjectExportDialog() {
  	preset_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
  	preset_vb->set_stretch_ratio(0.35);
  	main_split->add_child(preset_vb);
@@ -3946,7 +3815,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	Label *l = memnew(Label(TTRC("Presets")));
  	l->set_theme_type_variation("HeaderSmall");
-@@ -1663,6 +1890,11 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -1663,6 +1845,11 @@ ProjectExportDialog::ProjectExportDialog() {
  	delete_preset->set_flat(true);
  	preset_hb->add_child(delete_preset);
  	delete_preset->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_delete_preset));
@@ -3958,44 +3827,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	// Preset settings.
  
-@@ -1747,7 +1979,36 @@ ProjectExportDialog::ProjectExportDialog() {
- 	parameters->register_text_enter(options_filter);
- 	parameters->set_use_filter(true);
- 	parameters_vb->add_child(parameters);
-+
-+	restart_required_banner = memnew(PanelContainer);
-+	restart_required_banner->hide();
-+	parameters_vb->add_child(restart_required_banner);
-+
-+	HBoxContainer *restart_hb = memnew(HBoxContainer);
-+	restart_required_banner->add_child(restart_hb);
-+
-+	restart_required_icon = memnew(TextureRect);
-+	restart_required_icon->set_v_size_flags(Control::SIZE_SHRINK_CENTER);
-+	restart_hb->add_child(restart_required_icon);
-+
-+	restart_required_label = memnew(Label);
-+	restart_required_label->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
-+	restart_required_label->set_text(TTRC("Changed settings will be applied to the editor after restarting."));
-+	restart_hb->add_child(restart_required_label);
-+	restart_hb->add_spacer();
-+
-+	Button *restart_save_button = memnew(Button);
-+	restart_save_button->set_text(TTRC("Save & Restart"));
-+	restart_save_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_restart_editor_save));
-+	restart_hb->add_child(restart_save_button);
-+
-+	restart_required_close = memnew(Button);
-+	restart_required_close->set_flat(true);
-+	restart_required_close->set_accessibility_name(TTRC("Close"));
-+	restart_required_close->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_close_restart_banner));
-+	restart_hb->add_child(restart_required_close);
- 	parameters->connect("property_edited", callable_mp(this, &ProjectExportDialog::_update_parameters));
-+	parameters->connect("restart_requested", callable_mp(this, &ProjectExportDialog::_restart_requested));
- 	EditorExport::get_singleton()->connect("export_presets_updated", callable_mp(this, &ProjectExportDialog::_force_update_current_preset_parameters));
- 
- 	// Resources export parameters.
-@@ -1976,9 +2237,14 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -1976,9 +2163,14 @@ ProjectExportDialog::ProjectExportDialog() {
  	show_script_key->set_toggle_mode(true);
  	show_script_key->connect(SceneStringName(toggled), callable_mp(this, &ProjectExportDialog::_script_encryption_key_visibility_changed));
  
@@ -4010,7 +3842,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	script_key_error = memnew(Label);
  	script_key_error->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
-@@ -2034,7 +2300,12 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -2034,7 +2226,12 @@ ProjectExportDialog::ProjectExportDialog() {
  	empty_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
  	empty_label->set_v_size_flags(Control::SIZE_EXPAND_FILL);
  	empty_label->hide();
@@ -4024,7 +3856,7 @@ index a7eec1900f6..c561250ef79 100644
  
  	// Deletion dialog.
  
-@@ -2050,6 +2321,15 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -2050,6 +2247,15 @@ ProjectExportDialog::ProjectExportDialog() {
  	get_ok_button()->set_tooltip_text(TTRC("Export the project resources as a PCK or ZIP package. This is not a playable build, only the project data without a Godot executable."));
  	get_ok_button()->set_disabled(true);
  
@@ -4040,7 +3872,7 @@ index a7eec1900f6..c561250ef79 100644
  	export_button = add_button(TTRC("Export Project..."), !DisplayServer::get_singleton()->get_swap_cancel_ok(), "export");
  	export_button->set_tooltip_text(TTRC("Export the project as a playable build (Godot executable and project data) for the selected preset."));
  	export_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_export_project));
-@@ -2114,11 +2394,6 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -2114,11 +2320,6 @@ ProjectExportDialog::ProjectExportDialog() {
  	main_vb->add_child(result_dialog);
  	result_dialog->hide();
  
@@ -4052,7 +3884,7 @@ index a7eec1900f6..c561250ef79 100644
  
  #ifndef ANDROID_ENABLED
  	// Android SDK errors bottom section.
-@@ -2145,6 +2420,9 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -2145,6 +2346,9 @@ ProjectExportDialog::ProjectExportDialog() {
  	export_project->connect("file_selected", callable_mp(this, &ProjectExportDialog::_export_project_to_path));
  
  	export_project->add_option(TTRC("Export With Debug"), Vector<String>(), EditorSettings::get_singleton()->get_project_metadata("export_options", "export_debug", true));
@@ -4062,7 +3894,7 @@ index a7eec1900f6..c561250ef79 100644
  	export_pck_zip->add_option(TTRC("Export With Debug"), Vector<String>(), EditorSettings::get_singleton()->get_project_metadata("export_options", "export_debug", true));
  	export_pck_zip->add_option(TTRC("Export As Patch"), Vector<String>(), EditorSettings::get_singleton()->get_project_metadata("export_options", "export_as_patch", true));
  
-@@ -2160,3 +2438,48 @@ ProjectExportDialog::ProjectExportDialog() {
+@@ -2160,3 +2364,48 @@ ProjectExportDialog::ProjectExportDialog() {
  		}
  	}
  }
@@ -4112,7 +3944,7 @@ index a7eec1900f6..c561250ef79 100644
 +}
 +#endif
 diff --git a/editor/export/project_export.h b/editor/export/project_export.h
-index 2a54b755d4f..a2f9a04ab83 100644
+index 2a54b755d4f..21ed1fa4fe7 100644
 --- a/editor/export/project_export.h
 +++ b/editor/export/project_export.h
 @@ -31,6 +31,7 @@
@@ -4123,7 +3955,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  #include "editor/export/editor_export_preset.h"
  #include "scene/gui/dialogs.h"
  
-@@ -43,10 +44,14 @@ class EditorInspector;
+@@ -43,6 +44,8 @@ class EditorInspector;
  class EditorPropertyPath;
  class ItemList;
  class LinkButton;
@@ -4132,13 +3964,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  class MenuButton;
  class OptionButton;
  class PopupMenu;
- class ProjectExportDialog;
-+class PanelContainer;
-+class TextureRect;
- class RichTextLabel;
- class SpinBox;
- class TabContainer;
-@@ -115,6 +120,7 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -115,6 +118,7 @@ class ProjectExportDialog : public ConfirmationDialog {
  	RBSet<String> feature_set;
  
  	CheckButton *patch_delta_encoding = nullptr;
@@ -4146,7 +3972,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  	SpinBox *patch_delta_zstd_level = nullptr;
  	SpinBox *patch_delta_min_reduction = nullptr;
  	LineEdit *patch_delta_include_filter = nullptr;
-@@ -130,6 +136,7 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -130,6 +134,7 @@ class ProjectExportDialog : public ConfirmationDialog {
  
  	LineEdit *script_key = nullptr;
  	Button *show_script_key = nullptr;
@@ -4154,25 +3980,15 @@ index 2a54b755d4f..a2f9a04ab83 100644
  	Label *script_key_error = nullptr;
  
  	ProjectExportTextureFormatError *export_texture_format_error = nullptr;
-@@ -138,6 +145,17 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -138,6 +143,7 @@ class ProjectExportDialog : public ConfirmationDialog {
  	Label *export_warning = nullptr;
  	HBoxContainer *export_templates_error = nullptr;
  
-+	// "Save & Restart" banner for export options marked
-+	// PROPERTY_USAGE_RESTART_IF_CHANGED (the HTML5 Fast Shader Baker needs the editor
-+	// to re-create its renderer with the WebGPU feature set).
-+	PanelContainer *restart_required_banner = nullptr;
-+	Label *restart_required_label = nullptr;
-+	TextureRect *restart_required_icon = nullptr;
-+	Button *restart_required_close = nullptr;
-+	void _restart_requested();
-+	void _close_restart_banner();
-+	void _restart_editor_save();
 +
  #ifndef ANDROID_ENABLED
  	HBoxContainer *android_sdk_error_container = nullptr;
  	LinkButton *setup_android_java_sdk = nullptr;
-@@ -164,7 +182,15 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -164,7 +170,15 @@ class ProjectExportDialog : public ConfirmationDialog {
  
  	void _force_update_current_preset_parameters();
  	void _update_current_preset();
@@ -4188,7 +4004,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  
  	void _export_type_changed(int p_which);
  	void _filter_changed(const String &p_filter);
-@@ -205,7 +231,6 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -205,7 +219,6 @@ class ProjectExportDialog : public ConfirmationDialog {
  
  	OptionButton *script_mode = nullptr;
  
@@ -4196,7 +4012,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  
  	void _export_pck_zip();
  	void _export_pck_zip_selected(const String &p_path);
-@@ -215,6 +240,7 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -215,6 +228,7 @@ class ProjectExportDialog : public ConfirmationDialog {
  	void _export_all_dialog();
  	void _export_all_dialog_action(const String &p_str);
  	void _export_all(bool p_debug);
@@ -4204,7 +4020,7 @@ index 2a54b755d4f..a2f9a04ab83 100644
  
  	void _update_feature_list();
  	void _custom_features_changed(const String &p_text);
-@@ -227,6 +253,7 @@ class ProjectExportDialog : public ConfirmationDialog {
+@@ -227,6 +241,7 @@ class ProjectExportDialog : public ConfirmationDialog {
  	void _enc_filters_changed(const String &p_text);
  	void _seed_input_changed(const String &p_text);
  	void _script_encryption_key_changed(const String &p_key);
@@ -4212,378 +4028,6 @@ index 2a54b755d4f..a2f9a04ab83 100644
  	void _script_encryption_key_visibility_changed(bool p_visible);
  	bool _validate_script_encryption_key(const String &p_key);
  
-diff --git a/editor/export/shader_baker/shader_baker_export_plugin.cpp b/editor/export/shader_baker/shader_baker_export_plugin.cpp
-index 0f51b22c176..95ecd214792 100644
---- a/editor/export/shader_baker/shader_baker_export_plugin.cpp
-+++ b/editor/export/shader_baker/shader_baker_export_plugin.cpp
-@@ -40,8 +40,14 @@
- #include "scene/3d/sprite_3d.h"
- #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
- #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
-+#include "servers/rendering/rendering_device.h"
- #include "servers/rendering/rendering_shader_container.h"
- 
-+#include "core/io/file_access.h"
-+#include "core/io/json.h"
-+#include "core/os/os.h"
-+#include "drivers/webgpu/wgsl_cache_blob.h"
-+
- // Ensure that AlphaCut is the same between the two classes so we can share the code to detect transparency.
- static_assert(ENUM_MEMBERS_EQUAL(SpriteBase3D::ALPHA_CUT_DISABLED, Label3D::ALPHA_CUT_DISABLED));
- static_assert(ENUM_MEMBERS_EQUAL(SpriteBase3D::ALPHA_CUT_DISCARD, Label3D::ALPHA_CUT_DISCARD));
-@@ -59,8 +65,14 @@ bool ShaderBakerExportPlugin::_is_active(const Vector<String> &p_features) const
- }
- 
- bool ShaderBakerExportPlugin::_initialize_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
--	shader_container_driver = p_preset->get_project_setting("rendering/rendering_device/driver");
-+	shader_container_driver = p_platform->get_shader_baker_driver(p_preset);
- 	ERR_FAIL_COND_V_MSG(shader_container_driver.is_empty(), false, "Invalid `rendering/rendering_device/driver` setting, disabling shader baking.");
-+	if (RenderingDevice::is_shader_bake_target_webgpu() && shader_container_driver != "webgpu") {
-+		// The editor is emulating the WebGPU feature set because an HTML5 Fast preset
-+		// asked for a shader bake; a native bake produced in this process would use
-+		// the wrong feature set, so refuse instead of shipping a broken cache.
-+		ERR_FAIL_V_MSG(false, vformat("Shader Baker is running in the WebGPU feature-set emulation enabled by an HTML5 Fast preset's \"Shader Baker\" option, so the \"%s\" bake cannot be produced correctly. Disable \"Shader Baker\" on the web preset and restart the editor, or export this preset from an editor where the web bake is off.", shader_container_driver));
-+	}
- 
- 	for (Ref<ShaderBakerExportPluginPlatform> platform : platforms) {
- 		if (platform->matches_driver(shader_container_driver)) {
-@@ -110,6 +122,17 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
- 	tasks_processed = 0;
- 	tasks_total = 0;
- 	tasks_cancelled = false;
-+	{
-+		MutexLock lock(requirements_mutex);
-+		shader_requirements = ShaderRequirements();
-+	}
-+
-+	// Stage the SPIR-V of every baked variant so the WGSL translation can be done
-+	// once, on the host, instead of on the wasm main thread (see _bake_wgsl_cache).
-+	_cleanup_wgsl_bake();
-+	wgsl_bake_root = get_export_base_path().path_join("wgsl_bake");
-+	DirAccess::make_dir_recursive_absolute(wgsl_bake_root.path_join("normal"));
-+	DirAccess::make_dir_recursive_absolute(wgsl_bake_root.path_join("force_depth"));
- 
- 	StringBuilder to_hash;
- 	to_hash.append("[GodotVersionNumber]");
-@@ -238,6 +261,32 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
- 		}
- 	}
- 
-+	if (!tasks_cancelled) {
-+		ShaderRequirements requirements;
-+		{
-+			MutexLock lock(requirements_mutex);
-+			requirements = shader_requirements;
-+		}
-+		const String manifest = vformat("[requirements]\ntextures_per_stage=%d\nsamplers_per_stage=%d\nstorage_buffers_per_stage=%d\nstorage_textures_per_stage=%d\nuniform_buffers_per_stage=%d\n",
-+				(int)requirements.textures_per_stage,
-+				(int)requirements.samplers_per_stage,
-+				(int)requirements.storage_buffers_per_stage,
-+				(int)requirements.storage_textures_per_stage,
-+				(int)requirements.uniform_buffers_per_stage);
-+		const PackedByteArray manifest_bytes = manifest.to_utf8_buffer();
-+		add_file(shader_cache_user_dir.path_join("requirements.cfg"), manifest_bytes, false);
-+		Ref<FileAccess> manifest_export_file = FileAccess::open(shader_cache_export_path.path_join("requirements.cfg"), FileAccess::WRITE);
-+		if (manifest_export_file.is_valid()) {
-+			manifest_export_file->store_buffer(manifest_bytes);
-+		}
-+		print_line(vformat("Shader baker: project per-stage requirements: textures=%d samplers=%d storage_buffers=%d storage_textures=%d uniform_buffers=%d",
-+				(int)requirements.textures_per_stage,
-+				(int)requirements.samplers_per_stage,
-+				(int)requirements.storage_buffers_per_stage,
-+				(int)requirements.storage_textures_per_stage,
-+				(int)requirements.uniform_buffers_per_stage));
-+	}
-+
- 	if (!tasks_cancelled) {
- 		String file_cache_path = shader_cache_export_path.path_join("file_cache");
- 		Ref<FileAccess> cache_list_access = FileAccess::open(file_cache_path, FileAccess::READ_WRITE);
-@@ -267,6 +316,9 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
- 		}
- 	}
- 
-+	// WebGPU bakes WGSL into the shader container itself (see
-+	// drivers/webgpu/rendering_shader_container_webgpu.cpp), so no separate table.
-+
- 	shader_paths_processed.clear();
- 	shader_work_results.clear();
- 	shader_group_items.clear();
-@@ -274,6 +326,186 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
- 	_cleanup_container_format();
- }
- 
-+// Locates the host Tint CLI used to pre-translate shaders. It is built next to
-+// the editor by the web toolchain (drivers/webgpu/tint_cli/build.sh).
-+static String _find_tint_convert_cli() {
-+	String from_env = OS::get_singleton()->get_environment("WGPU_TINT_CLI");
-+	if (!from_env.is_empty() && FileAccess::exists(from_env)) {
-+		return from_env;
-+	}
-+
-+	// bin/tint_convert_cli next to the binary, then walk up (covers both
-+	// bin/godot.macos.editor.* and out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot).
-+	String dir = OS::get_singleton()->get_executable_path().get_base_dir();
-+	for (int i = 0; i < 6 && !dir.is_empty() && dir != "/"; i++) {
-+		for (const String &candidate : { dir.path_join("tint_convert_cli"), dir.path_join("bin").path_join("tint_convert_cli") }) {
-+			if (FileAccess::exists(candidate)) {
-+				return candidate;
-+			}
-+		}
-+		dir = dir.get_base_dir();
-+	}
-+	return String();
-+}
-+
-+// File names store the 64-bit hash in decimal; String::to_int() is signed and
-+// would wrap for hashes with the top bit set.
-+static uint64_t _parse_uint64(const String &p_text) {
-+	uint64_t value = 0;
-+	for (int i = 0; i < p_text.length(); i++) {
-+		const char32_t c = p_text[i];
-+		if (c < '0' || c > '9') {
-+			break;
-+		}
-+		value = value * 10 + (uint64_t)(c - '0');
-+	}
-+	return value;
-+}
-+
-+void ShaderBakerExportPlugin::_bake_wgsl_cache() {
-+	if (wgsl_spv_files.is_empty() && wgsl_spv_files_force_depth.is_empty()) {
-+		_cleanup_wgsl_bake();
-+		return;
-+	}
-+
-+	const String tint_cli = _find_tint_convert_cli();
-+	if (tint_cli.is_empty()) {
-+		WARN_PRINT("Shader baker: bin/tint_convert_cli not found; shaders will be translated to WGSL at runtime instead of being baked.");
-+		_cleanup_wgsl_bake();
-+		return;
-+	}
-+
-+	HashMap<uint64_t, String> baked;
-+	uint32_t failed_translations = 0;
-+	const uint32_t force_depth_entries = wgsl_spv_files_force_depth.size();
-+	const uint32_t total_entries = wgsl_spv_files.size() + force_depth_entries;
-+
-+	for (int pass = 0; pass < 2; pass++) {
-+		const bool force_depth = pass == 1;
-+		const HashMap<uint64_t, String> &files = force_depth ? wgsl_spv_files_force_depth : wgsl_spv_files;
-+		if (files.is_empty()) {
-+			continue;
-+		}
-+
-+		// The CLI mirrors the driver's depth-image typing only when asked to.
-+		if (force_depth) {
-+			OS::get_singleton()->set_environment("TINT_FORCE_DEPTH", "1");
-+		} else {
-+			OS::get_singleton()->unset_environment("TINT_FORCE_DEPTH");
-+		}
-+
-+		LocalVector<Pair<uint64_t, String>> items;
-+		for (const KeyValue<uint64_t, String> &E : files) {
-+			items.push_back({ E.key, E.value });
-+		}
-+
-+		constexpr uint32_t BATCH_SIZE = 256;
-+		for (uint32_t start = 0; start < items.size(); start += BATCH_SIZE) {
-+			List<String> args;
-+			args.push_back("--batch");
-+			HashMap<String, uint64_t> path_to_hash;
-+			for (uint32_t i = start; i < items.size() && i < start + BATCH_SIZE; i++) {
-+				args.push_back(items[i].second);
-+				path_to_hash[items[i].second] = items[i].first;
-+			}
-+
-+			String pipe;
-+			int exit_code = -1;
-+			const Error err = OS::get_singleton()->execute(tint_cli, args, &pipe, &exit_code, false);
-+			if (err != OK || exit_code != 0) {
-+				WARN_PRINT(vformat("Shader baker: tint_convert_cli failed (exit %d), skipping %d stages.", exit_code, (int)path_to_hash.size()));
-+				continue;
-+			}
-+
-+			const Variant parsed = JSON::parse_string(pipe);
-+			if (parsed.get_type() != Variant::DICTIONARY) {
-+				WARN_PRINT("Shader baker: could not parse the tint_convert_cli batch output; skipping this batch.");
-+				continue;
-+			}
-+
-+			const Dictionary results = parsed;
-+			for (const KeyValue<String, uint64_t> &E : path_to_hash) {
-+				const Variant *result = results.getptr(E.key);
-+				if (result == nullptr) {
-+					continue;
-+				}
-+				if (result->get_type() == Variant::STRING) {
-+					baked[E.value] = String(*result);
-+				} else if (result->get_type() == Variant::DICTIONARY) {
-+					failed_translations++;
-+				}
-+			}
-+		}
-+	}
-+
-+	OS::get_singleton()->unset_environment("TINT_FORCE_DEPTH");
-+
-+	// The export cache only re-customizes changed resources, so a run may only see
-+	// a subset of the shaders. Keep every translated stage on disk (next to the
-+	// mirrored shader cache files) and pack the union, like the `file_cache` list
-+	// the cache files themselves use.
-+	const String wgsl_store_dir = shader_cache_export_path.path_join("wgsl");
-+	DirAccess::make_dir_recursive_absolute(wgsl_store_dir);
-+	for (const KeyValue<uint64_t, String> &E : baked) {
-+		Ref<FileAccess> wgsl_file = FileAccess::open(wgsl_store_dir.path_join(String::num_uint64(E.key) + ".wgsl"), FileAccess::WRITE);
-+		if (wgsl_file.is_valid()) {
-+			wgsl_file->store_buffer((const uint8_t *)E.value.utf8().get_data(), E.value.utf8().length());
-+		}
-+	}
-+
-+	// Merge everything translated so far (union of this and previous exports).
-+	{
-+		Ref<DirAccess> store = DirAccess::open(wgsl_store_dir);
-+		if (store.is_valid()) {
-+			for (const String &file_name : store->get_files()) {
-+				if (!file_name.ends_with(".wgsl")) {
-+					continue;
-+				}
-+				const uint64_t hash = _parse_uint64(file_name.trim_suffix(".wgsl"));
-+				if (baked.has(hash)) {
-+					continue;
-+				}
-+				Ref<FileAccess> f = FileAccess::open(wgsl_store_dir.path_join(file_name), FileAccess::READ);
-+				if (f.is_valid() && f->get_length() > 0) {
-+					Vector<uint8_t> text;
-+					text.resize((int64_t)f->get_length());
-+					f->get_buffer(text.ptrw(), text.size());
-+					baked[hash] = String::utf8((const char *)text.ptr(), text.size());
-+				}
-+			}
-+		}
-+	}
-+
-+	if (baked.is_empty()) {
-+		WARN_PRINT("Shader baker: no WGSL could be baked; the runtime will translate shaders at startup.");
-+	} else {
-+		const Vector<uint8_t> blob = WgslCacheBlob::encode(baked);
-+		add_file(WgslCacheBlob::PATH, blob, false);
-+		print_verbose(vformat("Shader baker: baked WGSL for %d shader stages (%d KiB, %d untranslatable).", (int)baked.size(), (int)(blob.size() / 1024), (int)failed_translations));
-+	}
-+
-+	_cleanup_wgsl_bake();
-+}
-+
-+void ShaderBakerExportPlugin::_cleanup_wgsl_bake() {
-+	// Remove the staged SPIR-V and forget the maps.
-+	for (const KeyValue<uint64_t, String> &E : wgsl_spv_files) {
-+		DirAccess::remove_absolute(E.value);
-+	}
-+	for (const KeyValue<uint64_t, String> &E : wgsl_spv_files_force_depth) {
-+		DirAccess::remove_absolute(E.value);
-+	}
-+	wgsl_spv_files.clear();
-+	wgsl_spv_files_force_depth.clear();
-+
-+	if (!wgsl_bake_root.is_empty()) {
-+		DirAccess::remove_absolute(wgsl_bake_root.path_join("normal"));
-+		DirAccess::remove_absolute(wgsl_bake_root.path_join("force_depth"));
-+		DirAccess::remove_absolute(wgsl_bake_root);
-+		wgsl_bake_root = String();
-+	}
-+}
-+
- Ref<Resource> ShaderBakerExportPlugin::_customize_resource(const Ref<Resource> &p_resource, const String &p_path) {
- 	RendererRD::MaterialStorage *singleton = RendererRD::MaterialStorage::get_singleton();
- 	DEV_ASSERT(singleton != nullptr);
-@@ -425,10 +657,32 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID
- void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
- 	if (!tasks_cancelled) {
- 		// Only process the item if the tasks haven't been cancelled by the user yet.
--		Vector<RD::ShaderStageSPIRVData> spirv_data = ShaderRD::compile_stages(p_work_item.stage_sources, p_work_item.dynamic_buffers);
-+		// Compile with the *target* container format: the running editor's driver would
-+		// otherwise decide the GLSL/SPIR-V version (e.g. Metal's 1.6) instead of the baked
-+		// driver's (WebGPU needs the engine's 1.3 flavour).
-+		Vector<RD::ShaderStageSPIRVData> spirv_data = ShaderRD::compile_stages(p_work_item.stage_sources, p_work_item.dynamic_buffers, shader_container_format);
- 		if (unlikely(spirv_data.is_empty())) {
- 			ERR_PRINT("Unable to retrieve SPIR-V data for shader.");
- 		} else {
-+			// Stage the SPIR-V for the baked WGSL table. The runtime hashes exactly
-+			// these bytes, so the editor-side translation can be reused verbatim.
-+			if (!wgsl_bake_root.is_empty()) {
-+				const bool force_depth = p_work_item.shader_name.begins_with("CopyDepthToFbShaderRD");
-+				for (const RD::ShaderStageSPIRVData &stage : spirv_data) {
-+					if (stage.spirv.is_empty()) {
-+						continue;
-+					}
-+					const uint64_t hash = WgslCacheBlob::hash_spirv(stage.spirv.ptr(), (int)stage.spirv.size(), force_depth);
-+					const String path = wgsl_bake_root.path_join(force_depth ? "force_depth" : "normal").path_join(String::num_uint64(hash) + ".spv");
-+					Ref<FileAccess> spv_file = FileAccess::open(path, FileAccess::WRITE);
-+					if (spv_file.is_valid()) {
-+						spv_file->store_buffer(stage.spirv);
-+						MutexLock lock(shader_work_results_mutex);
-+						(force_depth ? wgsl_spv_files_force_depth : wgsl_spv_files)[hash] = path;
-+					}
-+				}
-+			}
-+
- 			Ref<RenderingShaderContainer> shader_container = shader_container_format->create_container();
- 
- 			// Compile shader binary from SPIR-V.
-@@ -436,6 +690,15 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
- 			if (unlikely(!code_compiled)) {
- 				ERR_PRINT("Failed to compile code to native for SPIR-V.");
- 			} else {
-+				const RenderingShaderContainer::PerStageRequirements variant_requirements = shader_container->get_per_stage_requirements();
-+				{
-+					MutexLock lock(requirements_mutex);
-+					shader_requirements.textures_per_stage = MAX(shader_requirements.textures_per_stage, variant_requirements.textures_per_stage);
-+					shader_requirements.samplers_per_stage = MAX(shader_requirements.samplers_per_stage, variant_requirements.samplers_per_stage);
-+					shader_requirements.storage_buffers_per_stage = MAX(shader_requirements.storage_buffers_per_stage, variant_requirements.storage_buffers_per_stage);
-+					shader_requirements.storage_textures_per_stage = MAX(shader_requirements.storage_textures_per_stage, variant_requirements.storage_textures_per_stage);
-+					shader_requirements.uniform_buffers_per_stage = MAX(shader_requirements.uniform_buffers_per_stage, variant_requirements.uniform_buffers_per_stage);
-+				}
- 				PackedByteArray shader_bytes = shader_container->to_bytes();
- 				{
- 					MutexLock lock(shader_work_results_mutex);
-diff --git a/editor/export/shader_baker/shader_baker_export_plugin.h b/editor/export/shader_baker/shader_baker_export_plugin.h
-index a6637566992..ea53ad54712 100644
---- a/editor/export/shader_baker/shader_baker_export_plugin.h
-+++ b/editor/export/shader_baker/shader_baker_export_plugin.h
-@@ -80,8 +80,25 @@ protected:
- 	LocalVector<ShaderGroupItem> shader_group_items;
- 	RenderingShaderContainerFormat *shader_container_format = nullptr;
- 	String shader_container_driver;
-+	// SPIR-V staged for the export-baked WGSL table (hash -> temp .spv path).
-+	HashMap<uint64_t, String> wgsl_spv_files;
-+	HashMap<uint64_t, String> wgsl_spv_files_force_depth;
-+	String wgsl_bake_root;
- 	Vector<Ref<ShaderBakerExportPluginPlatform>> platforms;
- 	uint64_t customization_configuration_hash = 0;
-+	// Per-stage maxima collected from every baked shader variant, written into
-+	// the project's PCK as a requirements manifest so renderer selection can
-+	// compare the project's real shader needs with the device limits.
-+	struct ShaderRequirements {
-+		uint32_t textures_per_stage = 0;
-+		uint32_t samplers_per_stage = 0;
-+		uint32_t storage_buffers_per_stage = 0;
-+		uint32_t storage_textures_per_stage = 0;
-+		uint32_t uniform_buffers_per_stage = 0;
-+	};
-+	Mutex requirements_mutex;
-+	ShaderRequirements shader_requirements;
-+
- 	uint32_t tasks_processed = 0;
- 	uint32_t tasks_total = 0;
- 	std::atomic<bool> tasks_cancelled;
-@@ -101,6 +118,8 @@ protected:
- 	virtual uint64_t _get_customization_configuration_hash() const override;
- 	virtual void _customize_shader_version(ShaderRD *p_shader, RID p_version);
- 	void _process_work_item(WorkItem p_work_item);
-+	void _bake_wgsl_cache();
-+	void _cleanup_wgsl_bake();
- 
- public:
- 	ShaderBakerExportPlugin();
 diff --git a/editor/icons/DefaultProjectIcon.svg b/editor/icons/DefaultProjectIcon.svg
 index c6bbb7d820d..51933b504da 100644
 --- a/editor/icons/DefaultProjectIcon.svg
@@ -4764,111 +4208,6 @@ index 9c53f25b117..39e1f746926 100644
  	void _class_list_item_selected();
  	void _class_list_item_edited();
  	void _class_list_item_collapsed(Object *p_item);
-diff --git a/editor/shader/shader_baker/SCsub b/editor/shader/shader_baker/SCsub
-index 764b73760c4..03cc6ad740e 100644
---- a/editor/shader/shader_baker/SCsub
-+++ b/editor/shader/shader_baker/SCsub
-@@ -11,3 +11,6 @@ if env["d3d12"]:
- 
- if env["metal"]:
-     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_metal.cpp")
-+
-+# Every editor can bake WebGPU shaders for the web (drivers/webgpu builds the SPIR-V to WGSL part).
-+env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_webgpu.cpp")
-diff --git a/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.cpp b/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.cpp
-new file mode 100644
-index 00000000000..d57dc5047c4
---- /dev/null
-+++ b/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.cpp
-@@ -0,0 +1,41 @@
-+/**************************************************************************/
-+/*  shader_baker_export_plugin_platform_webgpu.cpp                        */
-+/**************************************************************************/
-+/*                         This file is part of:                          */
-+/*                             GODOT ENGINE                               */
-+/*                        https://godotengine.org                         */
-+/**************************************************************************/
-+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
-+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
-+/*                                                                        */
-+/* Permission is hereby granted, free of charge, to any person obtaining  */
-+/* a copy of this software and associated documentation files (the        */
-+/* "Software"), to deal in the Software without restriction, including    */
-+/* without limitation the rights to use, copy, modify, merge, publish,    */
-+/* distribute, sublicense, and/or sell copies of the Software, and to     */
-+/* permit persons to whom the Software is furnished to do so, subject to  */
-+/* the following conditions:                                              */
-+/*                                                                        */
-+/* The above copyright notice and this permission notice shall be         */
-+/* included in all copies or substantial portions of the Software.        */
-+/*                                                                        */
-+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
-+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
-+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
-+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
-+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
-+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
-+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
-+/**************************************************************************/
-+
-+#include "shader_baker_export_plugin_platform_webgpu.h"
-+
-+#include "drivers/webgpu/rendering_shader_container_webgpu.h"
-+
-+RenderingShaderContainerFormat *ShaderBakerExportPluginPlatformWebGPU::create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
-+	return memnew(RenderingShaderContainerFormatWebGPU);
-+}
-+
-+bool ShaderBakerExportPluginPlatformWebGPU::matches_driver(const String &p_driver) {
-+	return p_driver == "webgpu";
-+}
-diff --git a/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.h b/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.h
-new file mode 100644
-index 00000000000..3e1ece0408a
---- /dev/null
-+++ b/editor/shader/shader_baker/shader_baker_export_plugin_platform_webgpu.h
-@@ -0,0 +1,41 @@
-+/**************************************************************************/
-+/*  shader_baker_export_plugin_platform_webgpu.h                          */
-+/**************************************************************************/
-+/*                         This file is part of:                          */
-+/*                             GODOT ENGINE                               */
-+/*                        https://godotengine.org                         */
-+/**************************************************************************/
-+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
-+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
-+/*                                                                        */
-+/* Permission is hereby granted, free of charge, to any person obtaining  */
-+/* a copy of this software and associated documentation files (the        */
-+/* "Software"), to deal in the Software without restriction, including    */
-+/* without limitation the rights to use, copy, modify, merge, publish,    */
-+/* distribute, sublicense, and/or sell copies of the Software, and to     */
-+/* permit persons to whom the Software is furnished to do so, subject to  */
-+/* the following conditions:                                              */
-+/*                                                                        */
-+/* The above copyright notice and this permission notice shall be         */
-+/* included in all copies or substantial portions of the Software.        */
-+/*                                                                        */
-+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
-+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
-+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
-+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
-+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
-+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
-+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
-+/**************************************************************************/
-+
-+#pragma once
-+
-+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
-+
-+class ShaderBakerExportPluginPlatformWebGPU : public ShaderBakerExportPluginPlatform {
-+	GDCLASS(ShaderBakerExportPluginPlatformWebGPU, ShaderBakerExportPluginPlatform);
-+
-+public:
-+	virtual RenderingShaderContainerFormat *create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) override;
-+	virtual bool matches_driver(const String &p_driver) override;
-+};
 diff --git a/main/app_icon.png b/main/app_icon.png
 index 2f81dc8629f69763a42819f003894de2beb8aab3..f3022061668df4814856b649d6dbad9beb230e6d 100644
 GIT binary patch
@@ -5230,7 +4569,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..9a173d4f5a5 100644
+index a1352e6d670..7a25d355a8f 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -5267,15 +4606,7 @@ index a1352e6d670..9a173d4f5a5 100644
  #include "servers/rendering/rendering_server.h"
  #include "servers/rendering/rendering_server_default.h"
  #include "servers/text/text_server.h"
-@@ -124,6 +131,7 @@
- #include "editor/doc/doc_tools.h"
- #include "editor/doc/editor_help.h"
- #include "editor/editor_node.h"
-+#include "editor/export/editor_export_platform.h"
- #include "editor/file_system/editor_file_system.h"
- #include "editor/file_system/editor_paths.h"
- #include "editor/gui/progress_dialog.h"
-@@ -318,11 +326,49 @@ static String unescape_cmdline(const String &p_str) {
+@@ -318,11 +325,49 @@ static String unescape_cmdline(const String &p_str) {
  }
  
  static String get_full_version_string() {
@@ -5294,7 +4625,8 @@ index a1352e6d670..9a173d4f5a5 100644
 +	String hash = String(GODOT_VERSION_HASH).left(9);
 +	if (hash.is_empty()) {
 +		return "base unknown";
-+	}
+ 	}
+-	return String(GODOT_VERSION_FULL_BUILD) + hash;
 +	String base = "base " + hash;
 +	if (GODOT_VERSION_TIMESTAMP > 0) {
 +		base += ", " + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC";
@@ -5314,8 +4646,7 @@ index a1352e6d670..9a173d4f5a5 100644
 +	Vector<String> rendering_method_hints = p_renderer_hints.split(",");
 +	if (!rendering_method_hints.has("dummy")) {
 +		rendering_method_hints.push_back("dummy");
- 	}
--	return String(GODOT_VERSION_FULL_BUILD) + hash;
++	}
 +	for (int i = 0; i < rendering_method_hints.size(); i++) {
 +		if (i == rendering_method_hints.size() - 1) {
 +			OS::get_singleton()->print(" and ");
@@ -5329,7 +4660,7 @@ index a1352e6d670..9a173d4f5a5 100644
  }
  
  #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
-@@ -382,19 +428,11 @@ void finalize_theme_db() {
+@@ -382,19 +427,11 @@ void finalize_theme_db() {
  #endif
  
  void Main::print_header(bool p_rich) {
@@ -5353,7 +4684,7 @@ index a1352e6d670..9a173d4f5a5 100644
  	}
  }
  
-@@ -592,7 +630,7 @@ void Main::print_help(const char *p_binary) {
+@@ -592,7 +629,7 @@ void Main::print_help(const char *p_binary) {
  #endif // XR_DISABLED
  	print_help_option("--wid <window_id>", "Request parented to window.\n");
  	print_help_option("--accessibility <mode>", "Select accessibility mode ['auto' (when screen reader is running, default), 'always', 'disabled'].\n");
@@ -5362,7 +4693,7 @@ index a1352e6d670..9a173d4f5a5 100644
  
  	print_help_title("Debug options");
  #ifdef DEBUG_ENABLED
-@@ -992,6 +1030,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -992,6 +1029,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  
  	CoreGlobals::print_ready = true;
  
@@ -5377,7 +4708,7 @@ index a1352e6d670..9a173d4f5a5 100644
  #if !defined(OVERRIDE_PATH_ENABLED) && !defined(TOOLS_ENABLED)
  	String old_cwd = OS::get_singleton()->get_cwd();
  #if defined(MACOS_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
-@@ -2119,6 +2165,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2119,6 +2164,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  	}
  
@@ -5391,7 +4722,7 @@ index a1352e6d670..9a173d4f5a5 100644
  	if (clear_shader_cache && !project_path.is_empty()) {
  		const String cache_path = project_path.path_join(".godot").path_join("shader_cache");
  		if (DirAccess::dir_exists_absolute(cache_path)) {
-@@ -2393,6 +2446,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2393,6 +2445,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -5399,7 +4730,7 @@ index a1352e6d670..9a173d4f5a5 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2519,33 +2573,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2572,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	}
  #endif
  
@@ -5438,7 +4769,7 @@ index a1352e6d670..9a173d4f5a5 100644
  	if (!rendering_driver.is_empty()) {
  		// As the rendering drivers available may depend on the display driver and renderer
  		// selected, we can't do an exhaustive check here, but we can look through all
-@@ -2617,6 +2653,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2617,6 +2652,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -5448,7 +4779,7 @@ index a1352e6d670..9a173d4f5a5 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,14 +2698,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,13 +2697,52 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
@@ -5469,12 +4800,12 @@ index a1352e6d670..9a173d4f5a5 100644
 +			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
 +		}
 +	}
-+
-+	// Default to ProjectSettings default if nothing set on the command line.
-+	if (rendering_method.is_empty()) {
-+		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
-+		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
-+	}
+ 
+ 	// Default to ProjectSettings default if nothing set on the command line.
+ 	if (rendering_method.is_empty()) {
+ 		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
+ 		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
+ 	}
 +	if (ProjectSettings::get_singleton()->has_setting("rendering/renderer/rendering_method.web")) {
 +		const String stored_web_method = ProjectSettings::get_singleton()->get_setting("rendering/renderer/rendering_method.web");
 +		const String normalized_web_method = ProjectSettings::normalize_web_rendering_method(stored_web_method);
@@ -5482,14 +4813,14 @@ index a1352e6d670..9a173d4f5a5 100644
 +			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
 +		}
 +	}
- 
- 	// Default to ProjectSettings default if nothing set on the command line.
- 	if (rendering_method.is_empty()) {
- 		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
++
++	// Default to ProjectSettings default if nothing set on the command line.
++	if (rendering_method.is_empty()) {
++		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
 +		rendering_method = ProjectSettings::normalize_web_rendering_method(rendering_method);
- 		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
- 	}
- 
++		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
++	}
++
 +	// The project setting lands here when no CLI flag selected a renderer (that
 +	// includes every web build, which has no command line). It can name a
 +	// renderer this build does not contain, e.g. an old `.web` override after
@@ -5499,31 +4830,10 @@ index a1352e6d670..9a173d4f5a5 100644
 +		print_rendering_method_error(rendering_method, renderer_hints);
 +		goto error;
 +	}
-+
+ 
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
- 			rendering_driver = "dummy";
-@@ -3607,6 +3685,19 @@ Error Main::setup2(bool p_show_boot_logo) {
- 	{
- 		OS::get_singleton()->benchmark_begin_measure("Servers", "Rendering");
- 
-+#ifdef TOOLS_ENABLED
-+		// A web shader bake must be produced by an editor whose renderer builds the
-+		// WebGPU feature set's shader defines (the shader-cache group hashes cover
-+		// them); see RenderingDevice::set_shader_bake_target_webgpu(). The export
-+		// presets are read here, before the renderer exists, so enabling the HTML5
-+		// Fast "Shader Baker" option and restarting the editor is enough - no
-+		// environment variable is needed. CLI exports get the same treatment because
-+		// they are a fresh editor process.
-+		if (editor && EditorExportPlatform::project_has_web_shader_bake_preset()) {
-+			RenderingDevice::set_shader_bake_target_webgpu(true);
-+		}
-+#endif
-+
- 		rendering_server = memnew(RenderingServerDefault(OS::get_singleton()->is_separate_thread_rendering_enabled()));
- 
- 		rendering_server->init();
-@@ -4020,7 +4111,7 @@ void Main::setup_boot_logo() {
+@@ -4020,7 +4097,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -5532,7 +4842,7 @@ index a1352e6d670..9a173d4f5a5 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +5060,24 @@ bool Main::iteration() {
+@@ -4969,6 +5046,24 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -5557,7 +4867,7 @@ index a1352e6d670..9a173d4f5a5 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5206,7 @@ bool Main::iteration() {
+@@ -5097,6 +5192,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -5565,7 +4875,7 @@ index a1352e6d670..9a173d4f5a5 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5229,11 @@ bool Main::iteration() {
+@@ -5119,8 +5215,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -5577,7 +4887,7 @@ index a1352e6d670..9a173d4f5a5 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5259,12 @@ bool Main::iteration() {
+@@ -5146,6 +5245,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -5590,7 +4900,7 @@ index a1352e6d670..9a173d4f5a5 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5279,58 @@ bool Main::iteration() {
+@@ -5160,6 +5265,58 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();
@@ -89545,16 +88855,11 @@ index 496e7ac3594..b4c668c2a26 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..f6b3d3cc9cf 100644
+index 028f18de6bc..f486726e2d4 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-@@ -28,9 +28,15 @@
- /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
- /**************************************************************************/
+@@ -30,7 +30,10 @@
  
-+#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
-+#include "drivers/webgpu/webgpu_project_settings.h"
-+#endif
  #include "render_forward_clustered.h"
  
 +#include "core/os/os.h"
@@ -89564,7 +88869,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  #include "servers/rendering/renderer_rd/environment/fog.h"
  #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
  #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
-@@ -96,6 +102,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
+@@ -96,6 +99,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
  	}
  }
  
@@ -89578,7 +88883,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
  	if (mfx_temporal_context == nullptr) {
-@@ -136,6 +149,19 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
+@@ -136,6 +146,19 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
  		fsr2_context = nullptr;
  	}
  
@@ -89598,7 +88903,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_context) {
  		memdelete(mfx_temporal_context);
-@@ -928,8 +954,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+@@ -928,8 +951,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
  		}
  	}
  
@@ -89613,7 +88918,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	}
  }
  
-@@ -961,6 +992,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+@@ -961,6 +989,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
  
  	if (!p_append) {
  		rl->clear();
@@ -89621,7 +88926,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		if (p_render_list == RENDER_LIST_OPAQUE) {
  			// Opaque fills motion and alpha lists.
  			render_list[RENDER_LIST_MOTION].clear();
-@@ -1671,7 +1703,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
+@@ -1671,7 +1700,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
  		}
  		//render positional shadows
  		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -89630,7 +88935,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		}
  
  		_render_shadow_process();
-@@ -1863,11 +1895,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1863,11 +1892,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		SCALE_NONE,
  		SCALE_FSR2,
  		SCALE_MFX,
@@ -89651,7 +88956,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -1876,6 +1916,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1876,6 +1913,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  			scale_type = SCALE_NONE;
  #endif
  			break;
@@ -89672,7 +88977,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		default:
  			break;
  	}
-@@ -2195,7 +2249,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2195,7 +2246,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
  	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
@@ -89690,7 +88995,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
  
  	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
-@@ -2319,7 +2382,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2319,7 +2379,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		RD::get_singleton()->draw_command_end_label();
  
  		if (using_motion_pass) {
@@ -89704,7 +89009,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  				motion_vectors_store->process(rb,
  						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
  						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
-@@ -2608,6 +2676,37 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2608,6 +2673,37 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  				fsr2_effect->upscale(params);
  			}
  
@@ -89742,7 +89047,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  			RD::get_singleton()->draw_command_end_label();
  		} else if (scale_type == SCALE_MFX) {
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -2901,6 +3000,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+@@ -2901,6 +2997,7 @@ void RenderForwardClustered::_render_shadow_begin() {
  	_update_render_base_uniform_set();
  
  	render_list[RENDER_LIST_SECONDARY].clear();
@@ -89750,7 +89055,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
  	// because _fill_instance_data will do that if it detects p_offset == 0u.
  }
-@@ -2984,7 +3084,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+@@ -2984,7 +3081,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
  void RenderForwardClustered::_render_shadow_process() {
  	RenderingDevice *rd = RenderingDevice::get_singleton();
  	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
@@ -89762,7 +89067,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	}
  
  	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
-@@ -3198,7 +3301,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
+@@ -3198,7 +3298,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
  	RD::get_singleton()->draw_command_end_label();
  }
  
@@ -89771,7 +89076,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	RENDER_TIMESTAMP("Render SDFGI");
  
  	RD::get_singleton()->draw_command_begin_label("Render SDFGI Voxel");
-@@ -3265,11 +3368,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3265,11 +3365,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  		scene_data.emissive_exposure_normalization = p_exposure_normalization;
  		uint32_t uniform_buffer_index = _setup_environment(&render_data, true, fb_size, fb_size, Color());
  
@@ -89804,7 +89109,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -3612,23 +3734,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3612,23 +3731,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  		uniforms.push_back(u);
  	}
  	{
@@ -89853,7 +89158,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	}
  
  	{
-@@ -3894,7 +4031,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3894,7 +4028,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
  }
  
@@ -89862,7 +89167,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	thread_local LocalVector<RD::Uniform> uniforms;
  	uniforms.clear();
-@@ -3983,16 +4120,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -3983,16 +4117,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  
  	{
  		// No VoxelGIs
@@ -89895,7 +89200,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	}
  
  	{
-@@ -4090,10 +4235,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -4090,10 +4232,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  		uniforms.push_back(u);
  	}
  	{
@@ -89918,7 +89223,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		uniforms.push_back(u);
  	}
  	{
-@@ -4190,7 +4344,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
+@@ -4190,7 +4341,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
  	static const uint32_t history_frames_to_converge[RSE::ENV_SDFGI_CONVERGE_MAX] = { 5, 10, 15, 20, 25, 30 };
  	uint32_t requested_history_size = history_frames_to_converge[gi.sdfgi_frames_to_converge];
  
@@ -89927,7 +89232,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		//configuration changed, erase
  		sdfgi.unref();
  		rb->set_custom_data(RB_SCOPE_SDFGI, sdfgi);
-@@ -4650,6 +4804,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4801,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -89948,7 +89253,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +5072,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5069,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -89972,7 +89277,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5005,6 +5175,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+@@ -5005,6 +5172,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
  	}
  }
  
@@ -89996,87 +89301,24 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
  	switch (p_notification) {
  		case Dependency::DEPENDENCY_CHANGED_MATERIAL:
-@@ -5233,6 +5420,79 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,6 +5417,16 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
 +RendererSceneRenderRD::DeviceRequirements RenderForwardClustered::get_device_requirements() {
 +	RendererSceneRenderRD::DeviceRequirements requirements;
-+	// Conservative fallback for builds without a baked requirements manifest
-+	// (e.g. shader_baker disabled): Apple WebGPU (Safari) exposes 44 sampled
-+	// textures per shader stage, Chrome/Dawn exposes 48. The other requirements
-+	// stay unconstrained when no manifest is present.
++	// Conservative fallback. Apple WebGPU (Safari) exposes 44 sampled textures per
++	// shader stage, Chrome/Dawn exposes 48; the other requirements stay
++	// unconstrained. (There is no baked requirements manifest: the web shader bake
++	// was removed on 2026-12-05.)
 +	requirements.textures_per_stage = 44;
-+
-+	const String manifest_path = "res://.godot/shader_cache/requirements.cfg";
-+	if (FileAccess::exists(manifest_path)) {
-+		Ref<FileAccess> manifest = FileAccess::open(manifest_path, FileAccess::READ);
-+		if (manifest.is_valid()) {
-+			// Only the sampled-texture requirement is enforced from the baked
-+			// manifest. The manifest holds the maximum over *all* baked variants,
-+			// including variants the project may never use (e.g. optional effects),
-+			// so enforcing e.g. its worst-case storage-buffer count would make
-+			// Chromium (10 storage buffers/stage) fall back while the pipelines the
-+			// project actually uses fit. Recorded per-stage storage/sampler maxima
-+			// are logged for diagnostics; enforcing them needs a per-used-shader
-+			// requirement (future work).
-+			uint32_t manifest_textures = 0;
-+			uint32_t manifest_samplers = 0;
-+			uint32_t manifest_storage_buffers = 0;
-+			uint32_t manifest_storage_textures = 0;
-+			uint32_t manifest_uniform_buffers = 0;
-+			bool manifest_parsed = false;
-+			while (!manifest->eof_reached()) {
-+				const String line = manifest->get_line().strip_edges();
-+				if (line.is_empty() || line.begins_with("#") || line.begins_with("[")) {
-+					continue;
-+				}
-+				const int equals = line.find("=");
-+				if (equals == -1) {
-+					continue;
-+				}
-+				const String key = line.substr(0, equals).strip_edges();
-+				const uint32_t value = (uint32_t)line.substr(equals + 1).strip_edges().to_int();
-+				if (key == "textures_per_stage") {
-+					manifest_textures = value;
-+					manifest_parsed = true;
-+				} else if (key == "samplers_per_stage") {
-+					manifest_samplers = value;
-+					manifest_parsed = true;
-+				} else if (key == "storage_buffers_per_stage") {
-+					manifest_storage_buffers = value;
-+					manifest_parsed = true;
-+				} else if (key == "storage_textures_per_stage") {
-+					manifest_storage_textures = value;
-+					manifest_parsed = true;
-+				} else if (key == "uniform_buffers_per_stage") {
-+					manifest_uniform_buffers = value;
-+					manifest_parsed = true;
-+				}
-+			}
-+			manifest->close();
-+			if (manifest_parsed) {
-+				requirements.textures_per_stage = manifest_textures;
-+#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
-+				if (WebGpuSettings::debug_console()) {
-+									print_line(vformat("[WEBGPU] Clustered renderer requirements from baked shader manifest: textures=%d (enforced), samplers=%d, storage_buffers=%d, storage_textures=%d, uniform_buffers=%d (recorded only)",
-+						(int)manifest_textures,
-+						(int)manifest_samplers,
-+						(int)manifest_storage_buffers,
-+						(int)manifest_storage_textures,
-+						(int)manifest_uniform_buffers));
-+				}
-+#endif
-+			}
-+		}
-+	}
 +	return requirements;
 +}
 +
  RenderForwardClustered::RenderForwardClustered() {
  	singleton = this;
  
-@@ -5297,6 +5557,34 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5491,34 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -90111,7 +89353,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5390,7 +5678,6 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5390,7 +5612,6 @@ RenderForwardClustered::RenderForwardClustered() {
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -90119,7 +89361,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
  #endif
  }
-@@ -5411,16 +5698,21 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,16 +5632,21 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -90145,7 +89387,7 @@ index 028f18de6bc..f6b3d3cc9cf 100644
  #endif
  
  	RD::get_singleton()->free_rid(shadow_sampler);
-@@ -5460,4 +5752,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5686,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -90707,26 +89949,10 @@ index 5c13984313f..ed7208868e8 100644
  
  	void _debug_sdfgi_probes(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_framebuffer, uint32_t p_view_count, const Projection *p_camera_with_transforms);
 diff --git a/servers/rendering/renderer_rd/shader_rd.cpp b/servers/rendering/renderer_rd/shader_rd.cpp
-index b4e30f68485..08ed9c39f0c 100644
+index b4e30f68485..5fb3f45f85c 100644
 --- a/servers/rendering/renderer_rd/shader_rd.cpp
 +++ b/servers/rendering/renderer_rd/shader_rd.cpp
-@@ -38,8 +38,15 @@
- #include "core/os/os.h"
- #include "core/string/string_builder.h"
- #include "core/version.h"
-+#include "servers/rendering/rendering_shader_container.h"
- #include "servers/rendering/shader_include_db.h"
- 
-+#include "modules/modules_enabled.gen.h"
-+
-+#ifdef MODULE_GLSLANG_ENABLED
-+#include "modules/glslang/shader_compile.h"
-+#endif
-+
- #define ENABLE_SHADER_CACHE 1
- 
- void ShaderRD::_add_stage(const char *p_code, StageType p_stage_type) {
-@@ -738,9 +745,20 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
+@@ -738,9 +738,20 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
  	compile_data.version = p_version;
  	compile_data.group = p_group;
  
@@ -90747,7 +89973,7 @@ index b4e30f68485..08ed9c39f0c 100644
  }
  
  void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
-@@ -748,7 +766,13 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ -748,7 +759,13 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
  		return;
  	}
  	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
@@ -90761,45 +89987,18 @@ index b4e30f68485..08ed9c39f0c 100644
  	p_version->group_compilation_tasks.write[p_group] = 0;
  
  	bool all_valid = true;
-@@ -1160,7 +1184,7 @@ void ShaderRD::set_shader_cache_save_debug(bool p_enable) {
- 	shader_cache_save_debug = p_enable;
- }
- 
--Vector<RD::ShaderStageSPIRVData> ShaderRD::compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers) {
-+Vector<RD::ShaderStageSPIRVData> ShaderRD::compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers, const RenderingShaderContainerFormat *p_format) {
- 	RD::ShaderStageSPIRVData stage;
- 	Vector<RD::ShaderStageSPIRVData> stages;
- 	String error;
-@@ -1171,7 +1195,14 @@ Vector<RD::ShaderStageSPIRVData> ShaderRD::compile_stages(const Vector<String> &
- 			continue;
- 		}
- 
--		stage.spirv = RD::get_singleton()->shader_compile_spirv_from_source(RD::ShaderStage(i), p_stage_sources[i], RD::SHADER_LANGUAGE_GLSL, &error);
-+#ifdef MODULE_GLSLANG_ENABLED
-+		if (p_format != nullptr) {
-+			stage.spirv = compile_glslang_shader(RD::ShaderStage(i), ShaderIncludeDB::parse_include_files(p_stage_sources[i]), p_format->get_shader_language_version(), p_format->get_shader_spirv_version(RD::ShaderStage(i)), &error);
-+		} else
-+#endif
-+		{
-+			stage.spirv = RD::get_singleton()->shader_compile_spirv_from_source(RD::ShaderStage(i), p_stage_sources[i], RD::SHADER_LANGUAGE_GLSL, &error);
-+		}
- 		stage.dynamic_buffers = p_dynamic_buffers;
- 		stage.shader_stage = RD::ShaderStage(i);
- 		if (!stage.spirv.is_empty()) {
 diff --git a/servers/rendering/renderer_rd/shader_rd.h b/servers/rendering/renderer_rd/shader_rd.h
-index 2393321008c..011f0385a38 100644
+index 2393321008c..33116e685e3 100644
 --- a/servers/rendering/renderer_rd/shader_rd.h
 +++ b/servers/rendering/renderer_rd/shader_rd.h
-@@ -263,7 +263,8 @@ public:
+@@ -263,6 +263,7 @@ public:
  	static void set_shader_cache_save_compressed_zstd(bool p_enable);
  	static void set_shader_cache_save_debug(bool p_enable);
  
--	static Vector<RD::ShaderStageSPIRVData> compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers);
 +	// p_format, when set, picks the GLSL and SPIR-V versions instead of the running driver (the shader baker targets another driver).
-+	static Vector<RD::ShaderStageSPIRVData> compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers, const RenderingShaderContainerFormat *p_format = nullptr);
+ 	static Vector<RD::ShaderStageSPIRVData> compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers);
  	static PackedByteArray save_shader_cache_bytes(const LocalVector<int> &p_variants, const Vector<Vector<uint8_t>> &p_variant_data);
  
- 	Vector<String> version_build_variant_stage_sources(RID p_version, int p_variant);
 diff --git a/servers/rendering/renderer_rd/shaders/blit.glsl b/servers/rendering/renderer_rd/shaders/blit.glsl
 index 78b22eef560..a688ebc79a9 100644
 --- a/servers/rendering/renderer_rd/shaders/blit.glsl
@@ -93378,27 +92577,10 @@ index 2c70de5eb89..6cdadc71139 100644
  	RSE::ViewportUpdateMode viewport_get_update_mode(RID p_viewport) const;
  	void viewport_set_vflip(RID p_viewport, bool p_enable);
 diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
-index eceb8b7ab67..33ed8d62c9a 100644
+index eceb8b7ab67..21663d0fe86 100644
 --- a/servers/rendering/rendering_device.cpp
 +++ b/servers/rendering/rendering_device.cpp
-@@ -275,12 +275,13 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
- /**** SHADER INFRASTRUCTURE ****/
- /*******************************/
- 
--Vector<uint8_t> RenderingDevice::shader_compile_spirv_from_source(ShaderStage p_stage, const String &p_source_code, ShaderLanguage p_language, String *r_error, bool p_allow_cache) {
-+Vector<uint8_t> RenderingDevice::shader_compile_spirv_from_source(ShaderStage p_stage, const String &p_source_code, ShaderLanguage p_language, String *r_error, bool p_allow_cache, const RenderingShaderContainerFormat *p_format_override) {
- 	switch (p_language) {
- #ifdef MODULE_GLSLANG_ENABLED
- 		case ShaderLanguage::SHADER_LANGUAGE_GLSL: {
--			ShaderLanguageVersion language_version = driver->get_shader_container_format().get_shader_language_version();
--			ShaderSpirvVersion spirv_version = driver->get_shader_container_format().get_shader_spirv_version(p_stage);
-+			const RenderingShaderContainerFormat &container_format = p_format_override != nullptr ? *p_format_override : driver->get_shader_container_format();
-+			ShaderLanguageVersion language_version = container_format.get_shader_language_version();
-+			ShaderSpirvVersion spirv_version = container_format.get_shader_spirv_version(p_stage);
- 			return compile_glslang_shader(p_stage, ShaderIncludeDB::parse_include_files(p_source_code), language_version, spirv_version, r_error);
- 		}
- #endif
-@@ -1082,6 +1083,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
+@@ -1082,6 +1082,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
  
  			// Clear the whole staging buffer.
  			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
@@ -93408,7 +92590,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  				p_staging_buffers.blocks.write[i].frame_used = 0;
  				p_staging_buffers.blocks.write[i].fill_amount = 0;
  			}
-@@ -1098,6 +1102,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
+@@ -1098,6 +1101,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
  				if (p_staging_buffers.blocks[block_idx].frame_used == frames_drawn) {
  					break; // Ok, we reached something from this frame, abort.
  				}
@@ -93418,7 +92600,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  				p_staging_buffers.blocks.write[block_idx].frame_used = 0;
  				p_staging_buffers.blocks.write[block_idx].fill_amount = 0;
-@@ -1248,6 +1255,72 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
+@@ -1248,6 +1254,28 @@ Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p
  	return _buffer_update(buffer, p_buffer, p_offset, p_size, p_data);
  }
  
@@ -93436,51 +92618,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
 +	return driver->api_trait_get(RDD::API_TRAIT_FORCE_OMNI_DUAL_PARABOLOID) != 0;
 +}
 +
-+// Shader-bake target emulation.
-+//
-+// A shader cache baked for an exported project must match the exporting editor's
-+// shader group hashes (a hash covers the driver-feature-dependent general defines,
-+// see ShaderRD::_initialize_cache()). For native exports the editor and the target
-+// share the driver, so they match. A web export runs the WebGPU driver, which
-+// reports a different (more conservative) feature set than the editor's Metal
-+// device, so a bake made with the editor's own features produces group hashes the
-+// web build never asks for. When the target is enabled the feature queries used to
-+// build shader defines answer as the WebGPU driver does, so the bake produces the
-+// hashes the web build computes. It only affects the editor process that runs the
-+// export; nothing is compiled into an exported template.
-+//
-+// The target has to be known before the renderer is created (the group hashes are
-+// computed at ShaderRD::initialize()), so the editor enables it from the project's
-+// export presets in Main::setup2(); FAST_SHADER_BAKE_TARGET=webgpu stays as a
-+// manual/debug override that forces the target on at any startup.
-+static bool _shader_bake_target_webgpu = false;
-+
-+static bool _shader_bake_env_override() {
-+	static const bool enabled = [] {
-+		const OS *os = OS::get_singleton();
-+		return os != nullptr && os->get_environment("FAST_SHADER_BAKE_TARGET") == "webgpu";
-+	}();
-+	return enabled;
-+}
-+
-+bool RenderingDevice::is_shader_bake_target_webgpu() {
-+	return _shader_bake_target_webgpu || _shader_bake_env_override();
-+}
-+
-+void RenderingDevice::set_shader_bake_target_webgpu(bool p_enabled) {
-+	if (_shader_bake_target_webgpu == p_enabled) {
-+		return;
-+	}
-+	_shader_bake_target_webgpu = p_enabled;
-+	if (p_enabled) {
-+		print_line("Shader Baker: emulating the WebGPU device feature set so baked web shader caches match the HTML5 Fast build.");
-+	}
-+}
-+
 +bool RenderingDevice::texture_binding_arrays_supported() {
-+	if (unlikely(is_shader_bake_target_webgpu())) {
-+		return false;
-+	}
 +	return driver->api_trait_get(RDD::API_TRAIT_TEXTURE_BINDING_ARRAYS_UNSUPPORTED) == 0;
 +}
 +
@@ -93491,7 +92629,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void *p_userdata, VectorView<CallbackResource> p_resources) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -1369,6 +1442,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
+@@ -1369,6 +1397,15 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
  				"Size is larger than the buffer.");
  	}
  
@@ -93507,7 +92645,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	_check_transfer_worker_buffer(buffer);
  
  	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-@@ -1502,12 +1584,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
+@@ -1502,12 +1539,12 @@ uint8_t *RenderingDevice::buffer_persistent_map_advance(RID p_buffer) {
  	return driver->buffer_persistent_map_advance(buffer->driver_id, frames_drawn);
  }
  
@@ -93522,7 +92660,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  }
  
  RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
-@@ -1545,15 +1627,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -1545,15 +1582,18 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  	}
  
  	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -93544,7 +92682,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -1576,7 +1661,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1576,7 +1616,11 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  	Buffer texture_buffer;
  	texture_buffer.size = size_bytes;
  	BitField<RDD::BufferUsageBits> usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_TEXEL_BIT);
@@ -93557,7 +92695,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	ERR_FAIL_COND_V(!texture_buffer.driver_id, RID());
  
  	// Texture buffers are assumed to be immutable unless they don't have initial data.
-@@ -1591,7 +1680,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
+@@ -1591,7 +1635,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat
  		ERR_FAIL_V(RID());
  	}
  
@@ -93566,7 +92704,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  		_buffer_initialize(&texture_buffer, p_data);
  	}
  
-@@ -1762,7 +1851,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1762,7 +1806,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	tv.swizzle_a = p_view.swizzle_a;
  
  	// Create.
@@ -93574,7 +92712,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	Texture texture;
  	format.usage_bits |= forced_usage_bits;
  	format.samples = driver->texture_get_nearest_supported_samples(format);
-@@ -1819,15 +1907,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
+@@ -1819,15 +1862,26 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
  	if (data.size()) {
  		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
  		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
@@ -93604,7 +92742,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	return id;
  }
  
-@@ -2196,6 +2295,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2196,6 +2250,12 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -93617,7 +92755,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	// The algorithm operates on two passes, one to figure out the total size the staging buffer will require to allocate and another one where the copy is actually performed.
  	uint32_t staging_worker_offset = 0;
  	uint32_t staging_local_offset = 0;
-@@ -2260,7 +2365,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2260,7 +2320,17 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  					const uint8_t *read_ptr_mipmap_layer = read_ptr_mipmap + (tight_mip_size / depth) * z;
  					uint64_t staging_buffer_offset = staging_worker_offset + staging_local_offset;
  					uint8_t *write_ptr_mipmap_layer = write_ptr + staging_buffer_offset;
@@ -93636,7 +92774,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = staging_buffer_offset;
-@@ -2311,6 +2426,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
+@@ -2311,6 +2381,195 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
  	return OK;
  }
  
@@ -93832,7 +92970,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
  	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
  
-@@ -2354,6 +2658,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2354,6 +2613,15 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  	uint32_t pixel_size = get_image_format_pixel_size(texture->format);
  	uint32_t block_size = get_compressed_image_format_block_byte_size(texture->format);
  
@@ -93848,7 +92986,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	uint32_t region_size = texture_upload_region_size_px;
  
  	const uint8_t *read_ptr = p_data.ptr();
-@@ -2413,7 +2726,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
+@@ -2413,7 +2681,18 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
  					ERR_FAIL_COND_V(region_w % block_w, ERR_BUG);
  					ERR_FAIL_COND_V(region_h % block_h, ERR_BUG);
  
@@ -93868,7 +93006,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  					RDD::BufferTextureCopyRegion copy_region;
  					copy_region.buffer_offset = alloc_offset;
-@@ -2753,6 +3077,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
+@@ -2753,6 +3032,14 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
  
  	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
  		return driver->texture_get_data(tex->driver_id, p_layer);
@@ -93883,7 +93021,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	} else {
  		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
  		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
-@@ -2880,12 +3212,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
+@@ -2880,12 +3167,20 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
  	get_data_request.depth = tex->depth;
  	get_data_request.format = tex->format;
  	get_data_request.mipmaps = tex->mipmaps;
@@ -93905,7 +93043,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	uint32_t required_align = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
  	uint32_t pitch_step = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP);
  	uint32_t region_size = texture_download_region_size_px;
-@@ -3258,6 +3598,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
+@@ -3258,6 +3553,7 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
  		RDD::Attachment description;
  		description.format = p_attachments[i].format;
  		description.samples = p_attachments[i].samples;
@@ -93913,7 +93051,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  		// We can setup a framebuffer where we write to our VRS texture to set it up.
  		// We make the assumption here that if our texture is actually used as our VRS attachment.
-@@ -3941,10 +4282,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3941,10 +4237,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -93929,7 +93067,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
-@@ -3953,7 +4296,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
+@@ -3953,7 +4251,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -93938,7 +93076,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4159,10 +4502,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4159,10 +4457,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
  		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
  	}
@@ -93954,7 +93092,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
  
  	// Index buffers are assumed to be immutable unless they don't have initial data.
-@@ -4171,7 +4516,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
+@@ -4171,7 +4471,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
  		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
  	}
  
@@ -93963,7 +93101,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  		_buffer_initialize(&index_buffer, p_data);
  	}
  
-@@ -4265,6 +4610,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
+@@ -4265,6 +4565,28 @@ Vector<uint8_t> RenderingDevice::shader_compile_binary_from_spirv(const Vector<S
  	Ref<RenderingShaderContainer> shader_container = container_format.create_container();
  	ERR_FAIL_COND_V(shader_container.is_null(), Vector<uint8_t>());
  
@@ -93992,7 +93130,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	// Compile shader binary from SPIR-V.
  	bool code_compiled = shader_container->set_code_from_spirv(p_shader_name, p_spirv);
  	ERR_FAIL_COND_V_MSG(!code_compiled, Vector<uint8_t>(), vformat("Failed to compile code to native for SPIR-V."));
-@@ -4304,6 +4671,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4304,6 +4626,12 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
  	ERR_FAIL_COND_V(!shader_id, RID());
  
@@ -94005,7 +93143,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	_THREAD_SAFE_METHOD_
  
  	// All good, let's create modules.
-@@ -4318,11 +4691,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4318,11 +4646,10 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	Shader *shader = shader_owner.get_or_null(id);
  	ERR_FAIL_NULL_V(shader, RID());
  
@@ -94021,7 +93159,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  	for (int i = 0; i < shader->uniform_sets.size(); i++) {
  		uint32_t format = 0; // No format, default.
-@@ -4382,6 +4754,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
+@@ -4382,6 +4709,73 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
  	return id;
  }
  
@@ -94095,7 +93233,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  void RenderingDevice::shader_destroy_modules(RID p_shader) {
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL(shader);
-@@ -4425,10 +4864,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4425,10 +4819,12 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		// stick to the known/intended use cases and scream if we deviate from it.
  		buffer.usage.clear_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT);
  	}
@@ -94111,7 +93249,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	ERR_FAIL_COND_V(!buffer.driver_id, RID());
  
  	// Uniform buffers are assumed to be immutable unless they don't have initial data.
-@@ -4437,7 +4878,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
+@@ -4437,7 +4833,7 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t>
  		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
  	}
  
@@ -94120,7 +93258,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  		_buffer_initialize(&buffer, p_data);
  	}
  
-@@ -4955,7 +5396,7 @@ bool RenderingDevice::uniform_sets_have_linear_pools() const {
+@@ -4955,7 +5351,7 @@ bool RenderingDevice::uniform_sets_have_linear_pools() const {
  /**** PIPELINES ****/
  /*******************/
  
@@ -94129,7 +93267,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	// Needs a shader.
  	Shader *shader = shader_owner.get_or_null(p_shader);
  	ERR_FAIL_NULL_V(shader, RID());
-@@ -5074,6 +5515,43 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+@@ -5074,6 +5470,43 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
  	}
  
  	RenderPipeline pipeline;
@@ -94173,7 +93311,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	pipeline.driver_id = driver->render_pipeline_create(
  			shader->driver_id,
  			driver_vertex_format,
-@@ -5099,13 +5577,6 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+@@ -5099,13 +5532,6 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
  		update_pipeline_cache();
  	}
  
@@ -94187,7 +93325,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  #ifdef DEBUG_ENABLED
  	pipeline.validation.dynamic_state = p_dynamic_state_flags;
  	pipeline.validation.framebuffer_format = p_framebuffer_format;
-@@ -5148,6 +5619,53 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
+@@ -5148,6 +5574,53 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
  	return id;
  }
  
@@ -94241,7 +93379,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  bool RenderingDevice::render_pipeline_is_valid(RID p_pipeline) {
  	_THREAD_SAFE_METHOD_
  
-@@ -6127,7 +6645,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
+@@ -6127,7 +6600,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void
  #endif
  }
  
@@ -94250,7 +93388,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	ERR_RENDER_THREAD_GUARD();
  
  	ERR_FAIL_COND(!draw_list.active);
-@@ -6262,7 +6780,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6262,7 +6735,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -94259,7 +93397,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	} else {
  		uint32_t to_draw;
  
-@@ -6284,7 +6802,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
+@@ -6284,7 +6757,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
  				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
  #endif
  
@@ -94268,7 +93406,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	}
  
  	draw_list.state.draw_count++;
-@@ -8307,6 +8825,11 @@ void RenderingDevice::_begin_frame(bool p_presented) {
+@@ -8307,6 +8780,11 @@ void RenderingDevice::_begin_frame(bool p_presented) {
  	// Before writing to this frame, wait for it to be finished.
  	_stall_for_frame(frame);
  
@@ -94280,7 +93418,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	if (command_pool_reset_enabled) {
  		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
  		bool reset = driver->command_pool_reset(frames[frame].command_pool);
-@@ -8369,6 +8892,33 @@ void RenderingDevice::_end_frame() {
+@@ -8369,6 +8847,33 @@ void RenderingDevice::_end_frame() {
  		ERR_PRINT("Found open raytracing list at the end of the frame, this should never happen (further raytracing will likely not work).");
  	}
  
@@ -94314,7 +93452,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	// The command buffer must be copied into a stack variable as the driver workarounds can change the command buffer in use.
  	RDD::CommandBufferID command_buffer = frames[frame].command_buffer;
  	GodotProfileZoneGroupedFirst(_profile_zone, "_submit_transfer_workers");
-@@ -8466,6 +9016,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8466,6 +8971,17 @@ void RenderingDevice::_execute_frame(bool p_present) {
  	// used, the CPU needs to wait on the work to be completed.
  	frames[frame].fence_signaled = true;
  
@@ -94332,7 +93470,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	if (frame_can_present) {
  		if (separate_present_queue) {
  			// Issue the presentation separately if the presentation queue is different from the main queue.
-@@ -8477,90 +9038,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
+@@ -8477,90 +8993,148 @@ void RenderingDevice::_execute_frame(bool p_present) {
  }
  
  void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
@@ -94372,8 +93510,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
 +			}
 +		}
 +	}
- 
--				request.callback.call(packed_byte_array);
++
 +	while (!deferred_downloads.is_empty() && _download_batch_ready(deferred_downloads[0])) {
 +		_download_batch_hold_blocks(deferred_downloads[0], false);
 +		_download_batch_flush(deferred_downloads[0]);
@@ -94407,7 +93544,8 @@ index eceb8b7ab67..33ed8d62c9a 100644
 +
 +void RenderingDevice::_download_batch_flush(DownloadBatch &p_batch) {
 +	thread_local PackedByteArray packed_byte_array;
-+
+ 
+-				request.callback.call(packed_byte_array);
 +	GodotProfileZoneGroupedFirst(_profile_zone, "flush asynchronous downloads");
 +
 +	// Flush any pending requests for asynchronous buffer downloads.
@@ -94546,7 +93684,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	}
  }
  
-@@ -8643,11 +9262,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8643,11 +9217,16 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	if (is_main_instance) {
  		// Only the singleton instance with a display should print this information.
  		String rendering_method;
@@ -94563,7 +93701,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  
  		// Output our device version.
  		Engine::get_singleton()->print_header(vformat("%s %s - %s - Using Device #%d: %s - %s", get_device_api_name(), get_device_api_version(), rendering_method, device_index, _get_device_vendor_name(device), device.name));
-@@ -8812,6 +9436,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
+@@ -8812,6 +9391,14 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
  	// Convert staging buffer size from MB.
  	upload_staging_buffers.max_size = GLOBAL_GET("rendering/rendering_device/staging_buffer/max_size_mb");
  	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
@@ -94578,7 +93716,7 @@ index eceb8b7ab67..33ed8d62c9a 100644
  	upload_staging_buffers.max_size *= 1024 * 1024;
  	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
  
-@@ -8968,6 +9600,10 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
+@@ -8968,6 +9555,10 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
  	}
  }
  
@@ -94589,45 +93727,11 @@ index eceb8b7ab67..33ed8d62c9a 100644
  void RenderingDevice::capture_timestamp(const String &p_name) {
  	ERR_RENDER_THREAD_GUARD();
  
-@@ -9305,6 +9941,25 @@ RenderingDevice *RenderingDevice::create_local_device() {
- }
- 
- bool RenderingDevice::has_feature(const Features p_feature) const {
-+	if (unlikely(is_shader_bake_target_webgpu())) {
-+		// The WebGPU driver's feature set (rendering_device_driver_webgpu.cpp).
-+		switch (p_feature) {
-+			case SUPPORTS_HALF_FLOAT:
-+			case SUPPORTS_FRAGMENT_SHADER_WITH_ONLY_SIDE_EFFECTS:
-+			case SUPPORTS_IMAGE_ATOMIC_32_BIT:
-+			case SUPPORTS_MULTIVIEW:
-+			case SUPPORTS_ATTACHMENT_VRS:
-+			case SUPPORTS_METALFX_SPATIAL:
-+			case SUPPORTS_METALFX_TEMPORAL:
-+			case SUPPORTS_BUFFER_DEVICE_ADDRESS:
-+			case SUPPORTS_VULKAN_MEMORY_MODEL:
-+			case SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE:
-+			case SUPPORTS_POINT_SIZE:
-+				return false;
-+			default:
-+				break;
-+		}
-+	}
- 	// Some features can be deduced from the capabilities without querying the driver and looking at the capabilities.
- 	switch (p_feature) {
- 		case SUPPORTS_MULTIVIEW: {
 diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
-index f54a109b61f..5ea3985120f 100644
+index f54a109b61f..f0852e14c30 100644
 --- a/servers/rendering/rendering_device.h
 +++ b/servers/rendering/rendering_device.h
-@@ -46,6 +46,7 @@
- #include "servers/rendering/rendering_device_graph.h"
- 
- class RDTextureFormat;
-+class RenderingShaderContainerFormat;
- class RDTextureView;
- class RDAttachmentFormat;
- class RDSamplerState;
-@@ -160,6 +161,9 @@ private:
+@@ -160,6 +160,9 @@ private:
  		STAGING_REQUIRED_ACTION_STALL_PREVIOUS,
  	};
  
@@ -94637,7 +93741,7 @@ index f54a109b61f..5ea3985120f 100644
  	struct StagingBufferBlock {
  		RDD::BufferID driver_id;
  		uint64_t frame_used = 0;
-@@ -269,12 +273,22 @@ public:
+@@ -269,12 +272,22 @@ public:
  	 * @return				Status result of the operation.
  	 */
  	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
@@ -94661,7 +93765,7 @@ index f54a109b61f..5ea3985120f 100644
  
  private:
  	/******************/
-@@ -419,6 +433,7 @@ public:
+@@ -419,6 +432,7 @@ public:
  	uint32_t _texture_layer_count(Texture *p_texture) const;
  	uint32_t _texture_alignment(Texture *p_texture) const;
  	Error _texture_initialize(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data, RDD::TextureLayout p_dst_layout, bool p_immediate_flush);
@@ -94669,7 +93773,7 @@ index f54a109b61f..5ea3985120f 100644
  	void _texture_check_shared_fallback(Texture *p_texture);
  	void _texture_update_shared_fallback(RID p_texture_rid, Texture *p_texture, bool p_for_writing);
  	void _texture_free_shared_fallback(Texture *p_texture);
-@@ -439,6 +454,8 @@ public:
+@@ -439,6 +453,8 @@ public:
  		uint32_t depth = 0;
  		uint32_t mipmaps = 0;
  		RDD::DataFormat format = RDD::DATA_FORMAT_MAX;
@@ -94678,7 +93782,7 @@ index f54a109b61f..5ea3985120f 100644
  	};
  
  public:
-@@ -958,6 +975,11 @@ private:
+@@ -958,6 +974,11 @@ private:
  
  	RID_Owner<Shader, true> shader_owner;
  
@@ -94690,29 +93794,7 @@ index f54a109b61f..5ea3985120f 100644
  #ifndef DISABLE_DEPRECATED
  public:
  	enum BarrierMask {
-@@ -1037,7 +1059,20 @@ public:
- 
- 	bool has_feature(const Features p_feature) const;
- 
--	Vector<uint8_t> shader_compile_spirv_from_source(ShaderStage p_stage, const String &p_source_code, ShaderLanguage p_language = SHADER_LANGUAGE_GLSL, String *r_error = nullptr, bool p_allow_cache = true);
-+	// Shader-bake target. When enabled, the driver-feature queries that shader code
-+	// uses (has_feature(), texture_binding_arrays_supported()) answer with the WebGPU
-+	// driver's feature set, so an editor-side bake produces the same shader-cache group
-+	// hashes an HTML5 Fast build computes. A web bake needs this at editor startup
-+	// (renderer creation); the editor enables it automatically when the project has an
-+	// HTML5 Fast preset with `shader_baker/enabled=true`. FAST_SHADER_BAKE_TARGET=webgpu
-+	// remains as a manual/debug override.
-+	static bool is_shader_bake_target_webgpu();
-+	static void set_shader_bake_target_webgpu(bool p_enabled);
-+
-+	// `p_format_override` lets offline tools (the shader baker) compile for a target
-+	// driver's shader container format instead of the running driver's (language and
-+	// SPIR-V version). nullptr means "use the active driver".
-+	Vector<uint8_t> shader_compile_spirv_from_source(ShaderStage p_stage, const String &p_source_code, ShaderLanguage p_language = SHADER_LANGUAGE_GLSL, String *r_error = nullptr, bool p_allow_cache = true, const RenderingShaderContainerFormat *p_format_override = nullptr);
- 	Vector<uint8_t> shader_compile_binary_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
- 
- 	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
-@@ -1045,6 +1080,43 @@ public:
+@@ -1045,6 +1066,43 @@ public:
  	RID shader_create_placeholder();
  	void shader_destroy_modules(RID p_shader);
  
@@ -94756,7 +93838,7 @@ index f54a109b61f..5ea3985120f 100644
  	uint64_t shader_get_vertex_input_attribute_mask(RID p_shader);
  
  	/******************/
-@@ -1248,6 +1320,17 @@ private:
+@@ -1248,6 +1306,17 @@ private:
  	String pipeline_cache_file_path;
  	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
  
@@ -94774,7 +93856,7 @@ index f54a109b61f..5ea3985120f 100644
  	Vector<uint8_t> _load_pipeline_cache();
  	static void _save_pipeline_cache(void *p_data);
  
-@@ -1282,6 +1365,18 @@ private:
+@@ -1282,6 +1351,18 @@ private:
  
  public:
  	RID render_pipeline_create(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags = 0, uint32_t p_for_render_pass = 0, const Vector<PipelineSpecializationConstant> &p_specialization_constants = Vector<PipelineSpecializationConstant>());
@@ -94793,7 +93875,7 @@ index f54a109b61f..5ea3985120f 100644
  	bool render_pipeline_is_valid(RID p_pipeline);
  
  	RID compute_pipeline_create(RID p_shader, const Vector<PipelineSpecializationConstant> &p_specialization_constants = Vector<PipelineSpecializationConstant>());
-@@ -1568,7 +1663,7 @@ public:
+@@ -1568,7 +1649,7 @@ public:
  	void draw_list_set_line_width(DrawListID p_list, float p_width);
  	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
  
@@ -94802,7 +93884,7 @@ index f54a109b61f..5ea3985120f 100644
  	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
  
  	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
-@@ -1799,7 +1894,26 @@ private:
+@@ -1799,7 +1880,26 @@ private:
  	// nature of the GPU. They will get deleted
  	// when the frame is cycled.
  
@@ -94830,7 +93912,7 @@ index f54a109b61f..5ea3985120f 100644
  		// List in usage order, from last to free to first to free.
  		List<Buffer> buffers_to_dispose_of;
  		List<Texture> textures_to_dispose_of;
-@@ -1812,17 +1926,6 @@ private:
+@@ -1812,17 +1912,6 @@ private:
  		List<AccelerationStructure> acceleration_structures_to_dispose_of;
  		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
  
@@ -94848,7 +93930,7 @@ index f54a109b61f..5ea3985120f 100644
  		// The command pool used by the command buffer.
  		RDD::CommandPoolID command_pool;
  
-@@ -1900,6 +2003,9 @@ public:
+@@ -1900,6 +1989,9 @@ public:
  	void _end_frame();
  	void _execute_frame(bool p_present);
  	void _stall_for_frame(uint32_t p_frame);
@@ -94858,7 +93940,7 @@ index f54a109b61f..5ea3985120f 100644
  	void _stall_for_previous_frames();
  	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
  
-@@ -1929,6 +2035,10 @@ public:
+@@ -1929,6 +2021,10 @@ public:
  	/****************/
  
  	void capture_timestamp(const String &p_name);

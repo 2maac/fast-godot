@@ -224,53 +224,10 @@ index 63934c70b7b..dd16228b244 100644
  	eh.errfunc = _error_handler;
  	eh.userdata = this;
 diff --git a/editor/export/editor_export_platform.cpp b/editor/export/editor_export_platform.cpp
-index 184ff107e64..6ad21c9f7e8 100644
+index 184ff107e64..45d75a123b3 100644
 --- a/editor/export/editor_export_platform.cpp
 +++ b/editor/export/editor_export_platform.cpp
-@@ -35,6 +35,7 @@
- #include "core/crypto/crypto_core.h"
- #include "core/extension/gdextension.h"
- #include "core/io/delta_encoding.h"
-+#include "core/io/config_file.h"
- #include "core/io/dir_access.h"
- #include "core/io/file_access_encrypted.h"
- #include "core/io/file_access_pack.h" // PACK_HEADER_MAGIC, PACK_FORMAT_VERSION
-@@ -118,6 +119,34 @@ Ref<Image> EditorExportPlatform::_load_icon_or_splash_image(const String &p_path
- 	return image;
- }
- 
-+bool EditorExportPlatform::project_has_web_shader_bake_preset() {
-+	// Runs from Main::setup2() before the rendering server is created: the editor's
-+	// export-preset store is populated later (EditorExport::load_config()), so read
-+	// the project's preset file directly. The renderer feature set has to be known
-+	// before the renderer exists because shader group hashes (which the bake depends
-+	// on) are computed when the renderer initializes its shaders.
-+	Ref<ConfigFile> presets;
-+	presets.instantiate();
-+	if (presets->load("res://export_presets.cfg") != OK) {
-+		return false;
-+	}
-+	for (const String &section : presets->get_sections()) {
-+		if (!section.begins_with("preset.") || section.ends_with(".options")) {
-+			continue;
-+		}
-+		const String platform = String(presets->get_value(section, "platform", String())).to_lower();
-+		const bool is_web = platform.begins_with("html5") || platform == "web" || platform.begins_with("web ");
-+		if (!is_web) {
-+			continue;
-+		}
-+		const String options_section = section + ".options";
-+		if (presets->has_section(options_section) && bool(presets->get_value(options_section, "shader_baker/enabled", false))) {
-+			return true;
-+		}
-+	}
-+	return false;
-+}
-+
- bool EditorExportPlatform::fill_log_messages(RichTextLabel *p_log, Error p_err) {
- 	bool has_messages = false;
- 
-@@ -594,10 +623,6 @@ Ref<Texture2D> EditorExportPlatform::get_option_icon(int p_index) const {
+@@ -594,10 +594,6 @@ Ref<Texture2D> EditorExportPlatform::get_option_icon(int p_index) const {
  	return theme->get_icon(SNAME("Play"), EditorStringName(EditorIcons));
  }
  
