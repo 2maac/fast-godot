@@ -274,8 +274,30 @@ module reports a detected `*.gdextension` addon at startup (best-effort scan of
   "No default WebRTC extension configured." warning. Binary: **55,455,024 B (52.88 MiB)** —
   the module costs **+1,062,032 B ≈ +1.01 MiB (+1.91 %)** in a macOS arm64 release export with
   `grit/optimize=Speed` and `lto=none` (unused code is dropped by the macOS linker's dead-strip).
-- HTML5 template builds never include this module (`config.py` returns false for `web`).
-- HTML5 template builds never include this module (`config.py` returns false for `web`).
+- HTML5: the module is not built (`config.py` returns false for `web`). A Fast HTML5 export of
+  the same test project (build log: `platform=web … webgpu=yes opengl3=no`, **0**
+  libdatachannel/webrtc_native compile lines) boots in headless Chrome 158 as
+  `WebGPU 1.0 - Forward+`, `Emscripten 6.0.12, single-threaded`: the browser implementation is
+  used unchanged (`WebRTCPeerConnectionJS`/`WebRTCDataChannelJS`, native classes absent), two
+  in-page peers connect over host candidates, the data channel opens, the packet round-trips
+  (`RESULT: PASS`) and the console shows **0 errors/warnings**. The export's `index.wasm`
+  contains **0** libdatachannel/usrsctp/`WebRTCPeerConnectionNative` symbols while `index.js`
+  carries the browser `RTCPeerConnection` glue. Note the web implementation requires the app to
+  call `set_local_description()` from the `session_description_created` handler (the native
+  adapter sets it internally); the verification script was made portable accordingly and passes
+  on both natively and on web.
+- HTML5: the module is not built (`config.py` returns false for `web`). A Fast HTML5 export of
+  the same test project (build log: `platform=web … webgpu=yes opengl3=no`, **0**
+  libdatachannel/webrtc_native compile lines) boots in headless Chrome 158 as
+  `WebGPU 1.0 - Forward+`, `Emscripten 6.0.12, single-threaded`: the browser implementation is
+  used unchanged (`WebRTCPeerConnectionJS`/`WebRTCDataChannelJS`, native classes absent), two
+  in-page peers connect over host candidates, the data channel opens, the packet round-trips
+  (`RESULT: PASS`) and the console shows **0 errors/warnings**. The export's `index.wasm`
+  contains **0** libdatachannel/usrsctp/`WebRTCPeerConnectionNative` symbols while `index.js`
+  carries the browser `RTCPeerConnection` glue. Note the web implementation requires the app to
+  call `set_local_description()` from the `session_description_created` handler (the native
+  adapter sets it internally); the verification script was made portable accordingly and passes
+  on both natively and on web.
 
 ## 9. Limits and gotchas
 
