@@ -1,7 +1,7 @@
 # 0004-webgpu-driver — WebGPU RenderingDevice / RenderingContext driver
 
 **Layer paths:** `patches/0004-webgpu-driver/` (this directory)
-**Files covered:** 37 listed paths (authoritative list: [`0004-webgpu-driver.layer`](0004-webgpu-driver.layer))
+**Files covered:** 37 listed paths — 36 currently change the tree (33 added, 3 modified) and 1 is listed but byte-identical to upstream (`platform/web/api/api.cpp`); authoritative list: [`0004-webgpu-driver.layer`](0004-webgpu-driver.layer)
 **Order:** 4 of 9 — applied after `../0003-web-html5-fast-export/README.md` and before `../0005-engine-renderer-patches/README.md`
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"; see [`../upstream.lock`](../upstream.lock))
 **Related layers:**

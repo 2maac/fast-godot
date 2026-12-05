@@ -1,15 +1,16 @@
 # 0005-engine-renderer-patches — engine, renderer, editor and PCK patches
 
 **Layer paths:** `patches/0005-engine-renderer-patches/` (this directory)
-**Files covered:** 173 listed paths, of which 166 are currently modified and 7 are listed but are
-byte-identical to upstream (see §3): `editor/export/shader_baker/shader_baker_export_plugin.cpp`,
+**Files covered:** 182 listed paths, of which 175 currently differ from upstream (23 added,
+142 modified, 10 deleted) and 7 are listed but are byte-identical to upstream (see §3):
+`editor/export/shader_baker/shader_baker_export_plugin.cpp`,
 `...plugin.h`, `editor/shader/shader_baker/SCsub`, `effects/tone_mapper.cpp`,
 `forward_mobile/scene_forward_mobile{,_inc}.glsl`,
 `servers/rendering/storage/render_scene_buffers.cpp`. Authoritative list:
 [`0005-engine-renderer-patches.layer`](0005-engine-renderer-patches.layer).
 **Order:** 5 of 9 — applied after `../0004-webgpu-driver/README.md` and before
-`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (~9.9 k added /
-~2.8 k removed lines) and the one most future engine work will touch.
+`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (10,004 added /
+2,835 removed lines) and the one most future engine work will touch.
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` (see [`../upstream.lock`](../upstream.lock))
 **Related layers:**
 - `../0001-modules-grit/README.md` — per-project template builds, export plugin that drives them.
@@ -79,16 +80,19 @@ The driver (layer `0004`) implements interfaces declared here. The additions (al
 Design rule: every trait is optional with a safe default; only the WebGPU driver overrides it, so
 native behaviour is unchanged unless the feature is explicitly used.
 
-## 3. File map (grouped; 173 paths)
+## 3. File map (grouped; 182 paths)
 
 **Top-level build files**
 `SConstruct`, `methods.py`, `core/SCsub` (generated-encryption-key target), `editor/shader/shader_baker/SCsub` (listed, unmodified), `platform/linuxbsd/SCsub`, `platform/windows/SCsub`, `platform/linuxbsd/grit_glibc_compat.c`, `main/main_builders.py`.
 
 **core/**
-`core/config/project_settings.{cpp,h}` (settings registration plumbing), `core/core_builders.py` (white-box AES-256 T-table generator + split-share key form + anti-debug prelude), `core/crypto/ghash.{cpp,h}` (GMAC GF(2^128), portable table + PMULL/PCLMULQDQ paths), `core/debugger/frame_profile.h` (marks/counters), `core/io/file_access_encrypted.{cpp,h}` (V2 writer/streaming decoder), `core/io/file_access_pack.{cpp,h}` (pack directory/entry authentication, short-read/`ERR_FILE_CORRUPT` propagation), `core/io/logger.cpp`, `core/io/resource_loader.cpp` (loader-task decode context; **do not modify `ResourceLoader::_run_load_task()`**), `core/object/object.h`, `core/object/script_language.h` (three generated key symbols), `core/object/worker_thread_pool.cpp` (threaded loader-task decode behaviour), `core/os/secure_memory.{cpp,h}` (zeroing helpers), `core/variant/variant.h`, `core/variant/variant_internal.h`.
+`core/config/project_settings.{cpp,h}` (settings registration plumbing), `core/register_core_types.cpp` (`threading/worker_pool/web_pthread_headroom` default), `core/core_bind.{cpp,h}` (`OS.get_thread_count()` binding), `core/core_builders.py` (white-box AES-256 T-table generator + split-share key form + anti-debug prelude), `core/crypto/ghash.{cpp,h}` (GMAC GF(2^128), portable table + PMULL/PCLMULQDQ paths), `core/debugger/frame_profile.h` (marks/counters), `core/io/file_access_encrypted.{cpp,h}` (V2 writer/streaming decoder), `core/io/file_access_pack.{cpp,h}` (pack directory/entry authentication, short-read/`ERR_FILE_CORRUPT` propagation), `core/io/logger.cpp`, `core/io/resource_loader.cpp` (loader-task decode context; **do not modify `ResourceLoader::_run_load_task()`**), `core/object/object.h`, `core/object/script_language.h` (three generated key symbols), `core/object/worker_thread_pool.cpp` (threaded loader-task decode behaviour), `core/os/secure_memory.{cpp,h}` (zeroing helpers), `core/os/thread.{cpp,h}` (live engine thread counter), `core/variant/variant.h`, `core/variant/variant_internal.h`.
 
 **doc/classes**
-`ProjectSettings.xml`, `RenderingServer.xml`, `Viewport.xml` (documentation for the settings/enums added by this layer; the former dynamic-resolution entries are gone).
+`ProjectSettings.xml`, `RenderingServer.xml`, `Viewport.xml` (documentation for the settings/enums added by this layer; the former dynamic-resolution entries are gone), `OS.xml`, `WorkerThreadPool.xml` (the `get_thread_count()` methods, §4.2/§4.3).
+
+**drivers/apple/**
+`drivers/apple/thread_apple.{cpp,h}` (Apple `Thread` override of the live-thread counter, §4.3).
 
 **editor/**
 `editor/editor_node.cpp`, `editor/export/editor_export.{cpp,h}`, `editor_export_platform.h`,
