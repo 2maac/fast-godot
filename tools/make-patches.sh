@@ -44,7 +44,11 @@ for list in "$PATCH_DIR"/*/*.layer; do
 			}
 		fi
 	done < <(git -C "$SRC" ls-files --others -- "${paths[@]}" 2>/dev/null || true)
-	git -C "$SRC" diff --binary "$PINNED" -- "${paths[@]}" > "$dir/$name.patch" 2>/dev/null || \
-		git -C "$SRC" diff --binary HEAD -- "${paths[@]}" > "$dir/$name.patch"
+	# Fix the abbreviation length: git otherwise scales the abbreviated blob
+	# hashes in `index` lines with the repository's object count, so the same tree
+	# regenerated in a smaller repo (fresh clone, slim history-free repo) would not
+	# reproduce the committed patches byte-for-byte.
+	git -C "$SRC" diff --binary --abbrev=11 "$PINNED" -- "${paths[@]}" > "$dir/$name.patch" 2>/dev/null || \
+		git -C "$SRC" diff --binary --abbrev=11 HEAD -- "${paths[@]}" > "$dir/$name.patch"
 	echo "$name.patch $(wc -c < "$dir/$name.patch") bytes"
 done
