@@ -1,5 +1,5 @@
 diff --git a/platform/web/detect.py b/platform/web/detect.py
-index 36aae28ee67..5bf9756bb78 100644
+index 36aae28ee67..27e164574fe 100644
 --- a/platform/web/detect.py
 +++ b/platform/web/detect.py
 @@ -40,6 +40,10 @@ def get_opts():
@@ -89,8 +89,9 @@ index 36aae28ee67..5bf9756bb78 100644
          env.Append(CCFLAGS=["-pthread"])
          env.Append(LINKFLAGS=["-pthread"])
          env.Append(LINKFLAGS=[f"-sDEFAULT_PTHREAD_STACK_SIZE={env['default_pthread_stack_size']}KB"])
-         env.Append(LINKFLAGS=["-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||8\""])
+-        env.Append(LINKFLAGS=["-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||8\""])
 -        env.Append(LINKFLAGS=["-sMAXIMUM_MEMORY=2048MB"])
++        env.Append(LINKFLAGS=["-sPTHREAD_POOL_SIZE=\"Module['emscriptenPoolSize']||Math.max(2,navigator.hardwareConcurrency||4)\""])
 +        env.Append(LINKFLAGS=[f"-sMAXIMUM_MEMORY={env['maximum_memory']}MB"])
  
      elif env["proxy_to_pthread"]:
@@ -851,29 +852,32 @@ index 30cc1df979f..1d748a437c6 100644
  extern int godot_js_display_touchscreen_is_available();
  extern int godot_js_display_is_swap_ok_cancel();
 diff --git a/platform/web/js/engine/config.js b/platform/web/js/engine/config.js
-index d78f1e61fc4..7997c3317b3 100644
+index d78f1e61fc4..2e2c343c424 100644
 --- a/platform/web/js/engine/config.js
 +++ b/platform/web/js/engine/config.js
-@@ -11,6 +11,18 @@
+@@ -11,6 +11,21 @@
   */
  const EngineConfig = {}; // eslint-disable-line no-unused-vars
  
 +/**
 + * Default preallocated pthread-pool size for a game export: the machine's core
-+ * count, clamped to the 2..8 range the web template is built for (the wasm
-+ * `PTHREAD_POOL_SIZE` expression is `Module['emscriptenPoolSize'] || 8`).
++ * count, with a floor of 2 so the pool can still make progress on a 1-core
++ * browser. The upper clamp is the reported core count itself (no fixed cap), so
++ * a 10-core machine preallocates 10 workers instead of growing 2 of them
++ * dynamically at startup. The wasm `PTHREAD_POOL_SIZE` expression is
++ * `Module['emscriptenPoolSize'] || Math.max(2, navigator.hardwareConcurrency || 4)`.
 + * @return {number}
 + * @ignore
 + */
 +function defaultEmscriptenPoolSize() {
 +	const cores = (typeof (navigator) !== 'undefined' && navigator.hardwareConcurrency) || 4;
-+	return Math.max(2, Math.min(8, cores));
++	return Math.max(2, cores);
 +}
 +
  /**
   * @struct
   * @constructor
-@@ -138,23 +150,33 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -138,23 +153,33 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  		 */
  		gdextensionLibs: [],
  		/**
@@ -918,7 +922,7 @@ index d78f1e61fc4..7997c3317b3 100644
  		/**
  		 * A MessagePort used to send debug messages when using protocol messageport://
  		 * @export
-@@ -289,14 +311,38 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -289,14 +314,38 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  	 */
  	Config.prototype.update = function (opts) {
  		const config = opts || {};
@@ -965,7 +969,7 @@ index d78f1e61fc4..7997c3317b3 100644
  	};
  
  	/**
-@@ -314,7 +360,10 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -314,7 +363,10 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  			'thisProgram': this.executable,
  			'noExitRuntime': false,
  			'dynamicLibraries': [`${loadPath}.side.wasm`].concat(this.gdextensionLibs),
@@ -977,7 +981,7 @@ index d78f1e61fc4..7997c3317b3 100644
  			'instantiateWasm': function (imports, onSuccess) {
  				function done(result) {
  					onSuccess(result['instance'], result['module']);
-@@ -388,7 +437,6 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
+@@ -388,7 +440,6 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
  			'canvasResizePolicy': this.canvasResizePolicy,
  			'locale': locale,
  			'virtualKeyboard': this.experimentalVK,

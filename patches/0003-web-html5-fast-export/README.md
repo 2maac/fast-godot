@@ -110,9 +110,16 @@ here; the layer file is authoritative and matches the patch headers (verify the 
   fields; `Module` construction passes the device to Emscripten when set (the C++ reader is layer
   0004). `update()` copies an explicit key list with defaults (Closure-Compiler renaming made the old
   "iterate `cfg`" loop unsafe). `defaultEmscriptenPoolSize()` =
-  `clamp(navigator.hardwareConcurrency, 2, 8)` (fallback 4), feeding `Module['emscriptenPoolSize']`
-  unless pinned (link expr: `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||8"`), replacing the
-  removed `threads/emscripten_pool_size` and `godotPoolSize` plumbing.
+  `Math.max(2, navigator.hardwareConcurrency)` (fallback 4) — the pool is preallocated to the reported
+  core count (floor 2, **no fixed 8 cap**), matching the `WorkerThreadPool` size so no worker has to be
+  spawned lazily at engine start. It feeds `Module['emscriptenPoolSize']` unless pinned (link expr:
+  `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||Math.max(2,navigator.hardwareConcurrency||4)"`),
+  replacing the removed `threads/emscripten_pool_size` and `godotPoolSize` plumbing. Emscripten
+  documents `navigator.hardwareConcurrency` as the expression that provides "exactly enough workers
+  for a threadpool equal to the number of cores": any `pthread_create` beyond the pool needs the main
+  thread to yield to the JS event loop for the new Worker to start, which an engine creating its
+  threads inside the wasm entry point does not do — exhausting the pool prints
+  `PTHREAD_POOL_SIZE_STRICT`'s "thread pool is exhausted" warning and risks a deadlock.
 - `engine.js`:
   - **rAF refresh-rate probe** (new): a `requestAnimationFrame` loop samples the display cadence
     while the wasm is still loading. One-second windows, at most 6 windows / 8 s; deltas above 250 ms
@@ -171,7 +178,7 @@ here; the layer file is authoritative and matches the patch headers (verify the 
   `--use-port=emdawnwebgpu` to `CCFLAGS`/`LINKFLAGS` (Emscripten 4.0.10+; `-sUSE_WEBGPU=1` was
   removed in 5.0). Threads branch rewritten (comment dated 2026-11-28): `PTHREAD_NO_RENAME`,
   `-pthread` in `CCFLAGS`/`LINKFLAGS`, `-sDEFAULT_PTHREAD_STACK_SIZE={default_pthread_stack_size}KB`,
-  `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||8"`,
+  `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||Math.max(2,navigator.hardwareConcurrency||4)"`,
   `-sMAXIMUM_MEMORY={maximum_memory}MB`. (The old `-sUSE_PTHREADS` + `PTHREAD_POOL_SIZE=0` scheme
   compiled without `__EMSCRIPTEN_PTHREADS__` and started pthreads lazily inside the wasm entry point,
   wedging the page — the historical TPS-demo observation.) `-sABORTING_MALLOC=0` is explicit (malloc
@@ -223,7 +230,7 @@ re-export both (V1/MD5 is refused).
 | `platform/web/export/export_plugin.cpp` | Inherited stock web export (options, HTML config, extraction, PWA, encryption via `save_pack()`); new renderer + CFFI validation. |
 | `platform/web/export/export_plugin.h` and `platform/web/export/export_plugin_fast.h` | Renderer/CFFI check declarations; `EditorExportPlatformWebFast` (name, `res://exports/web_fast.zip` resolution, template-missing error filtering). |
 | `platform/web/godot_js.h` | Drops the thread-pool-size query; adds the refresh-rate getter. |
-| `platform/web/js/engine/config.js` | `renderingDriver`, `preinitializedWebGPUDevice`, explicit option parsing, pthread-pool default (`clamp(hardwareConcurrency,2,8)`). |
+| `platform/web/js/engine/config.js` | `renderingDriver`, `preinitializedWebGPUDevice`, explicit option parsing, pthread-pool default (`max(2,hardwareConcurrency)`, no 8 cap). |
 | `platform/web/js/engine/engine.js` | rAF refresh-rate probe; `Engine.requestWebGPUDevice()` (features/limits/device-loss handlers); device pre-init in `startGame()`. |
 | `platform/web/js/libs/audio.worklet.js` | Bounded pending input chunks with acks and timestamps. |
 | `platform/web/js/libs/library_godot_audio.js` | `GodotAudioInputBridge` external media input, deferred connect, stale-input drop, subarray fix, safer stop. |
@@ -278,7 +285,7 @@ GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --path /path/
 | WASM memory ceiling | `maximum_memory` scons option → `-sMAXIMUM_MEMORY=<n>MB` (`platform/web/detect.py`) | threaded templates only; default 2048 MiB |
 | ceiling override (env) | `GRIT_WEB_MAX_MEMORY` (`tools/grit_build.py`, 0007) | integer MiB |
 | ceiling override (project) | `[grit] export/web_max_memory_mb` in `project.godot` (0007) | 0/absent = automatic |
-| pthread pool | `Module['emscriptenPoolSize']` ← `defaultEmscriptenPoolSize()` = `clamp(navigator.hardwareConcurrency,2,8)` (`config.js`); link expr in `detect.py` | |
+| pthread pool | `Module['emscriptenPoolSize']` ← `defaultEmscriptenPoolSize()` = `max(2, navigator.hardwareConcurrency)` (`config.js`); link expr in `detect.py` — prealloc == reported cores, so no lazy worker spawns at startup | |
 | processor/worker count | `navigator.hardwareConcurrency` (`library_godot_os.js`) → `OS_Web::get_processor_count()` → `WorkerThreadPool` | |
 | cross-origin isolation | `window.crossOriginIsolated` (`js/engine/features.js`) | required only for `threads=yes` |
 
