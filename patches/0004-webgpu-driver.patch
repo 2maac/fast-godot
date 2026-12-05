@@ -193,10 +193,10 @@ index 00000000000..24c02bb2792
 +clear error message if the browser doesn't support it.
 diff --git a/drivers/webgpu/SCsub b/drivers/webgpu/SCsub
 new file mode 100644
-index 00000000000..81d7b335658
+index 00000000000..760d93bc64c
 --- /dev/null
 +++ b/drivers/webgpu/SCsub
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,775 @@
 +#!/usr/bin/env python
 +from misc.utility.scons_hints import *
 +
@@ -928,6 +928,7 @@ index 00000000000..81d7b335658
 +            "#drivers/webgpu/spirv_preprocess.cpp",
 +            "#drivers/webgpu/spirv_to_wgsl.cpp",
 +            "#drivers/webgpu/rendering_shader_container_webgpu.cpp",
++            "#drivers/webgpu/webgpu_project_settings.cpp",
 +        ],
 +    )
 +    env.drivers_sources += spirv_tools_obj
@@ -1684,10 +1685,10 @@ index 00000000000..35b40d0bf13
 +#endif // PIXEL_FORMATS_WEBGPU_H
 diff --git a/drivers/webgpu/rendering_context_driver_webgpu.cpp b/drivers/webgpu/rendering_context_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..0d3c000d1e0
+index 00000000000..c360dda9175
 --- /dev/null
 +++ b/drivers/webgpu/rendering_context_driver_webgpu.cpp
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,261 @@
 +/**************************************************************************/
 +/*  rendering_context_driver_webgpu.cpp                                   */
 +/**************************************************************************/
@@ -1721,6 +1722,7 @@ index 00000000000..0d3c000d1e0
 +#ifdef WEBGPU_ENABLED
 +
 +#include "rendering_context_driver_webgpu.h"
++#include "webgpu_project_settings.h"
 +#include "rendering_device_driver_webgpu.h"
 +
 +// html5_webgpu.h was removed in Emscripten 5.x when USE_WEBGPU was dropped.
@@ -1778,7 +1780,9 @@ index 00000000000..0d3c000d1e0
 +	device_info.vendor = Vendor::VENDOR_UNKNOWN;
 +	device_info.type = DEVICE_TYPE_INTEGRATED_GPU;
 +
-+	print_verbose("WebGPU: Device imported from JS successfully.");
++	if (WebGpuSettings::debug_console()) {
++		print_line("WebGPU: Device imported from JS successfully.");
++	}
 +	return OK;
 +}
 +
@@ -2059,10 +2063,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..4bf37ce460c
+index 00000000000..f419e5e27af
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11842 @@
+@@ -0,0 +1,11834 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -2109,10 +2113,12 @@ index 00000000000..4bf37ce460c
 +#include "core/os/mutex.h"
 +#include "core/os/os.h"
 +#include "core/templates/hash_map.h"
++#include "core/variant/variant_utility.h"
 +#include "core/version.h"
 +#include "core/templates/hashfuncs.h"
 +
 +#include "tint_wrapper.h"
++#include "webgpu_project_settings.h"
 +
 +#include <cstdio>
 +#include <webgpu/webgpu.h>
@@ -2121,18 +2127,24 @@ index 00000000000..4bf37ce460c
 +#include <cstring>
 +#include <vector>
 +
-+// Define WEBGPU_VERBOSE to enable diagnostic console.log prints in the browser.
-+// These are disabled by default for production builds.
-+// #define WEBGPU_VERBOSE
++// Diagnostic console.log prints are controlled by the project settings section
++// "WebGPU" (`webgpu/debug/console`), never by a build define. They are off unless
++// that setting is enabled.
++#define WEBGPU_DIAG(...) \
++	do { \
++		if (WebGpuSettings::debug_console()) { \
++			EM_ASM(__VA_ARGS__); \
++		} \
++	} while (0)
++#define WEBGPU_DIAG_INT(...) (WebGpuSettings::debug_console() ? EM_ASM_INT(__VA_ARGS__) : 0)
 +
-+#ifdef WEBGPU_VERBOSE
-+#define WEBGPU_DIAG(...) EM_ASM(__VA_ARGS__)
-+#define WEBGPU_DIAG_INT(...) EM_ASM_INT(__VA_ARGS__)
-+
-+#else
-+#define WEBGPU_DIAG(...) ((void)0)
-+#define WEBGPU_DIAG_INT(...) 0
-+#endif
++// WebGPU-specific diagnostic line that used to be `print_verbose` (verbose is a
++// global engine flag; these lines now follow `webgpu/debug/console` only).
++static void webgpu_console_print(const String &p_text) {
++	if (WebGpuSettings::debug_console()) {
++		print_line(p_text);
++	}
++}
 +
 +// -----------------------------------------------------------------------------
 +// Render-pass encoder call replay.
@@ -2586,7 +2598,7 @@ index 00000000000..4bf37ce460c
 +	const double tint_ms = emscripten_get_now() - tint_start;
 +	_creation_stats.tint_ms += tint_ms;
 +	_frame_tint_ms += tint_ms;
-+	print_verbose(vformat("WebGPU: Tint translated SPIR-V %016x (%d bytes) in %.1f ms", spv_hash, p_spv_size, tint_ms));
++	webgpu_console_print(vformat("WebGPU: Tint translated SPIR-V %016x (%d bytes) in %.1f ms", spv_hash, p_spv_size, tint_ms));
 +
 +	if (wgsl_str) {
 +		_spv_to_wgsl_cache[spv_hash] = String(wgsl_str);
@@ -2671,16 +2683,6 @@ index 00000000000..4bf37ce460c
 +
 +RenderingDeviceDriverWebGPU::RenderingDeviceDriverWebGPU(RenderingContextDriverWebGPU *p_context_driver) {
 +	context_driver = p_context_driver;
-+	GLOBAL_DEF("rendering/webgpu/debug_frames", false);
-+	// Log a `[HITCH]` line for every frame slower than this many milliseconds.
-+	// 0 disables it. Diagnostic only; the per-second [PERF] line always reports
-+	// the window's worst frame and 20/40 ms drop counts.
-+	GLOBAL_DEF("rendering/webgpu/hitch_log_ms", 0);
-+	// Asynchronous render pipeline compilation: the browser compiles specialized
-+	// pipelines in the GPU process while the renderer keeps drawing with ubershaders.
-+	// On by default for every project; a project can opt out by setting it to false
-+	// (kept for A/B testing and as an emergency escape hatch).
-+	GLOBAL_DEF("rendering/webgpu/async_pipeline_compilation", true);
 +}
 +
 +RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
@@ -3072,11 +3074,11 @@ index 00000000000..4bf37ce460c
 +	// kick off a parallel createRenderPipelineAsync() to catch validation errors
 +	// that the error-scope path misses (Dawn may defer validation past popErrorScope).
 +	//
-+	// Gated behind WEBGPU_VERBOSE because the parallel async pipeline creation
-+	// doubles every render-pipeline compile, and the per-module getCompilationInfo()
-+	// forces a sync compile path. On shiny_gen with ~383 shaders, leaving these on
-+	// adds ~12s to startup. Re-enable by uncommenting #define WEBGPU_VERBOSE above.
-+#ifdef WEBGPU_VERBOSE
++	// Enabled by `webgpu/debug/console`. The parallel async pipeline creation doubles
++	// every render-pipeline compile and the per-module getCompilationInfo() forces a
++	// sync compile path, so on a scene with ~383 shaders this adds ~12s to startup:
++	// keep it off unless debugging.
++	if (WebGpuSettings::debug_console()) {
 +	MAIN_THREAD_EM_ASM({
 +		var d = Module['preinitializedWebGPUDevice'];
 +		if (!d) { console.error('[DIAG-PATCH] preinitializedWebGPUDevice missing'); return; }
@@ -3182,7 +3184,11 @@ index 00000000000..4bf37ce460c
 +			d._plytPatched = true;
 +		}
 +	});
-+#endif // WEBGPU_VERBOSE
++	}
++
++	if (WebGpuSettings::debug_console()) {
++		print_line("[WebGPU] device " + VariantUtilityFunctions::var_to_str(get_debug_device_info()));
++	}
 +
 +	return OK;
 +}
@@ -3212,7 +3218,7 @@ index 00000000000..4bf37ce460c
 +	// and RenderingDeviceDriver::get_last_frame_gpu_time_usec).
 +	timestamp_supported = false;
 +	if (wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery)) {
-+		print_verbose("WebGPU: Timestamp query feature is available (readback disabled due to buffer mapping issue).");
++		webgpu_console_print("WebGPU: Timestamp query feature is available (readback disabled due to buffer mapping issue).");
 +	}
 +
 +	// float32-filterable: required for linear sampling of R32Float / RG32Float / RGBA32Float.
@@ -3220,7 +3226,7 @@ index 00000000000..4bf37ce460c
 +	// without this feature those samplers must fall back to NEAREST.
 +	float32_filterable_supported = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
 +	if (float32_filterable_supported) {
-+		print_verbose("WebGPU: float32-filterable feature is available.");
++		webgpu_console_print("WebGPU: float32-filterable feature is available.");
 +	} else {
 +		WARN_PRINT("WebGPU: float32-filterable feature NOT available — 32F linear sampling will fall back to nearest.");
 +	}
@@ -3230,7 +3236,7 @@ index 00000000000..4bf37ce460c
 +	// (particles, post-processing compositing).
 +	float32_blendable_supported = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Blendable);
 +	if (float32_blendable_supported) {
-+		print_verbose("WebGPU: float32-blendable feature is available.");
++		webgpu_console_print("WebGPU: float32-blendable feature is available.");
 +	} else {
 +		WARN_PRINT("WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.");
 +	}
@@ -3243,7 +3249,7 @@ index 00000000000..4bf37ce460c
 +		return (d && d.features && d.features.has('texture-formats-tier1')) ? 1 : 0;
 +	});
 +	if (has_texture_formats_tier1) {
-+		print_verbose("WebGPU: texture-formats-tier1 feature is available — r8/rg8 storage formats supported natively.");
++		webgpu_console_print("WebGPU: texture-formats-tier1 feature is available — r8/rg8 storage formats supported natively.");
 +	}
 +
 +	// readonly_and_readwrite_storage_textures is a WGSL language feature, not a
@@ -3259,9 +3265,9 @@ index 00000000000..4bf37ce460c
 +		return (d && d.features && d.features.has('texture-formats-tier2')) ? 1 : 0;
 +	});
 +	if (has_rw_storage_textures) {
-+		print_verbose("WebGPU: readonly-and-readwrite-storage-textures feature is available.");
++		webgpu_console_print("WebGPU: readonly-and-readwrite-storage-textures feature is available.");
 +	} else {
-+		print_verbose("WebGPU: readonly-and-readwrite-storage-textures NOT available — will split read_write storage textures.");
++		webgpu_console_print("WebGPU: readonly-and-readwrite-storage-textures NOT available — will split read_write storage textures.");
 +	}
 +
 +	// depth32float-stencil8: Forward+ allocates its depth-stencil target as
@@ -3276,7 +3282,7 @@ index 00000000000..4bf37ce460c
 +		return (d && d.features && d.features.has('depth32float-stencil8')) ? 1 : 0;
 +	});
 +	if (has_depth32float_stencil8) {
-+		print_verbose("WebGPU: depth32float-stencil8 feature is available.");
++		webgpu_console_print("WebGPU: depth32float-stencil8 feature is available.");
 +	}
 +
 +	// Optional texture-compression families. The JS shell opts in to these when
@@ -3286,13 +3292,13 @@ index 00000000000..4bf37ce460c
 +	has_texture_compression_etc2 = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionETC2);
 +	has_texture_compression_astc = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionASTC);
 +	if (has_texture_compression_bc) {
-+		print_verbose("WebGPU: texture-compression-bc feature is available.");
++		webgpu_console_print("WebGPU: texture-compression-bc feature is available.");
 +	}
 +	if (has_texture_compression_etc2) {
-+		print_verbose("WebGPU: texture-compression-etc2 feature is available.");
++		webgpu_console_print("WebGPU: texture-compression-etc2 feature is available.");
 +	}
 +	if (has_texture_compression_astc) {
-+		print_verbose("WebGPU: texture-compression-astc feature is available.");
++		webgpu_console_print("WebGPU: texture-compression-astc feature is available.");
 +	}
 +
 +	// Multiview not supported in WebGPU.
@@ -4735,7 +4741,7 @@ index 00000000000..4bf37ce460c
 +	if (p_tex->depth_view == nullptr) {
 +		WARN_PRINT_ONCE("WebGPU: failed to create a depth-only view of a depth texture for a Depth-sample-type binding.");
 +	} else {
-+		print_verbose("WebGPU: created a depth-only view of a depth texture for a Depth-sample-type binding.");
++		webgpu_console_print("WebGPU: created a depth-only view of a depth texture for a Depth-sample-type binding.");
 +	}
 +	return p_tex->depth_view;
 +}
@@ -5877,14 +5883,14 @@ index 00000000000..4bf37ce460c
 +		wgpuQueueSubmit(queue, wgpu_cmd_buffers.size(), wgpu_cmd_buffers.ptr());
 +		perf.queue_submits++;
 +		// Diagnostic: log submit count for the first few frames.
-+#ifdef WEBGPU_VERBOSE
-+		static int _submit_log = 0;
-+		if (_submit_log < 10) {
-+			EM_ASM({ console.log('[DIAG-SUBMIT] frame=' + $0 + ' cmds=' + $1); },
-+					_submit_log, (int)wgpu_cmd_buffers.size());
-+			_submit_log++;
++		if (WebGpuSettings::debug_console()) {
++			static int _submit_log = 0;
++			if (_submit_log < 10) {
++				EM_ASM({ console.log('[DIAG-SUBMIT] frame=' + $0 + ' cmds=' + $1); },
++						_submit_log, (int)wgpu_cmd_buffers.size());
++				_submit_log++;
++			}
 +		}
-+#endif // WEBGPU_VERBOSE
 +	}
 +
 +	// Signal fence when GPU work completes via async callback.
@@ -6201,7 +6207,7 @@ index 00000000000..4bf37ce460c
 +	if (!sc->configured || context_driver->surface_get_needs_resize(sc->surface_id)) {
 +		// Not yet sized or surface dimensions changed — request a resize.
 +		if (!sc->configured) {
-+			print_verbose("WebGPU: swap_chain_acquire_framebuffer: not configured, requesting resize");
++			webgpu_console_print("WebGPU: swap_chain_acquire_framebuffer: not configured, requesting resize");
 +		}
 +		r_resize_required = true;
 +		return FramebufferID();
@@ -6426,7 +6432,7 @@ index 00000000000..4bf37ce460c
 +	shader->push_constant_binding = wg_container->get_push_constant_binding();
 +	shader->push_constant_size = shader_refl.push_constant_size;
 +
-+	print_verbose(vformat("WebGPU: shader_create_from_container '%s' (%d stages, push_const_size=%d)", shader->name, (int)p_shader_container->shaders.size(), (int)shader_refl.push_constant_size));
++	webgpu_console_print(vformat("WebGPU: shader_create_from_container '%s' (%d stages, push_const_size=%d)", shader->name, (int)p_shader_container->shaders.size(), (int)shader_refl.push_constant_size));
 +
 +	String error_text;
 +
@@ -6564,7 +6570,7 @@ index 00000000000..4bf37ce460c
 +			shader->stage_spirv[(int)s.shader_stage] = spv_bytes;
 +		} else {
 +			// Hand-written WGSL must not go through the SPIR-V cache / Tint.
-+			print_verbose(vformat("WebGPU: raw WGSL for '%s' stage %d, Tint bypassed.", shader->name, (int)s.shader_stage));
++			webgpu_console_print(vformat("WebGPU: raw WGSL for '%s' stage %d, Tint bypassed.", shader->name, (int)s.shader_stage));
 +		}
 +
 +		// emdawnwebgpu does NOT support WGPUShaderSourceSPIRV — it's a thin wrapper
@@ -6929,7 +6935,7 @@ index 00000000000..4bf37ce460c
 +				// Log the transformed WGSL for debugging.
 +				WEBGPU_DIAG({ console.log('[RW-SPLIT] Split ' + $0 + ' read_write storage texture(s)'); },
 +						(int)rw_infos.size());
-+				print_verbose("WebGPU rw_storage split WGSL:\n" + ws);
++				webgpu_console_print("WebGPU rw_storage split WGSL:\n" + ws);
 +
 +				free(wgsl_str);
 +				CharString cs = ws.utf8();
@@ -7089,7 +7095,7 @@ index 00000000000..4bf37ce460c
 +				}
 +				WEBGPU_DIAG({ console.log('[READ-CONVERT] Converted ' + $0 + ' read-only storage texture(s) to sampled'); },
 +					(int)ro_infos.size());
-+				print_verbose("WebGPU read_storage→sampled WGSL:\n" + ws);
++				webgpu_console_print("WebGPU read_storage→sampled WGSL:\n" + ws);
 +
 +				free(wgsl_str);
 +				CharString cs = ws.utf8();
@@ -7549,7 +7555,7 @@ index 00000000000..4bf37ce460c
 +	// what made baked builds re-run Tint for every distinct pipeline.
 +	shader->has_override_declarations = wg_container->has_complete_specialization();
 +	if (shader->has_override_declarations) {
-+		print_verbose(vformat("WebGPU: shader '%s' has %s; pipeline constants are used for specialization.", shader->name, detected_override_declarations ? "WGSL override declarations" : "no specialization constants"));
++		webgpu_console_print(vformat("WebGPU: shader '%s' has %s; pipeline constants are used for specialization.", shader->name, detected_override_declarations ? "WGSL override declarations" : "no specialization constants"));
 +	}
 +
 +	if (!error_text.is_empty()) {
@@ -7684,7 +7690,7 @@ index 00000000000..4bf37ce460c
 +					if (raw_wgsl_shader && !is_depth && comp != 2 && comp != 3) {
 +						// One line per sampled binding so a black frame / bind-group
 +						// validation error can be traced to the inferred sample type.
-+						print_verbose(vformat("WebGPU raw WGSL '%s': set %d binding %d f32 sampled texture -> %s.",
++						webgpu_console_print(vformat("WebGPU raw WGSL '%s': set %d binding %d f32 sampled texture -> %s.",
 +								shader->name, (int)set, u.binding, raw_unfilterable_float ? "unfilterable-float" : "float"));
 +					}
 +					bge.layout_entry = entry;
@@ -11249,8 +11255,7 @@ index 00000000000..4bf37ce460c
 +
 +	// --- Begin render pass ---
 +	// --- Diagnostic: verify swap chain view maps to correct JS object ---
-+#ifdef WEBGPU_VERBOSE
-+	if (rp->is_swap_chain_pass && color_attachments.size() > 0) {
++	if (WebGpuSettings::debug_console() && rp->is_swap_chain_pass && color_attachments.size() > 0) {
 +		static int _sc_view_log = 0;
 +		if (_sc_view_log < 5) {
 +			WGPUTextureView view = color_attachments[0].view;
@@ -11284,7 +11289,6 @@ index 00000000000..4bf37ce460c
 +			_sc_view_log++;
 +		}
 +	}
-+#endif // WEBGPU_VERBOSE
 +
 +	WGPURenderPassDescriptor pass_desc = {};
 +	pass_desc.colorAttachmentCount = color_attachments.size();
@@ -13423,7 +13427,7 @@ index 00000000000..4bf37ce460c
 +// =============================================================================
 +
 +void RenderingDeviceDriverWebGPU::begin_segment(uint32_t p_frame_index, uint32_t p_frames_drawn) {
-+	if (bool(GLOBAL_GET("rendering/webgpu/debug_frames"))) {
++	if (WebGpuSettings::debug_frame_counters()) {
 +		EM_ASM({
 +			console.log('[DBGFRAME] f=' + $0 + ' drawn=' + $1 + ' passes=' + $2 + ' draws=' + $3 +
 +				' resAtt=' + $4 + ' resCmd=' + $5 + ' ringOF=' + $6 + ' passFlush=' + $7);
@@ -13440,18 +13444,15 @@ index 00000000000..4bf37ce460c
 +	swapchain_pass_cleared = false;
 +	frames_drawn = p_frames_drawn;
 +
-+	// Performance counter tracking. The 1 Hz `[PERF]` summary is a development
-+	// aid only: release/production templates compile it out entirely so the
-+	// browser console stays clean (the counters themselves are cheap increments).
-+#ifdef DEBUG_ENABLED
++	// Performance counter tracking. The 1 Hz `[PERF]` summary is only printed when
++	// the project enables `webgpu/debug/perf_1hz`; the counters are cheap.
 +	perf.frames_since_log++;
-+#endif
 +	double now = EM_ASM_DOUBLE({ return performance.now(); });
 +
 +	// Wall-clock frame time since the previous segment. In the browser this is
 +	// what the user feels (vsync wait included), so it catches hitches that the
 +	// 1 s FPS average hides. Also attribute the frame that just ended to the GPU
-+	// churn it caused, and log frames over `rendering/webgpu/hitch_log_ms`.
++	// churn it caused, and log frames over `webgpu/debug/hitch_log_ms`.
 +	perf.frame_tint_ms = _frame_tint_ms;
 +	_frame_tint_ms = 0.0;
 +	if (perf.last_segment_time > 0) {
@@ -13469,7 +13470,7 @@ index 00000000000..4bf37ce460c
 +		}
 +		static double hitch_log_ms = -1.0;
 +		if (hitch_log_ms < 0.0) {
-+			hitch_log_ms = (double)(int)GLOBAL_GET("rendering/webgpu/hitch_log_ms");
++			hitch_log_ms = (double)WebGpuSettings::debug_hitch_log_ms();
 +		}
 +		if (hitch_log_ms > 0.0 && frame_ms >= hitch_log_ms) {
 +			EM_ASM({
@@ -13486,7 +13487,7 @@ index 00000000000..4bf37ce460c
 +	perf.last_segment_time = now;
 +	perf.reset_frame_churn();
 +
-+#ifdef DEBUG_ENABLED
++	if (WebGpuSettings::debug_perf_1hz()) {
 +	if (perf.last_log_time == 0) {
 +		perf.last_log_time = now;
 +	} else if (now - perf.last_log_time >= 1000.0) {
@@ -13541,10 +13542,22 @@ index 00000000000..4bf37ce460c
 +				cs.spec_modules, cs.spec_ms, cs.render_pipelines, cs.render_pipeline_ms, cs.compute_pipelines, cs.compute_pipeline_ms, _spv_to_wgsl_disk_hits, cs.shaders_requested, _spv_to_wgsl_baked_hits, cs.override_pipelines);
 +		perf.reset();
 +		perf.reset_frame_window();
-+		perf.frames_since_log = 0;
-+		perf.last_log_time = now;
++			perf.frames_since_log = 0;
++			perf.last_log_time = now;
++		}
 +	}
-+#endif // DEBUG_ENABLED
++
++	// Periodic debug stats dump (replaces the removed WebGPU.get_stats() GDScript API).
++	const int stats_interval_ms = WebGpuSettings::debug_stats_interval_ms();
++	if (stats_interval_ms > 0) {
++		static double last_stats_time = 0.0;
++		if (last_stats_time == 0.0) {
++			last_stats_time = now;
++		} else if (now - last_stats_time >= (double)stats_interval_ms) {
++			last_stats_time = now;
++			print_line("[WebGPU] stats " + VariantUtilityFunctions::var_to_str(get_debug_stats()));
++		}
++	}
 +
 +	// Reset push constant ring buffer offset and shadow buffer tracking at the start of each segment.
 +	push_constant_ring_offset = 0;
@@ -13745,10 +13758,7 @@ index 00000000000..4bf37ce460c
 +		// (wgpuDeviceCreateRenderPipelineAsync), so the renderer can keep drawing with
 +		// ubershaders instead of blocking the main thread for seconds per pipeline.
 +		case API_TRAIT_ASYNC_PIPELINE_COMPILATION:
-+			if (async_pipeline_override_set) {
-+				return async_pipeline_override_enabled ? 1 : 0;
-+			}
-+			return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation")) ? 1 : 0;
++			return WebGpuSettings::async_pipeline_compilation() ? 1 : 0;
 +		default: return RenderingDeviceDriver::api_trait_get(p_trait);
 +	}
 +}
@@ -13877,26 +13887,12 @@ index 00000000000..4bf37ce460c
 +	stats["wgsl_disk_hits"] = int(_spv_to_wgsl_disk_hits);
 +	stats["wgsl_baked_hits"] = int(_spv_to_wgsl_baked_hits);
 +	stats["async_pipelines_pending"] = get_pending_async_pipeline_count();
-+	stats["async_pipeline_override"] = async_pipeline_override_set;
 +	stats["async_pipeline_compilation"] = is_async_pipeline_compilation_enabled();
 +	return stats;
 +}
 +
 +bool RenderingDeviceDriverWebGPU::is_async_pipeline_compilation_enabled() const {
-+	if (async_pipeline_override_set) {
-+		return async_pipeline_override_enabled;
-+	}
-+	return bool(GLOBAL_GET("rendering/webgpu/async_pipeline_compilation"));
-+}
-+
-+void RenderingDeviceDriverWebGPU::set_async_pipeline_compilation_enabled(bool p_enabled) {
-+	async_pipeline_override_set = true;
-+	async_pipeline_override_enabled = p_enabled;
-+}
-+
-+void RenderingDeviceDriverWebGPU::clear_async_pipeline_compilation_override() {
-+	async_pipeline_override_set = false;
-+	async_pipeline_override_enabled = false;
++	return WebGpuSettings::async_pipeline_compilation();
 +}
 +
 +int RenderingDeviceDriverWebGPU::get_pending_async_pipeline_count() const {
@@ -13907,10 +13903,10 @@ index 00000000000..4bf37ce460c
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..ca4e90285a9
+index 00000000000..737d315c68e
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,955 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -13964,11 +13960,6 @@ index 00000000000..ca4e90285a9
 +	uint32_t frame_index = 0;
 +	bool swapchain_pass_cleared = false; // first swap-chain pass of the frame defines canvas contents
 +	uint32_t frames_drawn = 0;
-+
-+	// Runtime override for the async-pipeline compilation project setting, used
-+	// by the WebGPU singleton to A/B the feature without re-exporting.
-+	bool async_pipeline_override_set = false;
-+	bool async_pipeline_override_enabled = false;
 +
 +	// Per-frame performance counters (logged once per second via EM_ASM).
 +	struct PerfCounters {
@@ -14324,7 +14315,7 @@ index 00000000000..ca4e90285a9
 +	virtual ~RenderingDeviceDriverWebGPU() override;
 +
 +	// -----------------------------------------------------------------------
-+	// DEBUG / INTROSPECTION (exposed to GDScript through the WebGPU singleton)
++	// DEBUG / INTROSPECTION (project-settings driven; see webgpu_project_settings.h)
 +	// -----------------------------------------------------------------------
 +
 +	/// Adapter/device identification, selected limits and runtime flags.
@@ -14333,9 +14324,6 @@ index 00000000000..ca4e90285a9
 +	Dictionary get_debug_stats() const;
 +	/// Whether specialized pipelines are created with createRenderPipelineAsync.
 +	bool is_async_pipeline_compilation_enabled() const;
-+	/// Runtime override of the project setting (survives until changed or cleared).
-+	void set_async_pipeline_compilation_enabled(bool p_enabled);
-+	void clear_async_pipeline_compilation_override();
 +	/// Pipelines waiting for the browser to run their async completion callback.
 +	int get_pending_async_pipeline_count() const;
 +
@@ -14876,10 +14864,10 @@ index 00000000000..ca4e90285a9
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_shader_container_webgpu.cpp b/drivers/webgpu/rendering_shader_container_webgpu.cpp
 new file mode 100644
-index 00000000000..36a896a68f6
+index 00000000000..07e9223e245
 --- /dev/null
 +++ b/drivers/webgpu/rendering_shader_container_webgpu.cpp
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,444 @@
 +/**************************************************************************/
 +/*  rendering_shader_container_webgpu.cpp                                 */
 +/**************************************************************************/
@@ -14913,6 +14901,7 @@ index 00000000000..36a896a68f6
 +// Built in editors too (shader baker), so not guarded by WEBGPU_ENABLED.
 +
 +#include "rendering_shader_container_webgpu.h"
++#include "webgpu_project_settings.h"
 +
 +#include "core/templates/hash_set.h"
 +
@@ -15089,7 +15078,7 @@ index 00000000000..36a896a68f6
 +			binding_map += vformat("set%d:%d->@binding(%d)", s, su.binding, su.binding * 2);
 +		}
 +	}
-+	print_verbose(vformat("WebGPU raw WGSL '%s': %s.", p_shader_name, binding_map.is_empty() ? String("no bindings") : binding_map));
++	if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU raw WGSL '%s': %s.", p_shader_name, binding_map.is_empty() ? String("no bindings") : binding_map));
 +
 +	stage_wgsl.resize(1);
 +	stage_wgsl[0] = doubled_wgsl.utf8();
@@ -15170,7 +15159,7 @@ index 00000000000..36a896a68f6
 +	}
 +	if (have_spec_constants && skip_override_bake) {
 +		override_bake_ok = false;
-+		print_verbose(vformat("WebGPU: baking '%s' with frozen specialization constants (WGPU_NO_OVERRIDE_BAKE).", String(shader_name.get_data())));
++		if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baking '%s' with frozen specialization constants (WGPU_NO_OVERRIDE_BAKE).", String(shader_name.get_data())));
 +	} else if (have_spec_constants) {
 +		String fallback_reason;
 +		Vector<CharString> override_wgsl;
@@ -15205,9 +15194,9 @@ index 00000000000..36a896a68f6
 +			for (uint32_t i = 0; i < stage_count; i++) {
 +				stage_wgsl[i] = override_wgsl[i];
 +			}
-+			print_verbose(vformat("WebGPU: baked '%s' WGSL with specialization overrides (%d stage(s)).", String(shader_name.get_data()), (int)stage_count));
++			if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baked '%s' WGSL with specialization overrides (%d stage(s)).", String(shader_name.get_data()), (int)stage_count));
 +		} else {
-+			print_verbose(vformat("WebGPU: baking '%s' with frozen specialization constants (%s); its pipelines re-translate per specialization.", String(shader_name.get_data()), fallback_reason));
++			if (WebGpuSettings::debug_console()) print_line(vformat("WebGPU: baking '%s' with frozen specialization constants (%s); its pipelines re-translate per specialization.", String(shader_name.get_data()), fallback_reason));
 +		}
 +	}
 +
@@ -21602,14 +21591,14 @@ index 00000000000..021597c478d
 +};
 +
 +#endif // WEBGPU_ENABLED
-diff --git a/drivers/webgpu/webgpu_singleton.cpp b/drivers/webgpu/webgpu_singleton.cpp
+diff --git a/drivers/webgpu/webgpu_project_settings.cpp b/drivers/webgpu/webgpu_project_settings.cpp
 new file mode 100644
-index 00000000000..0e3f74e4a2d
+index 00000000000..19268085a06
 --- /dev/null
-+++ b/drivers/webgpu/webgpu_singleton.cpp
-@@ -0,0 +1,307 @@
++++ b/drivers/webgpu/webgpu_project_settings.cpp
+@@ -0,0 +1,104 @@
 +/**************************************************************************/
-+/*  webgpu_singleton.cpp                                                  */
++/*  webgpu_project_settings.cpp                                           */
 +/**************************************************************************/
 +/*                         This file is part of:                          */
 +/*                             GODOT ENGINE                               */
@@ -21638,291 +21627,88 @@ index 00000000000..0e3f74e4a2d
 +/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 +/**************************************************************************/
 +
-+#include "webgpu_singleton.h"
++#include "webgpu_project_settings.h"
 +
-+#include "core/object/callable_mp.h"
-+#include "core/object/class_db.h"
-+#include "core/variant/dictionary.h"
-+#include "drivers/webgpu/rendering_device_driver_webgpu.h"
-+#include "scene/3d/camera_3d.h"
-+#include "scene/resources/3d/world_3d.h"
-+#include "scene/resources/shader.h"
-+#include "servers/rendering/rendering_device.h"
-+#include "servers/rendering/rendering_server.h"
++#include "core/config/project_settings.h"
 +
-+#ifdef WEB_ENABLED
-+#include <emscripten/emscripten.h>
-+#endif
++namespace WebGpuSettings {
 +
-+WebGPUSingleton *WebGPUSingleton::singleton = nullptr;
-+
-+namespace {
-+
-+RenderingDeviceDriverWebGPU *get_webgpu_driver() {
-+	RenderingDevice *rd = RenderingDevice::get_singleton();
-+	if (rd == nullptr) {
-+		return nullptr;
-+	}
-+	RenderingDeviceDriver *driver = rd->get_device_driver();
-+	if (driver == nullptr) {
-+		return nullptr;
-+	}
-+	return static_cast<RenderingDeviceDriverWebGPU *>(driver);
-+}
-+
-+} // namespace
-+
-+WebGPUSingleton *WebGPUSingleton::get_singleton() {
-+	return singleton;
-+}
-+
-+WebGPUSingleton::WebGPUSingleton() {
-+	ERR_FAIL_COND_MSG(singleton != nullptr, "WebGPUSingleton already exists.");
-+	singleton = this;
-+}
-+
-+WebGPUSingleton::~WebGPUSingleton() {
-+	if (RenderingServer::get_singleton() != nullptr) {
-+		for (const PendingViewport &pending : pending_viewports) {
-+			RenderingServer::get_singleton()->free_rid(pending.viewport);
-+		}
-+	}
-+	pending_viewports.clear();
-+	singleton = nullptr;
-+}
-+
-+void WebGPUSingleton::_bind_methods() {
-+	ClassDB::bind_method(D_METHOD("is_available"), &WebGPUSingleton::is_available);
-+
-+	ClassDB::bind_method(D_METHOD("log", "message"), &WebGPUSingleton::log);
-+	ClassDB::bind_method(D_METHOD("warn", "message"), &WebGPUSingleton::warn);
-+	ClassDB::bind_method(D_METHOD("error", "message"), &WebGPUSingleton::error);
-+	ClassDB::bind_method(D_METHOD("time", "label"), &WebGPUSingleton::time);
-+	ClassDB::bind_method(D_METHOD("time_end", "label"), &WebGPUSingleton::time_end);
-+
-+	ClassDB::bind_method(D_METHOD("get_device_info"), &WebGPUSingleton::get_device_info);
-+	ClassDB::bind_method(D_METHOD("get_stats"), &WebGPUSingleton::get_stats);
-+
-+	ClassDB::bind_method(D_METHOD("get_async_pipelines_enabled"), &WebGPUSingleton::get_async_pipelines_enabled);
-+	ClassDB::bind_method(D_METHOD("set_async_pipelines_enabled", "enabled"), &WebGPUSingleton::set_async_pipelines_enabled);
-+	ClassDB::bind_method(D_METHOD("clear_async_pipelines_override"), &WebGPUSingleton::clear_async_pipelines_override);
-+
-+	ClassDB::bind_method(D_METHOD("flush_async_pipelines"), &WebGPUSingleton::flush_async_pipelines);
-+
-+	ClassDB::bind_method(D_METHOD("compile_shader_variants", "shader"), &WebGPUSingleton::compile_shader_variants);
-+	ClassDB::bind_method(D_METHOD("prewarm_ubershader_pipelines"), &WebGPUSingleton::prewarm_ubershader_pipelines);
-+	ClassDB::bind_method(D_METHOD("prewarm_view", "camera", "resolution"), &WebGPUSingleton::prewarm_view, DEFVAL(Vector2i(256, 256)));
-+	ClassDB::bind_method(D_METHOD("get_pending_viewports"), &WebGPUSingleton::get_pending_viewports);
-+}
-+
-+bool WebGPUSingleton::is_available() const {
-+	return get_webgpu_driver() != nullptr;
-+}
-+
-+void WebGPUSingleton::log(const String &p_message) {
-+#ifdef WEB_ENABLED
-+	CharString message = p_message.utf8();
-+	EM_ASM({
-+		console.log("[WebGPU] " + UTF8ToString($0));
-+	}, message.get_data());
-+#else
-+	print_line("[WebGPU] " + p_message);
-+#endif
-+}
-+
-+void WebGPUSingleton::warn(const String &p_message) {
-+#ifdef WEB_ENABLED
-+	CharString message = p_message.utf8();
-+	EM_ASM({
-+		console.warn("[WebGPU] " + UTF8ToString($0));
-+	}, message.get_data());
-+#else
-+	print_line("[WebGPU] WARNING: " + p_message);
-+#endif
-+}
-+
-+void WebGPUSingleton::error(const String &p_message) {
-+#ifdef WEB_ENABLED
-+	CharString message = p_message.utf8();
-+	EM_ASM({
-+		console.error("[WebGPU] " + UTF8ToString($0));
-+	}, message.get_data());
-+#else
-+	ERR_PRINT("[WebGPU] " + p_message);
-+#endif
-+}
-+
-+void WebGPUSingleton::time(const String &p_label) {
-+#ifdef WEB_ENABLED
-+	CharString label = p_label.utf8();
-+	EM_ASM({
-+		console.time("[WebGPU] " + UTF8ToString($0));
-+	}, label.get_data());
-+#else
-+	print_line("[WebGPU] timer start: " + p_label);
-+#endif
-+}
-+
-+void WebGPUSingleton::time_end(const String &p_label) {
-+#ifdef WEB_ENABLED
-+	CharString label = p_label.utf8();
-+	EM_ASM({
-+		console.timeEnd("[WebGPU] " + UTF8ToString($0));
-+	}, label.get_data());
-+#else
-+	print_line("[WebGPU] timer end: " + p_label);
-+#endif
-+}
-+
-+Dictionary WebGPUSingleton::get_device_info() const {
-+	Dictionary info;
-+	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
-+	if (driver != nullptr) {
-+		info = driver->get_debug_device_info();
-+	}
-+#ifdef WEB_ENABLED
-+	info["cross_origin_isolated"] = EM_ASM_INT({
-+		return self.crossOriginIsolated ? 1 : 0;
-+	}) != 0;
-+	info["hardware_concurrency"] = EM_ASM_INT({
-+		return navigator.hardwareConcurrency || 0;
-+	});
-+#endif
-+	info["driver"] = "WebGPU";
-+	return info;
-+}
-+
-+Dictionary WebGPUSingleton::get_stats() const {
-+	Dictionary stats;
-+	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
-+	if (driver != nullptr) {
-+		stats = driver->get_debug_stats();
-+	}
-+	stats["pending_viewports"] = get_pending_viewports();
-+	return stats;
-+}
-+
-+bool WebGPUSingleton::get_async_pipelines_enabled() const {
-+	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
-+	if (driver == nullptr) {
-+		return false;
-+	}
-+	return driver->is_async_pipeline_compilation_enabled();
-+}
-+
-+void WebGPUSingleton::set_async_pipelines_enabled(bool p_enabled) {
-+	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
-+	if (driver == nullptr) {
++void initialize_webgpu_project_settings() {
++	static bool initialized = false;
++	if (initialized) {
 +		return;
 +	}
-+	driver->set_async_pipeline_compilation_enabled(p_enabled);
++	initialized = true;
++
++	// Debug / diagnostics (all off by default; a shipped game prints nothing
++	// beyond errors and warnings).
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/debug/console"), false);
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/debug/frame_profile"), false);
++	GLOBAL_DEF(PropertyInfo(Variant::INT, "webgpu/debug/frame_profile_slow_ms", PROPERTY_HINT_RANGE, "1,10000,1"), 40);
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/debug/frame_counters"), false);
++	GLOBAL_DEF(PropertyInfo(Variant::INT, "webgpu/debug/hitch_log_ms", PROPERTY_HINT_RANGE, "0,10000,1"), 0);
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/debug/perf_1hz"), false);
++	GLOBAL_DEF(PropertyInfo(Variant::INT, "webgpu/debug/stats_interval_ms", PROPERTY_HINT_RANGE, "0,60000,1"), 0);
++
++	// Asynchronous render pipeline compilation: on by default for every project;
++	// a project can opt out (kept for A/B testing and as an escape hatch).
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/async_pipeline_compilation"), true);
++
++	// One-shot start-up warm-up, run after the first drawn frame so the renderer
++	// has computed its pipeline keys (see Main::iteration()).
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/warmup/ubershader_pipelines"), false);
++	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "webgpu/warmup/shader_variants"), false);
 +}
 +
-+void WebGPUSingleton::clear_async_pipelines_override() {
-+	RenderingDeviceDriverWebGPU *driver = get_webgpu_driver();
-+	if (driver == nullptr) {
-+		return;
-+	}
-+	driver->clear_async_pipeline_compilation_override();
++bool debug_console() {
++	return bool(GLOBAL_GET("webgpu/debug/console"));
 +}
 +
-+void WebGPUSingleton::flush_async_pipelines() {
-+	RenderingDevice *rd = RenderingDevice::get_singleton();
-+	if (rd == nullptr) {
-+		return;
-+	}
-+	// Delivers finished async creations to the renderer right away instead of
-+	// waiting for the next frame's begin_frame() poll.
-+	rd->poll_async_pipeline_creations();
++bool debug_frame_counters() {
++	return bool(GLOBAL_GET("webgpu/debug/frame_counters"));
 +}
 +
-+void WebGPUSingleton::compile_shader_variants(const Ref<Shader> &p_shader) {
-+	ERR_FAIL_COND(p_shader.is_null());
-+	RenderingServer *rs = RenderingServer::get_singleton();
-+	ERR_FAIL_NULL(rs);
-+	rs->shader_compile_all_variants(p_shader->get_rid());
++int debug_hitch_log_ms() {
++	return int(GLOBAL_GET("webgpu/debug/hitch_log_ms"));
 +}
 +
-+int WebGPUSingleton::prewarm_ubershader_pipelines() {
-+	RenderingServer *rs = RenderingServer::get_singleton();
-+	ERR_FAIL_NULL_V(rs, 0);
-+	return rs->prewarm_ubershader_pipelines();
++bool debug_perf_1hz() {
++	return bool(GLOBAL_GET("webgpu/debug/perf_1hz"));
 +}
 +
-+int WebGPUSingleton::get_pending_viewports() const {
-+	return pending_viewports.size();
++int debug_stats_interval_ms() {
++	return int(GLOBAL_GET("webgpu/debug/stats_interval_ms"));
 +}
 +
-+void WebGPUSingleton::_ensure_post_draw_connection() {
-+	if (post_draw_connected) {
-+		return;
-+	}
-+	RenderingServer *rs = RenderingServer::get_singleton();
-+	if (rs == nullptr) {
-+		return;
-+	}
-+	rs->connect(SNAME("frame_post_draw"), callable_mp(this, &WebGPUSingleton::_on_frame_post_draw));
-+	post_draw_connected = true;
++bool debug_frame_profile() {
++	return bool(GLOBAL_GET("webgpu/debug/frame_profile"));
 +}
 +
-+void WebGPUSingleton::_on_frame_post_draw() {
-+	post_draw_frames++;
-+	RenderingServer *rs = RenderingServer::get_singleton();
-+	if (rs == nullptr) {
-+		return;
-+	}
-+	// A viewport is drawn by the draw that follows its creation. Free it on the
-+	// first post-draw after that draw; keeping it one extra frame would render the
-+	// scene twice for no reason, freeing it earlier would never compile anything.
-+	int kept = 0;
-+	for (int i = 0; i < pending_viewports.size(); i++) {
-+		const PendingViewport &pending = pending_viewports[i];
-+		if (pending.created_frame + 1 <= post_draw_frames) {
-+			rs->free_rid(pending.viewport);
-+		} else {
-+			pending_viewports.write[kept++] = pending;
-+		}
-+	}
-+	pending_viewports.resize(kept);
++int debug_frame_profile_slow_ms() {
++	return int(GLOBAL_GET("webgpu/debug/frame_profile_slow_ms"));
 +}
 +
-+void WebGPUSingleton::prewarm_view(Camera3D *p_camera, const Vector2i &p_resolution) {
-+	ERR_FAIL_NULL(p_camera);
-+	ERR_FAIL_COND_MSG(!p_camera->is_inside_tree(), "prewarm_view(): the camera must be inside the scene tree.");
-+	RenderingServer *rs = RenderingServer::get_singleton();
-+	ERR_FAIL_NULL(rs);
-+
-+	RID camera = p_camera->get_camera();
-+	ERR_FAIL_COND_MSG(camera.is_null(), "prewarm_view(): the camera has no rendering server camera RID.");
-+
-+	Ref<World3D> world = p_camera->get_world_3d();
-+	ERR_FAIL_COND_MSG(world.is_null(), "prewarm_view(): the camera has no World3D.");
-+	RID scenario = world->get_scenario();
-+	ERR_FAIL_COND_MSG(scenario.is_null(), "prewarm_view(): the camera's world has no scenario.");
-+
-+	RID viewport = rs->viewport_create();
-+	rs->viewport_set_size(viewport, MAX(16, p_resolution.x), MAX(16, p_resolution.y));
-+	rs->viewport_set_active(viewport, true);
-+	rs->viewport_set_scenario(viewport, scenario);
-+	rs->viewport_attach_camera(viewport, camera);
-+	// ONE-ONCE: the renderer draws it during the next frame, which compiles the
-+	// specialized pipelines that this camera's view needs, then disables it.
-+	rs->viewport_set_update_mode(viewport, RSE::VIEWPORT_UPDATE_ONCE);
-+
-+	_ensure_post_draw_connection();
-+	PendingViewport pending;
-+	pending.viewport = viewport;
-+	pending.created_frame = post_draw_frames;
-+	pending_viewports.push_back(pending);
++bool async_pipeline_compilation() {
++	return bool(GLOBAL_GET("webgpu/async_pipeline_compilation"));
 +}
-diff --git a/drivers/webgpu/webgpu_singleton.h b/drivers/webgpu/webgpu_singleton.h
++
++bool warmup_ubershader_pipelines() {
++	return bool(GLOBAL_GET("webgpu/warmup/ubershader_pipelines"));
++}
++
++bool warmup_shader_variants() {
++	return bool(GLOBAL_GET("webgpu/warmup/shader_variants"));
++}
++
++} // namespace WebGpuSettings
+diff --git a/drivers/webgpu/webgpu_project_settings.h b/drivers/webgpu/webgpu_project_settings.h
 new file mode 100644
-index 00000000000..05151812f4b
+index 00000000000..d4bfa7d9e01
 --- /dev/null
-+++ b/drivers/webgpu/webgpu_singleton.h
-@@ -0,0 +1,122 @@
++++ b/drivers/webgpu/webgpu_project_settings.h
+@@ -0,0 +1,69 @@
 +/**************************************************************************/
-+/*  webgpu_singleton.h                                                    */
++/*  webgpu_project_settings.h                                             */
 +/**************************************************************************/
 +/*                         This file is part of:                          */
 +/*                             GODOT ENGINE                               */
@@ -21953,96 +21739,43 @@ index 00000000000..05151812f4b
 +
 +#pragma once
 +
-+#include "core/object/object.h"
-+#include "core/object/ref_counted.h"
-+#include "core/string/ustring.h"
-+#include "core/templates/vector.h"
-+#include "servers/rendering/rendering_server_enums.h"
++// The "WebGPU" project-settings section: all WebGPU diagnostic/console output,
++// the frame profiler, async pipeline compilation and the optional start-up
++// shader/pipeline warm-up are controlled here. There is no GDScript API for any
++// of this any more: if a project wants the output or the warm-up, it opts in
++// through these settings.
++//
++// The settings are registered by `initialize_webgpu_project_settings()` from
++// Main::setup() (editor builds and HTML5 Fast builds compile this file, see
++// drivers/webgpu/SCsub), so they show up in the Project Settings dialog and are
++// available before the renderer is created.
++namespace WebGpuSettings {
 +
-+class Camera3D;
-+class Shader;
++void initialize_webgpu_project_settings();
 +
-+/// GDScript-facing `WebGPU` engine singleton for the WebGPU backend.
-+///
-+/// It exposes three groups of helpers that are otherwise engine-internal:
-+///
-+/// * browser-console debugging (`log`/`warn`/`error`/`time`/`time_end`),
-+/// * introspection (`get_device_info`, `get_stats`, async pipeline toggling and
-+///   flushing),
-+/// * explicit warm-up triggers: `compile_shader_variants()` (shader source to
-+///   SPIR-V), `prewarm_ubershader_pipelines()` (the renderer's safe ubershader
-+///   pipeline set) and `prewarm_view()` (renders the supplied camera once into a
-+///   small off-screen viewport so the specialized Forward+ pipelines that a real
-+///   frame needs get compiled before the frame is shown).
-+///
-+/// The singleton only exists on web builds with the WebGPU driver; scripts should
-+/// guard their use with `Engine.has_singleton("WebGPU")` or `OS.has_feature("web")`.
-+class WebGPUSingleton : public Object {
-+	GDCLASS(WebGPUSingleton, Object);
++// Debug / diagnostics. Everything is off by default; `debug_console` enables
++// the WebGPU diagnostic console output (adapter/device info, shader
++// translation/cache lines, resource-format diagnostics).
++bool debug_console();
++bool debug_frame_counters(); // `[DBGFRAME]` per-frame counters.
++int debug_hitch_log_ms(); // `[HITCH]` lines for frames at/over this many ms (0 = off).
++bool debug_perf_1hz(); // 1 Hz `[PERF]` summary line.
++int debug_stats_interval_ms(); // Periodic `[STATS]` dump interval (0 = off).
++// The built-in frame profiler (`[FRAME]` phase breakdown).
++bool debug_frame_profile();
++int debug_frame_profile_slow_ms();
 +
-+	static WebGPUSingleton *singleton;
++// Async render pipeline compilation (on by default; see
++// docs/ASYNC_PIPELINE_COMPILATION.md).
++bool async_pipeline_compilation();
 +
-+	struct PendingViewport {
-+		RID viewport;
-+		uint64_t created_frame = 0;
-+	};
++// One-shot start-up warm-up after the first drawn frame. `ubershader_pipelines`
++// creates the renderer's ubershader pipeline set; `shader_variants` compiles all
++// enabled variants of the renderer's embedded shaders from source to SPIR-V.
++bool warmup_ubershader_pipelines();
++bool warmup_shader_variants();
 +
-+	Vector<PendingViewport> pending_viewports;
-+	uint64_t post_draw_frames = 0;
-+	bool post_draw_connected = false;
-+
-+	void _ensure_post_draw_connection();
-+	void _on_frame_post_draw();
-+
-+protected:
-+	static void _bind_methods();
-+
-+public:
-+	static WebGPUSingleton *get_singleton();
-+
-+	/// True when a WebGPU rendering device (and its driver) is active.
-+	bool is_available() const;
-+
-+	// Browser console output. Messages are prefixed with "[WebGPU] ".
-+	void log(const String &p_message);
-+	void warn(const String &p_message);
-+	void error(const String &p_message);
-+	void time(const String &p_label);
-+	void time_end(const String &p_label);
-+
-+	/// Adapter/device name, selected limits, feature bits and runtime flags.
-+	Dictionary get_device_info() const;
-+	/// Cumulative shader/pipeline creation counters and WGSL cache statistics.
-+	Dictionary get_stats() const;
-+
-+	/// Runtime switch for `rendering/webgpu/async_pipeline_compilation`.
-+	bool get_async_pipelines_enabled() const;
-+	void set_async_pipelines_enabled(bool p_enabled);
-+	/// Drop the runtime override and follow the project setting again.
-+	void clear_async_pipelines_override();
-+
-+	/// Deliver any finished createRenderPipelineAsync results right now.
-+	void flush_async_pipelines();
-+
-+	/// Compile every enabled variant of a shader from source to SPIR-V on the CPU.
-+	void compile_shader_variants(const Ref<Shader> &p_shader);
-+
-+	/// Compile the ubershader pipeline set for every surface the renderer knows
-+	/// about. Returns the number of surface caches processed.
-+	int prewarm_ubershader_pipelines();
-+
-+	/// Render `p_camera`'s view once into a small off-screen viewport so the
-+	/// specialized pipelines for the current scene get compiled. The temporary
-+	/// viewport is freed automatically after the frame that draws it; await one or
-+	/// two processed frames before relying on the result.
-+	void prewarm_view(Camera3D *p_camera, const Vector2i &p_resolution = Vector2i(256, 256));
-+
-+	/// Number of off-screen prewarm viewports that still have to be drawn/freed.
-+	int get_pending_viewports() const;
-+
-+	WebGPUSingleton();
-+	~WebGPUSingleton();
-+};
++} // namespace WebGpuSettings
 diff --git a/drivers/webgpu/wgsl_cache_blob.h b/drivers/webgpu/wgsl_cache_blob.h
 new file mode 100644
 index 00000000000..2f6d80eaea6
@@ -23135,43 +22868,3 @@ index 00000000000..8bca09294d5
 +    if count == 0:
 +        print("WARNING: No shaders were precompiled!", file=sys.stderr)
 +        sys.exit(1)
-diff --git a/platform/web/api/api.cpp b/platform/web/api/api.cpp
-index deb78471830..52c31896b9a 100644
---- a/platform/web/api/api.cpp
-+++ b/platform/web/api/api.cpp
-@@ -31,20 +31,35 @@
- #include "api.h"
- 
- #include "javascript_bridge_singleton.h"
-+#ifdef WEBGPU_ENABLED
-+#include "drivers/webgpu/webgpu_singleton.h"
-+#endif
- 
- #include "core/config/engine.h"
- #include "core/object/class_db.h"
- 
- static JavaScriptBridge *javascript_bridge_singleton;
-+#ifdef WEBGPU_ENABLED
-+static WebGPUSingleton *webgpu_singleton;
-+#endif
- 
- void register_web_api() {
- 	GDREGISTER_ABSTRACT_CLASS(JavaScriptObject);
- 	GDREGISTER_ABSTRACT_CLASS(JavaScriptBridge);
- 	javascript_bridge_singleton = memnew(JavaScriptBridge);
- 	Engine::get_singleton()->add_singleton(Engine::Singleton("JavaScriptBridge", javascript_bridge_singleton));
-+
-+#ifdef WEBGPU_ENABLED
-+	GDREGISTER_CLASS(WebGPUSingleton);
-+	webgpu_singleton = memnew(WebGPUSingleton);
-+	Engine::get_singleton()->add_singleton(Engine::Singleton("WebGPU", webgpu_singleton));
-+#endif
- }
- 
- void unregister_web_api() {
-+#ifdef WEBGPU_ENABLED
-+	memdelete(webgpu_singleton);
-+#endif
- 	memdelete(javascript_bridge_singleton);
- }
- 

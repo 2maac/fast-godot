@@ -1079,10 +1079,10 @@ index 00000000000..a04242c47b5
 +};
 diff --git a/core/debugger/frame_profile.h b/core/debugger/frame_profile.h
 new file mode 100644
-index 00000000000..ccb045535c4
+index 00000000000..4e7c2ba3f88
 --- /dev/null
 +++ b/core/debugger/frame_profile.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,111 @@
 +/**************************************************************************/
 +/*  frame_profile.h                                                       */
 +/**************************************************************************/
@@ -1121,9 +1121,9 @@ index 00000000000..ccb045535c4
 +// single-threaded HTML5/WebGPU build, where any stall blocks everything).
 +//
 +// Marks are taken unconditionally (a dozen `get_ticks_usec()` calls per frame is
-+// noise), the report is only printed when explicitly enabled with
-+// `--frame-profile` / `GODOT_FRAME_PROFILE=1`, or for frames over
-+// `AUTO_PRINT_USEC` so a multi-second pause is always reported.
++// noise), the report is only printed when a project enables it through the
++// "WebGPU" project settings (`webgpu/debug/frame_profile` and
++// `webgpu/debug/frame_profile_slow_ms`); there is no automatic reporting.
 +//
 +// The counters are bumped by the rendering driver (WebGPU today) and reset per
 +// frame here, so a slow frame can be attributed to the phase and to the kind of
@@ -1159,8 +1159,6 @@ index 00000000000..ccb045535c4
 +	COUNTER_MAX,
 +};
 +
-+inline constexpr uint64_t AUTO_PRINT_USEC = 2000000; // 2 s: always report such a frame.
-+inline constexpr uint64_t SLOW_FRAME_USEC = 40000; // 40 ms: report with --frame-profile.
 +
 +inline bool enabled = false;
 +inline uint64_t marks[PHASE_MAX] = {};
@@ -5232,7 +5230,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..5c6ef4a1568 100644
+index a1352e6d670..9a173d4f5a5 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -5258,7 +5256,18 @@ index a1352e6d670..5c6ef4a1568 100644
  #include "drivers/register_driver_types.h"
  #include "main/app_icon.gen.h"
  #include "main/main_timer_sync.h"
-@@ -124,6 +127,7 @@
+@@ -78,6 +81,10 @@
+ #include "servers/movie_writer/movie_writer.h"
+ #include "servers/register_server_types.h"
+ #include "servers/rendering/rendering_device.h"
++
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++#include "drivers/webgpu/webgpu_project_settings.h"
++#endif
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/rendering_server_default.h"
+ #include "servers/text/text_server.h"
+@@ -124,6 +131,7 @@
  #include "editor/doc/doc_tools.h"
  #include "editor/doc/editor_help.h"
  #include "editor/editor_node.h"
@@ -5266,7 +5275,7 @@ index a1352e6d670..5c6ef4a1568 100644
  #include "editor/file_system/editor_file_system.h"
  #include "editor/file_system/editor_paths.h"
  #include "editor/gui/progress_dialog.h"
-@@ -318,11 +322,49 @@ static String unescape_cmdline(const String &p_str) {
+@@ -318,11 +326,49 @@ static String unescape_cmdline(const String &p_str) {
  }
  
  static String get_full_version_string() {
@@ -5285,8 +5294,7 @@ index a1352e6d670..5c6ef4a1568 100644
 +	String hash = String(GODOT_VERSION_HASH).left(9);
 +	if (hash.is_empty()) {
 +		return "base unknown";
- 	}
--	return String(GODOT_VERSION_FULL_BUILD) + hash;
++	}
 +	String base = "base " + hash;
 +	if (GODOT_VERSION_TIMESTAMP > 0) {
 +		base += ", " + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC";
@@ -5306,7 +5314,8 @@ index a1352e6d670..5c6ef4a1568 100644
 +	Vector<String> rendering_method_hints = p_renderer_hints.split(",");
 +	if (!rendering_method_hints.has("dummy")) {
 +		rendering_method_hints.push_back("dummy");
-+	}
+ 	}
+-	return String(GODOT_VERSION_FULL_BUILD) + hash;
 +	for (int i = 0; i < rendering_method_hints.size(); i++) {
 +		if (i == rendering_method_hints.size() - 1) {
 +			OS::get_singleton()->print(" and ");
@@ -5320,7 +5329,7 @@ index a1352e6d670..5c6ef4a1568 100644
  }
  
  #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
-@@ -382,19 +424,11 @@ void finalize_theme_db() {
+@@ -382,19 +428,11 @@ void finalize_theme_db() {
  #endif
  
  void Main::print_header(bool p_rich) {
@@ -5344,7 +5353,7 @@ index a1352e6d670..5c6ef4a1568 100644
  	}
  }
  
-@@ -592,7 +626,7 @@ void Main::print_help(const char *p_binary) {
+@@ -592,7 +630,7 @@ void Main::print_help(const char *p_binary) {
  #endif // XR_DISABLED
  	print_help_option("--wid <window_id>", "Request parented to window.\n");
  	print_help_option("--accessibility <mode>", "Select accessibility mode ['auto' (when screen reader is running, default), 'always', 'disabled'].\n");
@@ -5353,7 +5362,7 @@ index a1352e6d670..5c6ef4a1568 100644
  
  	print_help_title("Debug options");
  #ifdef DEBUG_ENABLED
-@@ -992,6 +1026,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -992,6 +1030,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  
  	CoreGlobals::print_ready = true;
  
@@ -5368,17 +5377,21 @@ index a1352e6d670..5c6ef4a1568 100644
  #if !defined(OVERRIDE_PATH_ENABLED) && !defined(TOOLS_ENABLED)
  	String old_cwd = OS::get_singleton()->get_cwd();
  #if defined(MACOS_ENABLED) || defined(APPLE_EMBEDDED_ENABLED)
-@@ -1183,6 +1225,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
- 		} else if (arg == "-v" || arg == "--verbose") { // verbose output
+@@ -2119,6 +2165,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ #endif
+ 	}
  
- 			OS::get_singleton()->_verbose_stdout = true;
-+		} else if (arg == "--frame-profile") { // per-frame phase breakdown for slow frames
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++	// Register the "WebGPU" project-settings section before anything reads it: the
++	// frame profiler, the WebGPU driver diagnostics and the start-up warm-up are all
++	// controlled by these settings (see drivers/webgpu/webgpu_project_settings.h).
++	WebGpuSettings::initialize_webgpu_project_settings();
++#endif
 +
-+			FrameProf::enabled = true;
- 		} else if (arg == "-q" || arg == "--quiet") { // quieter output
- 
- 			quiet_stdout = true;
-@@ -2393,6 +2438,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 	if (clear_shader_cache && !project_path.is_empty()) {
+ 		const String cache_path = project_path.path_join(".godot").path_join("shader_cache");
+ 		if (DirAccess::dir_exists_absolute(cache_path)) {
+@@ -2393,6 +2446,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -5386,7 +5399,7 @@ index a1352e6d670..5c6ef4a1568 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2519,33 +2565,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2573,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	}
  #endif
  
@@ -5425,7 +5438,7 @@ index a1352e6d670..5c6ef4a1568 100644
  	if (!rendering_driver.is_empty()) {
  		// As the rendering drivers available may depend on the display driver and renderer
  		// selected, we can't do an exhaustive check here, but we can look through all
-@@ -2617,6 +2645,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2617,6 +2653,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -5435,7 +5448,7 @@ index a1352e6d670..5c6ef4a1568 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,13 +2690,52 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,14 +2698,53 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
@@ -5456,12 +5469,12 @@ index a1352e6d670..5c6ef4a1568 100644
 +			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
 +		}
 +	}
- 
- 	// Default to ProjectSettings default if nothing set on the command line.
- 	if (rendering_method.is_empty()) {
- 		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
- 		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
- 	}
++
++	// Default to ProjectSettings default if nothing set on the command line.
++	if (rendering_method.is_empty()) {
++		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
++		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
++	}
 +	if (ProjectSettings::get_singleton()->has_setting("rendering/renderer/rendering_method.web")) {
 +		const String stored_web_method = ProjectSettings::get_singleton()->get_setting("rendering/renderer/rendering_method.web");
 +		const String normalized_web_method = ProjectSettings::normalize_web_rendering_method(stored_web_method);
@@ -5469,14 +5482,14 @@ index a1352e6d670..5c6ef4a1568 100644
 +			ProjectSettings::get_singleton()->set_setting("rendering/renderer/rendering_method.web", normalized_web_method);
 +		}
 +	}
-+
-+	// Default to ProjectSettings default if nothing set on the command line.
-+	if (rendering_method.is_empty()) {
-+		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
+ 
+ 	// Default to ProjectSettings default if nothing set on the command line.
+ 	if (rendering_method.is_empty()) {
+ 		rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
 +		rendering_method = ProjectSettings::normalize_web_rendering_method(rendering_method);
-+		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
-+	}
-+
+ 		rendering_method_source = OS::RenderingSource::RENDERING_SOURCE_PROJECT_SETTING;
+ 	}
+ 
 +	// The project setting lands here when no CLI flag selected a renderer (that
 +	// includes every web build, which has no command line). It can name a
 +	// renderer this build does not contain, e.g. an old `.web` override after
@@ -5486,10 +5499,11 @@ index a1352e6d670..5c6ef4a1568 100644
 +		print_rendering_method_error(rendering_method, renderer_hints);
 +		goto error;
 +	}
- 
++
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
-@@ -3607,6 +3677,19 @@ Error Main::setup2(bool p_show_boot_logo) {
+ 			rendering_driver = "dummy";
+@@ -3607,6 +3685,19 @@ Error Main::setup2(bool p_show_boot_logo) {
  	{
  		OS::get_singleton()->benchmark_begin_measure("Servers", "Rendering");
  
@@ -5509,7 +5523,7 @@ index a1352e6d670..5c6ef4a1568 100644
  		rendering_server = memnew(RenderingServerDefault(OS::get_singleton()->is_separate_thread_rendering_enabled()));
  
  		rendering_server->init();
-@@ -4020,7 +4103,7 @@ void Main::setup_boot_logo() {
+@@ -4020,7 +4111,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -5518,27 +5532,24 @@ index a1352e6d670..5c6ef4a1568 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +5052,27 @@ bool Main::iteration() {
+@@ -4969,6 +5060,24 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
 +	// Hitch hunting aid: per-phase frame timing (see core/debugger/frame_profile.h).
-+	// `--frame-profile` reports frames over 40 ms; frames over 2 s are always
-+	// reported. `GODOT_FRAME_PROFILE=1` enables it without touching the command line.
++	// Reporting is opt-in through the "WebGPU" project settings; there are no
++	// command-line or environment triggers and nothing is reported automatically.
++	static int frame_profile_slow_ms = 40;
 +	{
 +		static bool frame_profile_checked = false;
 +		if (!frame_profile_checked) {
 +			frame_profile_checked = true;
-+			if (!OS::get_singleton()->get_environment("GODOT_FRAME_PROFILE").is_empty()) {
-+				FrameProf::enabled = true;
-+			} else {
-+				// Web builds have no command line/environment, so a project setting
-+				// enables the profiler there (diagnostic exports only).
-+				ProjectSettings *ps = ProjectSettings::get_singleton();
-+				if (ps && ps->has_setting("debug/settings/frame_profile") && bool(ps->get_setting("debug/settings/frame_profile"))) {
-+					FrameProf::enabled = true;
-+				}
-+			}
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++			FrameProf::enabled = WebGpuSettings::debug_frame_profile();
++			frame_profile_slow_ms = MAX(1, WebGpuSettings::debug_frame_profile_slow_ms());
++#else
++			FrameProf::enabled = false;
++#endif
 +		}
 +	}
 +	FrameProf::begin_frame();
@@ -5546,7 +5557,7 @@ index a1352e6d670..5c6ef4a1568 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5201,7 @@ bool Main::iteration() {
+@@ -5097,6 +5206,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -5554,7 +5565,7 @@ index a1352e6d670..5c6ef4a1568 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5224,11 @@ bool Main::iteration() {
+@@ -5119,8 +5229,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -5566,7 +5577,7 @@ index a1352e6d670..5c6ef4a1568 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5254,12 @@ bool Main::iteration() {
+@@ -5146,6 +5259,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -5579,27 +5590,20 @@ index a1352e6d670..5c6ef4a1568 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5274,51 @@ bool Main::iteration() {
+@@ -5160,6 +5279,58 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();
 +	FrameProf::mark(FrameProf::PHASE_TAIL);
 +
-+	// Explicit frame profiling (`--frame-profile` / `GODOT_FRAME_PROFILE=1`) always
-+	// reports slow frames. The automatic >2 s hitch report is a development aid:
-+	// release/production templates compile it out so a shipped game's console only
-+	// carries the start-up banner (the `[FRAME]` report otherwise fires on any
-+	// multi-second frame, e.g. first-frame shader warm-up on slow machines).
-+	const bool report_frame =
-+			(FrameProf::enabled && frame_time > FrameProf::SLOW_FRAME_USEC)
-+#ifdef DEBUG_ENABLED
-+			|| frame_time > FrameProf::AUTO_PRINT_USEC
-+#endif
-+			;
++	// Only the project setting enables the report; a shipped game's console stays
++	// clean unless `webgpu/debug/frame_profile` is turned on.
++	const bool report_frame = FrameProf::enabled && frame_time > uint64_t(frame_profile_slow_ms) * 1000;
 +	if (report_frame) {
 +		const uint64_t *m = FrameProf::marks;
 +		auto seg = [&](FrameProf::Phase p_from, FrameProf::Phase p_to) {
-+			return double(m[p_to] - m[p_from]) / 1000.0;
++			// The marks race with the separate render thread; never report a wrapped delta.
++			return m[p_to] >= m[p_from] ? double(m[p_to] - m[p_from]) / 1000.0 : 0.0;
 +		};
 +		// viewports already covers cull + command recording; `present` is what is
 +		// left of the draw phase after the rasterizer ends the frame.
@@ -5628,6 +5632,20 @@ index a1352e6d670..5c6ef4a1568 100644
 +				(int)FrameProf::delta(FrameProf::COUNTER_SHADER_MODULE),
 +				(int)FrameProf::delta(FrameProf::COUNTER_SUBMIT)));
 +	}
++
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++	// Opt-in one-shot start-up warm-up (`webgpu/warmup/*`). Runs after the first
++	// drawn frame so the renderer has computed its pipeline keys.
++	{
++		static bool webgpu_warmup_done = false;
++		if (!webgpu_warmup_done && Engine::get_singleton()->get_frames_drawn() > 0) {
++			webgpu_warmup_done = true;
++			if (RenderingServerDefault *rs_default = Object::cast_to<RenderingServerDefault>(RenderingServer::get_singleton())) {
++				rs_default->webgpu_warmup();
++			}
++		}
++	}
++#endif
  
  	if (EngineDebugger::is_active()) {
  		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);
@@ -89527,11 +89545,16 @@ index 496e7ac3594..b4c668c2a26 100644
  		float bounce_feedback = 0.5;
  		bool reads_sky = true;
 diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-index 028f18de6bc..81199f3ede1 100644
+index 028f18de6bc..f6b3d3cc9cf 100644
 --- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
 +++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
-@@ -30,7 +30,10 @@
+@@ -28,9 +28,15 @@
+ /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+ /**************************************************************************/
  
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++#include "drivers/webgpu/webgpu_project_settings.h"
++#endif
  #include "render_forward_clustered.h"
  
 +#include "core/os/os.h"
@@ -89541,7 +89564,7 @@ index 028f18de6bc..81199f3ede1 100644
  #include "servers/rendering/renderer_rd/environment/fog.h"
  #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
  #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
-@@ -96,6 +99,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
+@@ -96,6 +102,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
  	}
  }
  
@@ -89555,7 +89578,7 @@ index 028f18de6bc..81199f3ede1 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
  	if (mfx_temporal_context == nullptr) {
-@@ -136,6 +146,19 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
+@@ -136,6 +149,19 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
  		fsr2_context = nullptr;
  	}
  
@@ -89575,7 +89598,7 @@ index 028f18de6bc..81199f3ede1 100644
  #ifdef METAL_MFXTEMPORAL_ENABLED
  	if (mfx_temporal_context) {
  		memdelete(mfx_temporal_context);
-@@ -928,8 +951,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+@@ -928,8 +954,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
  		}
  	}
  
@@ -89590,7 +89613,7 @@ index 028f18de6bc..81199f3ede1 100644
  	}
  }
  
-@@ -961,6 +989,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+@@ -961,6 +992,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
  
  	if (!p_append) {
  		rl->clear();
@@ -89598,7 +89621,7 @@ index 028f18de6bc..81199f3ede1 100644
  		if (p_render_list == RENDER_LIST_OPAQUE) {
  			// Opaque fills motion and alpha lists.
  			render_list[RENDER_LIST_MOTION].clear();
-@@ -1671,7 +1700,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
+@@ -1671,7 +1703,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
  		}
  		//render positional shadows
  		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -89607,7 +89630,7 @@ index 028f18de6bc..81199f3ede1 100644
  		}
  
  		_render_shadow_process();
-@@ -1863,11 +1892,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1863,11 +1895,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		SCALE_NONE,
  		SCALE_FSR2,
  		SCALE_MFX,
@@ -89628,7 +89651,7 @@ index 028f18de6bc..81199f3ede1 100644
  			break;
  		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -1876,6 +1913,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -1876,6 +1916,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  			scale_type = SCALE_NONE;
  #endif
  			break;
@@ -89649,7 +89672,7 @@ index 028f18de6bc..81199f3ede1 100644
  		default:
  			break;
  	}
-@@ -2195,7 +2246,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2195,7 +2249,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  
  	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
  	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
@@ -89667,7 +89690,7 @@ index 028f18de6bc..81199f3ede1 100644
  	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
  
  	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
-@@ -2319,7 +2379,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2319,7 +2382,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  		RD::get_singleton()->draw_command_end_label();
  
  		if (using_motion_pass) {
@@ -89681,7 +89704,7 @@ index 028f18de6bc..81199f3ede1 100644
  				motion_vectors_store->process(rb,
  						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
  						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
-@@ -2608,6 +2673,37 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+@@ -2608,6 +2676,37 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
  				fsr2_effect->upscale(params);
  			}
  
@@ -89719,7 +89742,7 @@ index 028f18de6bc..81199f3ede1 100644
  			RD::get_singleton()->draw_command_end_label();
  		} else if (scale_type == SCALE_MFX) {
  #ifdef METAL_MFXTEMPORAL_ENABLED
-@@ -2901,6 +2997,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+@@ -2901,6 +3000,7 @@ void RenderForwardClustered::_render_shadow_begin() {
  	_update_render_base_uniform_set();
  
  	render_list[RENDER_LIST_SECONDARY].clear();
@@ -89727,7 +89750,7 @@ index 028f18de6bc..81199f3ede1 100644
  	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
  	// because _fill_instance_data will do that if it detects p_offset == 0u.
  }
-@@ -2984,7 +3081,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
+@@ -2984,7 +3084,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
  void RenderForwardClustered::_render_shadow_process() {
  	RenderingDevice *rd = RenderingDevice::get_singleton();
  	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
@@ -89739,7 +89762,7 @@ index 028f18de6bc..81199f3ede1 100644
  	}
  
  	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
-@@ -3198,7 +3298,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
+@@ -3198,7 +3301,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
  	RD::get_singleton()->draw_command_end_label();
  }
  
@@ -89748,7 +89771,7 @@ index 028f18de6bc..81199f3ede1 100644
  	RENDER_TIMESTAMP("Render SDFGI");
  
  	RD::get_singleton()->draw_command_begin_label("Render SDFGI Voxel");
-@@ -3265,11 +3365,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+@@ -3265,11 +3368,30 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
  		scene_data.emissive_exposure_normalization = p_exposure_normalization;
  		uint32_t uniform_buffer_index = _setup_environment(&render_data, true, fb_size, fb_size, Color());
  
@@ -89781,7 +89804,7 @@ index 028f18de6bc..81199f3ede1 100644
  			E = sdfgi_framebuffer_size_cache.insert(fb_size, fb);
  		}
  
-@@ -3612,23 +3731,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3612,23 +3734,38 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  		uniforms.push_back(u);
  	}
  	{
@@ -89830,7 +89853,7 @@ index 028f18de6bc..81199f3ede1 100644
  	}
  
  	{
-@@ -3894,7 +4028,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
+@@ -3894,7 +4031,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
  	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
  }
  
@@ -89839,7 +89862,7 @@ index 028f18de6bc..81199f3ede1 100644
  	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
  	thread_local LocalVector<RD::Uniform> uniforms;
  	uniforms.clear();
-@@ -3983,16 +4117,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -3983,16 +4120,24 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  
  	{
  		// No VoxelGIs
@@ -89872,7 +89895,7 @@ index 028f18de6bc..81199f3ede1 100644
  	}
  
  	{
-@@ -4090,10 +4232,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
+@@ -4090,10 +4235,19 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
  		uniforms.push_back(u);
  	}
  	{
@@ -89895,7 +89918,7 @@ index 028f18de6bc..81199f3ede1 100644
  		uniforms.push_back(u);
  	}
  	{
-@@ -4190,7 +4341,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
+@@ -4190,7 +4344,7 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
  	static const uint32_t history_frames_to_converge[RSE::ENV_SDFGI_CONVERGE_MAX] = { 5, 10, 15, 20, 25, 30 };
  	uint32_t requested_history_size = history_frames_to_converge[gi.sdfgi_frames_to_converge];
  
@@ -89904,7 +89927,7 @@ index 028f18de6bc..81199f3ede1 100644
  		//configuration changed, erase
  		sdfgi.unref();
  		rb->set_custom_data(RB_SCOPE_SDFGI, sdfgi);
-@@ -4650,6 +4801,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
+@@ -4650,6 +4804,20 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
  	ginstance->dirty_list_element.remove_from_list();
  }
  
@@ -89925,7 +89948,7 @@ index 028f18de6bc..81199f3ede1 100644
  static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, uint32_t p_view_count) {
  	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
  	RD::AttachmentFormat attachment;
-@@ -4904,14 +5069,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
+@@ -4904,14 +5072,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
  	}
  
  	if (p_global.use_sdfgi) {
@@ -89949,7 +89972,7 @@ index 028f18de6bc..81199f3ede1 100644
  	}
  
  	// The dedicated depth passes use a different version of the surface and the shader.
-@@ -5005,6 +5172,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+@@ -5005,6 +5175,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
  	}
  }
  
@@ -89973,7 +89996,7 @@ index 028f18de6bc..81199f3ede1 100644
  void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
  	switch (p_notification) {
  		case Dependency::DEPENDENCY_CHANGED_MATERIAL:
-@@ -5233,6 +5417,75 @@ void RenderForwardClustered::_update_shader_quality_settings() {
+@@ -5233,6 +5420,79 @@ void RenderForwardClustered::_update_shader_quality_settings() {
  	base_uniforms_changed(); //also need this
  }
  
@@ -90034,12 +90057,16 @@ index 028f18de6bc..81199f3ede1 100644
 +			manifest->close();
 +			if (manifest_parsed) {
 +				requirements.textures_per_stage = manifest_textures;
-+				print_line(vformat("[WEBGPU] Clustered renderer requirements from baked shader manifest: textures=%d (enforced), samplers=%d, storage_buffers=%d, storage_textures=%d, uniform_buffers=%d (recorded only)",
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++				if (WebGpuSettings::debug_console()) {
++									print_line(vformat("[WEBGPU] Clustered renderer requirements from baked shader manifest: textures=%d (enforced), samplers=%d, storage_buffers=%d, storage_textures=%d, uniform_buffers=%d (recorded only)",
 +						(int)manifest_textures,
 +						(int)manifest_samplers,
 +						(int)manifest_storage_buffers,
 +						(int)manifest_storage_textures,
 +						(int)manifest_uniform_buffers));
++				}
++#endif
 +			}
 +		}
 +	}
@@ -90049,7 +90076,7 @@ index 028f18de6bc..81199f3ede1 100644
  RenderForwardClustered::RenderForwardClustered() {
  	singleton = this;
  
-@@ -5297,6 +5550,34 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5297,6 +5557,34 @@ RenderForwardClustered::RenderForwardClustered() {
  		}
  #endif
  
@@ -90084,7 +90111,7 @@ index 028f18de6bc..81199f3ede1 100644
  		scene_shader.init(defines);
  	}
  
-@@ -5390,7 +5671,6 @@ RenderForwardClustered::RenderForwardClustered() {
+@@ -5390,7 +5678,6 @@ RenderForwardClustered::RenderForwardClustered() {
  	fsr2_effect = memnew(RendererRD::FSR2Effect);
  	ss_effects = memnew(RendererRD::SSEffects);
  #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -90092,7 +90119,7 @@ index 028f18de6bc..81199f3ede1 100644
  	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
  #endif
  }
-@@ -5411,16 +5691,21 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5411,16 +5698,21 @@ RenderForwardClustered::~RenderForwardClustered() {
  		fsr2_effect = nullptr;
  	}
  
@@ -90118,7 +90145,7 @@ index 028f18de6bc..81199f3ede1 100644
  #endif
  
  	RD::get_singleton()->free_rid(shadow_sampler);
-@@ -5460,4 +5745,8 @@ RenderForwardClustered::~RenderForwardClustered() {
+@@ -5460,4 +5752,8 @@ RenderForwardClustered::~RenderForwardClustered() {
  		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
  		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
  	}
@@ -95292,19 +95319,10 @@ index 3c0215f14ea..a587552186e 100644
  	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
  	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
-index 319e83c72b3..82ea403f692 100644
+index 319e83c72b3..c4d0383bf8a 100644
 --- a/servers/rendering/rendering_server.cpp
 +++ b/servers/rendering/rendering_server.cpp
-@@ -2327,6 +2327,8 @@ void RenderingServer::_bind_methods() {
- 
- 	ClassDB::bind_method(D_METHOD("shader_create"), &RenderingServer::shader_create);
- 	ClassDB::bind_method(D_METHOD("shader_set_code", "shader", "code"), &RenderingServer::shader_set_code);
-+	ClassDB::bind_method(D_METHOD("shader_compile_all_variants", "shader"), &RenderingServer::shader_compile_all_variants);
-+	ClassDB::bind_method(D_METHOD("prewarm_ubershader_pipelines"), &RenderingServer::prewarm_ubershader_pipelines);
- 	ClassDB::bind_method(D_METHOD("shader_set_path_hint", "shader", "path"), &RenderingServer::shader_set_path_hint);
- 	ClassDB::bind_method(D_METHOD("shader_get_code", "shader"), &RenderingServer::shader_get_code);
- 	ClassDB::bind_method(D_METHOD("get_shader_parameter_list", "shader"), &RenderingServer::_shader_get_shader_parameter_list);
-@@ -2934,6 +2936,7 @@ void RenderingServer::_bind_methods() {
+@@ -2934,6 +2934,7 @@ void RenderingServer::_bind_methods() {
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL);
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
@@ -95312,7 +95330,7 @@ index 319e83c72b3..82ea403f692 100644
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
  
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
-@@ -3675,7 +3678,13 @@ void RenderingServer::init() {
+@@ -3675,7 +3676,13 @@ void RenderingServer::init() {
  	// import the texture formats that the host platform needs.
  	// See `const bool can_s3tc_bptc` in the resource importer.
  	GLOBAL_DEF_RST("rendering/textures/vram_compression/import_s3tc_bptc", false);
@@ -95326,7 +95344,7 @@ index 319e83c72b3..82ea403f692 100644
  	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
  	GLOBAL_DEF("rendering/textures/vram_compression/cache_gpu_compressor", true);
  
-@@ -3778,11 +3787,11 @@ void RenderingServer::init() {
+@@ -3778,11 +3785,11 @@ void RenderingServer::init() {
  		String mode_hints;
  		String mode_hints_metal;
  		{
@@ -95362,7 +95380,7 @@ index 07791137f1b..6585bb29ebc 100644
  
  	virtual RID material_create() = 0;
 diff --git a/servers/rendering/rendering_server_default.cpp b/servers/rendering/rendering_server_default.cpp
-index 82eebf5e8db..5f4cfd5f773 100644
+index 82eebf5e8db..aef3b2e3b77 100644
 --- a/servers/rendering/rendering_server_default.cpp
 +++ b/servers/rendering/rendering_server_default.cpp
 @@ -30,6 +30,8 @@
@@ -95374,17 +95392,21 @@ index 82eebf5e8db..5f4cfd5f773 100644
  #include "core/object/callable_mp.h"
  #include "core/os/os.h"
  #include "core/profiling/profiling.h"
-@@ -37,6 +39,9 @@
+@@ -37,6 +39,13 @@
  #include "servers/rendering/renderer_canvas_cull.h"
  #include "servers/rendering/renderer_scene_cull.h"
  #include "servers/rendering/rendering_device.h"
++
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++#include "drivers/webgpu/webgpu_project_settings.h"
++#endif
 +#include "servers/rendering/renderer_compositor.h"
 +#include "servers/rendering/renderer_scene_render.h"
 +#include "servers/rendering/storage/material_storage.h"
  #include "servers/rendering/rendering_server_globals.h"
  
  #ifndef XR_DISABLED
-@@ -96,23 +101,29 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+@@ -96,23 +105,29 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
  	RSG::scene->update(); //update scenes stuff before updating instances
  	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
  	RSG::canvas->update();
@@ -95414,7 +95436,7 @@ index 82eebf5e8db..5f4cfd5f773 100644
  
  #ifndef XR_DISABLED
  	if (xr_server != nullptr) {
-@@ -477,3 +488,11 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
+@@ -477,3 +492,41 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
  
  RenderingServerDefault::~RenderingServerDefault() {
  }
@@ -95426,16 +95448,51 @@ index 82eebf5e8db..5f4cfd5f773 100644
 +int RenderingServerDefault::prewarm_ubershader_pipelines() {
 +	return RSG::rasterizer->get_scene()->prewarm_ubershader_pipelines();
 +}
++
++void RenderingServerDefault::webgpu_warmup() {
++#if defined(WEBGPU_ENABLED) || defined(TOOLS_ENABLED)
++	const bool want_variants = WebGpuSettings::warmup_shader_variants();
++	const bool want_ubershaders = WebGpuSettings::warmup_ubershader_pipelines();
++	if (!want_variants && !want_ubershaders) {
++		return;
++	}
++	RenderingDevice *rd = RenderingDevice::get_singleton();
++	if (rd == nullptr || rd->get_device_api_name() != "WebGPU") {
++		return;
++	}
++	if (want_variants) {
++		Vector<RID> shaders;
++		RSG::material_storage->shader_embedded_set_lock();
++		for (const RID &shader : RSG::material_storage->shader_embedded_set_get()) {
++			shaders.push_back(shader);
++		}
++		RSG::material_storage->shader_embedded_set_unlock();
++		for (const RID &shader : shaders) {
++			RSG::material_storage->shader_compile_all_variants(shader);
++		}
++		print_line(vformat("[WebGPU] warm-up: compiled all enabled variants of %d embedded shader(s).", shaders.size()));
++	}
++	if (want_ubershaders) {
++		const int pipelines = RSG::rasterizer->get_scene()->prewarm_ubershader_pipelines();
++		print_line(vformat("[WebGPU] warm-up: prewarmed the ubershader pipeline set (%d surface cache(s)).", pipelines));
++	}
++#endif
++}
 diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
-index 811858e47e9..033b84af1af 100644
+index 811858e47e9..c9d48c56797 100644
 --- a/servers/rendering/rendering_server_default.h
 +++ b/servers/rendering/rendering_server_default.h
-@@ -320,6 +320,9 @@ public:
+@@ -320,6 +320,14 @@ public:
  
  	FUNC1RC(RenderingServerTypes::ShaderNativeSourceCode, shader_get_native_source_code, RID)
  
 +	virtual void shader_compile_all_variants(RID p_shader) override;
 +	virtual int prewarm_ubershader_pipelines() override;
++
++	/// One-shot WebGPU start-up warm-up driven by the `webgpu/warmup/*` project
++	/// settings. Called from Main::iteration() after the first drawn frame; a no-op
++	/// unless a WebGPU rendering device is active and the settings ask for it.
++	void webgpu_warmup();
 +
  	/* COMMON MATERIAL API */
  
