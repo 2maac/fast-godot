@@ -8,7 +8,7 @@
 `forward_mobile/scene_forward_mobile{,_inc}.glsl`,
 `servers/rendering/storage/render_scene_buffers.cpp`. Authoritative list:
 [`0005-engine-renderer-patches.layer`](0005-engine-renderer-patches.layer).
-**Order:** 5 of 9 — applied after `../0004-webgpu-driver/README.md` and before
+**Order:** 5 of 10 — applied after `../0004-webgpu-driver/README.md` and before
 `../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (10,004 added /
 2,835 removed lines) and the one most future engine work will touch.
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` (see [`../upstream.lock`](../upstream.lock))
@@ -1730,7 +1730,7 @@ Invariants and rules:
 ## 10. Verification
 
 ```sh
-# 1. Bundle round-trip (must reproduce all nine .patch files byte-for-byte)
+# 1. Bundle round-trip (must reproduce all ten .patch files byte-for-byte)
 ./tools/apply.sh /tmp/godot48-clean
 ./tools/make-patches.sh /tmp/fg-harness-tree   # against the applied tree, then diff
 

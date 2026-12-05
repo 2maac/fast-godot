@@ -5,7 +5,7 @@
 | Layer paths | `patches/0006-thirdparty-vendored/` (`0006-thirdparty-vendored.patch` + `0006-thirdparty-vendored.layer`) |
 | Files covered | **1,221 listed paths** — 1,217 added files + 4 modified files (`thirdparty/README.md`, three `thirdparty/amd-fsr2/shaders/*`); the authoritative path list is [`0006-thirdparty-vendored.layer`](0006-thirdparty-vendored.layer) |
 | Patch size | 15,160,385 B / 365,086 diff lines — large only because it is verbatim vendored source, not because of hand-written changes |
-| Order | Layer **6 of 9**, applied after [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md), before [`0007-tools-fixtures-docs`](../0007-tools-fixtures-docs/README.md) (no renumbering, ever) |
+| Order | Layer **6 of 10**, applied after [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md), before [`0007-tools-fixtures-docs`](../0007-tools-fixtures-docs/README.md) (no renumbering, ever) |
 | Upstream base | Godot `7c97c297793ce4711679491d34693a5719a79ebe` (4.8-rc1 bump, pinned in [`../upstream.lock`](../upstream.lock)) |
 | Consumed by | [`0004-webgpu-driver`](../0004-webgpu-driver/README.md) — its `drivers/webgpu/SCsub` is the build wiring for these trees |
 | Related layers | `0004` (WebGPU driver + `SCsub`), `0005` (SPIRV-Headers files, MABA 3T port, FSR 2.2), `0007` (WGSL fixtures + `webgpu/notes/*` and `webgpu/tests/*`), `0099` (tree hygiene) |

@@ -1,5 +1,3 @@
-editor/settings/editor_build_profile.cpp
-editor/settings/editor_build_profile.h
 modules/webrtc/webrtc_peer_connection.cpp
 modules/webrtc_native/README.md
 modules/webrtc_native/SCsub

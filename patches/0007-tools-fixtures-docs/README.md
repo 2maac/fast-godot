@@ -4,7 +4,7 @@
 |---|---|
 | Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), `WEBGPU_DRIVER_MIGRATION.md`, engine-tree `.gitignore` |
 | Files covered | **252 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
-| Order | **7 of 9** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
+| Order | **7 of 10** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
 | Upstream base | upstream Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in `../upstream.lock` |
 | Related layers | [`0001-modules-grit`](../0001-modules-grit/README.md) (Grit export plugin: the consumer of `grit_build.py`), [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md), [`0004-webgpu-driver`](../0004-webgpu-driver/README.md), [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md) (PCK-encryption implementation), [root README](../../README.md) |
 

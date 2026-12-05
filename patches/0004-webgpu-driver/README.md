@@ -2,7 +2,7 @@
 
 **Layer paths:** `patches/0004-webgpu-driver/` (this directory)
 **Files covered:** 37 listed paths — 36 currently change the tree (33 added, 3 modified) and 1 is listed but byte-identical to upstream (`platform/web/api/api.cpp`); authoritative list: [`0004-webgpu-driver.layer`](0004-webgpu-driver.layer)
-**Order:** 4 of 9 — applied after `../0003-web-html5-fast-export/README.md` and before `../0005-engine-renderer-patches/README.md`
+**Order:** 4 of 10 — applied after `../0003-web-html5-fast-export/README.md` and before `../0005-engine-renderer-patches/README.md`
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"; see [`../upstream.lock`](../upstream.lock))
 **Related layers:**
 - `../0003-web-html5-fast-export/README.md` — the web platform/export that builds and ships this driver.
@@ -534,7 +534,7 @@ projects and parity harness; the reproducible checks that remain are:
 
 ```sh
 # Bundle round-trip: appending the committed bundle to a pristine checkout must regenerate
-# the same nine patches byte-for-byte.
+# the same ten patches byte-for-byte.
 ./tools/apply.sh /tmp/godot48-clean   # then make-patches into a temp copy and diff
 
 # Driver diagnostics on a real page (project settings enabled):
