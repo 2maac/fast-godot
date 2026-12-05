@@ -1,24 +1,5 @@
 # Fast Godot — Godot 4.8-rc1 patch stack
 
-This repository holds **our changes to Godot 4.8-rc1 as an ordered patch stack** (not an engine
-copy). Upstream base is Godot master commit `7c97c297793` ("Bump version to 4.8-rc"; `version.py`
-status `rc`), pinned in [`patches/upstream.lock`](patches/upstream.lock). The shipped web backend is
-**Forward+ on WebGPU only**; editor and native builds keep Godot's normal renderers.
-
-Each patch layer lives in its own directory with its diff, its path list and a full technical
-README:
-
-```
-patches/
-  0001-modules-grit/              0001-modules-grit.patch  .layer  README.md
-  0002-modules-cffi/              ...
-  ...
-  0099-misc/
-  upstream.lock
-tools/apply.sh                    apply the stack to a Godot checkout
-tools/make-patches.sh             regenerate the stack from a patched checkout
-```
-
 ## Features
 
 - **Godot 4.8 Engine Patches** — the stack carries our changes as ordered patches on upstream Godot 4.8-rc1 (`7c97c297793`, [`patches/upstream.lock`](patches/upstream.lock)); each layer is a folder with its diff, path list and technical README in [`patches/`](patches/).
