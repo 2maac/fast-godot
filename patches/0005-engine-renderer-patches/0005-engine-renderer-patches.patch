@@ -157,6 +157,41 @@ index 1e5c6f1138b..1d8858bdb56 100644
  	void clear(const String &p_name);
  	int get_order(const String &p_name) const;
  	void set_order(const String &p_name, int p_order);
+diff --git a/core/core_bind.cpp b/core/core_bind.cpp
+index b4223bbd522..bd877d9a173 100644
+--- a/core/core_bind.cpp
++++ b/core/core_bind.cpp
+@@ -642,6 +642,10 @@ int OS::get_processor_count() const {
+ 	return ::OS::get_singleton()->get_processor_count();
+ }
+ 
++int OS::get_thread_count() const {
++	return ::Thread::get_thread_count();
++}
++
+ String OS::get_processor_name() const {
+ 	return ::OS::get_singleton()->get_processor_name();
+ }
+@@ -781,6 +785,7 @@ void OS::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("is_delta_smoothing_enabled"), &OS::is_delta_smoothing_enabled);
+ 
+ 	ClassDB::bind_method(D_METHOD("get_processor_count"), &OS::get_processor_count);
++	ClassDB::bind_method(D_METHOD("get_thread_count"), &OS::get_thread_count);
+ 	ClassDB::bind_method(D_METHOD("get_processor_name"), &OS::get_processor_name);
+ 
+ 	ClassDB::bind_method(D_METHOD("get_system_fonts"), &OS::get_system_fonts);
+diff --git a/core/core_bind.h b/core/core_bind.h
+index ded6337d1da..c69d08f840a 100644
+--- a/core/core_bind.h
++++ b/core/core_bind.h
+@@ -281,6 +281,7 @@ public:
+ 	bool is_stdout_verbose() const;
+ 
+ 	int get_processor_count() const;
++	int get_thread_count() const;
+ 	String get_processor_name() const;
+ 
+ 	enum SystemDir {
 diff --git a/core/core_builders.py b/core/core_builders.py
 index b596aa3deb8..f46da3afe64 100644
 --- a/core/core_builders.py
@@ -2899,6 +2934,75 @@ index 00000000000..085a951f1ff
 +void harden_process();
 +
 +} // namespace SecureMemory
+diff --git a/core/os/thread.cpp b/core/os/thread.cpp
+index 164fb66880b..20d349574ba 100644
+--- a/core/os/thread.cpp
++++ b/core/os/thread.cpp
+@@ -38,6 +38,7 @@
+ #include "core/object/script_language.h"
+ 
+ SafeNumeric<uint64_t> Thread::id_counter(1); // The first value after .increment() is 2, hence by default the main thread ID should be 1.
++SafeNumeric<int32_t> Thread::active_thread_count(0);
+ thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+ 
+ #endif
+@@ -67,11 +68,13 @@ void Thread::callback(ID p_caller_id, const Settings &p_settings, Callback p_cal
+ 	if (platform_functions.term) {
+ 		platform_functions.term();
+ 	}
++	active_thread_count.decrement();
+ }
+ 
+ Thread::ID Thread::start(Thread::Callback p_callback, void *p_user, const Settings &p_settings) {
+ 	ERR_FAIL_COND_V_MSG(id != UNASSIGNED_ID, UNASSIGNED_ID, "A Thread object has been re-started without wait_to_finish() having been called on it.");
+ 	id = id_counter.increment();
++	active_thread_count.increment();
+ 	thread = THREADING_NAMESPACE::thread(&Thread::callback, id, p_settings, p_callback, p_user);
+ 	return id;
+ }
+@@ -88,6 +91,11 @@ void Thread::wait_to_finish() {
+ 	id = UNASSIGNED_ID;
+ }
+ 
++int Thread::get_thread_count() {
++	// The main thread is not a Thread instance, count it explicitly.
++	return int(active_thread_count.get()) + 1;
++}
++
+ void Thread::make_main_thread() {
+ 	if (caller_id == MAIN_ID) {
+ 		return; // We're already the main thread
+diff --git a/core/os/thread.h b/core/os/thread.h
+index f395e1e2721..59a97650022 100644
+--- a/core/os/thread.h
++++ b/core/os/thread.h
+@@ -109,6 +109,7 @@ private:
+ 
+ 	static inline SafeFlag is_main_thread_assigned{ false };
+ 	static SafeNumeric<uint64_t> id_counter;
++	static SafeNumeric<int32_t> active_thread_count;
+ 	static thread_local ID caller_id;
+ 	THREADING_NAMESPACE::thread thread;
+ 
+@@ -131,6 +132,10 @@ public:
+ 	static void make_main_thread();
+ 	static void release_main_thread();
+ 
++	/// Number of CPU threads currently used by the engine: the main thread plus
++	/// every Thread (including the worker pool) that is still running.
++	static int get_thread_count();
++
+ 	static Error set_name(const String &p_name);
+ 
+ 	ID start(Thread::Callback p_callback, void *p_user, const Settings &p_settings = Settings());
+@@ -192,6 +197,7 @@ public:
+ 	_FORCE_INLINE_ static bool is_main_thread() { return true; }
+ 	static void make_main_thread() {}
+ 	static void release_main_thread() {}
++	_FORCE_INLINE_ static int get_thread_count() { return 1; }
+ 
+ 	static Error set_name(const String &p_name) { return ERR_UNAVAILABLE; }
+ 
 diff --git a/core/variant/variant.h b/core/variant/variant.h
 index 0aadc3b886b..4c3607801cb 100644
 --- a/core/variant/variant.h
@@ -2945,6 +3049,25 @@ index 65f9e9772cf..9920994d55c 100644
  		}
  	}
  };
+diff --git a/doc/classes/OS.xml b/doc/classes/OS.xml
+index 1364047b78b..eae71357884 100644
+--- a/doc/classes/OS.xml
++++ b/doc/classes/OS.xml
+@@ -581,6 +581,14 @@
+ 				[b]Note:[/b] Thread IDs are not deterministic and may be reused across application restarts.
+ 			</description>
+ 		</method>
++		<method name="get_thread_count" qualifiers="const">
++			<return type="int" />
++			<description>
++				Returns the current number of CPU threads used by the engine: the main thread plus every running [Thread] created by the engine, including the [WorkerThreadPool] worker threads.
++				Use [method get_processor_count] to get the number of logical CPU cores reported by the platform, and [method WorkerThreadPool.get_thread_count] for the worker pool size alone.
++				[b]Note:[/b] On Web this counts the JavaScript worker pthreads created by the engine (plus the main thread); threads owned by the browser (audio worklet, GPU/compositor) are not included.
++			</description>
++		</method>
+ 		<method name="get_unique_id" qualifiers="const">
+ 			<return type="String" />
+ 			<description>
 diff --git a/doc/classes/ProjectSettings.xml b/doc/classes/ProjectSettings.xml
 index 297077ddc86..3dc21ea3278 100644
 --- a/doc/classes/ProjectSettings.xml
@@ -3012,6 +3135,66 @@ index 34d5a7d5897..0e58202ae1f 100644
  		<method name="is_group_task_completed" qualifiers="const">
  			<return type="bool" />
  			<param index="0" name="group_id" type="int" />
+diff --git a/drivers/apple/thread_apple.cpp b/drivers/apple/thread_apple.cpp
+index 655f66ccea0..116c2c66949 100644
+--- a/drivers/apple/thread_apple.cpp
++++ b/drivers/apple/thread_apple.cpp
+@@ -35,6 +35,7 @@
+ #include "core/string/ustring.h"
+ 
+ SafeNumeric<uint64_t> Thread::id_counter(1); // The first value after .increment() is 2, hence by default the main thread ID should be 1.
++SafeNumeric<int32_t> Thread::active_thread_count(0);
+ thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+ 
+ struct ThreadData {
+@@ -59,9 +60,16 @@ void *Thread::thread_callback(void *p_data) {
+ 	// Clean up
+ 	memdelete(thread_data);
+ 
++	active_thread_count.decrement();
++
+ 	return nullptr;
+ }
+ 
++int Thread::get_thread_count() {
++	// The main thread is not a Thread instance, count it explicitly.
++	return int(active_thread_count.get()) + 1;
++}
++
+ void Thread::make_main_thread() {
+ 	if (caller_id == MAIN_ID) {
+ 		return; // We're already the main thread
+@@ -84,6 +92,7 @@ Error Thread::set_name(const String &p_name) {
+ Thread::ID Thread::start(Thread::Callback p_callback, void *p_user, const Settings &p_settings) {
+ 	ERR_FAIL_COND_V_MSG(id != UNASSIGNED_ID, UNASSIGNED_ID, "A Thread object has been re-started without wait_to_finish() having been called on it.");
+ 	id = id_counter.increment();
++	active_thread_count.increment();
+ 
+ 	ThreadData *thread_data = memnew(ThreadData);
+ 	thread_data->callback = p_callback;
+diff --git a/drivers/apple/thread_apple.h b/drivers/apple/thread_apple.h
+index b1f3d05da03..bcca91c072e 100644
+--- a/drivers/apple/thread_apple.h
++++ b/drivers/apple/thread_apple.h
+@@ -78,6 +78,7 @@ private:
+ 
+ 	static inline SafeFlag is_main_thread_assigned{ false };
+ 	static SafeNumeric<uint64_t> id_counter;
++	static SafeNumeric<int32_t> active_thread_count;
+ 	static thread_local ID caller_id;
+ 
+ 	static void *thread_callback(void *p_data);
+@@ -97,6 +98,10 @@ public:
+ 	static void make_main_thread();
+ 	static void release_main_thread();
+ 
++	/// Number of CPU threads currently used by the engine: the main thread plus
++	/// every Thread (including the worker pool) that is still running.
++	static int get_thread_count();
++
+ 	static Error set_name(const String &p_name);
+ 
+ 	ID start(Thread::Callback p_callback, void *p_user, const Settings &p_settings = Settings());
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
 index 2fb7e6c4ca8..d1edc3bb6d4 100644
 --- a/editor/editor_node.cpp

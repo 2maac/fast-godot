@@ -2,6 +2,8 @@ SConstruct
 core/SCsub
 core/config/project_settings.cpp
 core/config/project_settings.h
+core/core_bind.cpp
+core/core_bind.h
 core/core_builders.py
 core/crypto/ghash.cpp
 core/crypto/ghash.h
@@ -17,12 +19,17 @@ core/object/script_language.h
 core/object/worker_thread_pool.cpp
 core/os/secure_memory.cpp
 core/os/secure_memory.h
+core/os/thread.cpp
+core/os/thread.h
 core/variant/variant.h
 core/variant/variant_internal.h
+doc/classes/OS.xml
 doc/classes/ProjectSettings.xml
 doc/classes/RenderingServer.xml
 doc/classes/Viewport.xml
 doc/classes/WorkerThreadPool.xml
+drivers/apple/thread_apple.cpp
+drivers/apple/thread_apple.h
 editor/editor_node.cpp
 editor/export/editor_export.cpp
 editor/export/editor_export.h

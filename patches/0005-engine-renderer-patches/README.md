@@ -159,8 +159,9 @@ unmodified).
 ## 4. GDScript-visible API added here
 
 This layer is the only engine layer with a GDScript surface: the MABA 3 scaling mode (enum
-constants, §4.1) and the `WorkerThreadPool.get_thread_count()` method (§4.2). No other GDScript
-methods, properties or classes are added by this layer; the CFFI classes are layer `0002`.
+constants, §4.1), `WorkerThreadPool.get_thread_count()` (§4.2) and `OS.get_thread_count()`
+(§4.3). No other GDScript methods, properties or classes are added by this layer; the CFFI
+classes are layer `0002`.
 
 ### 4.1 MABA 3 scaling mode (enum constants)
 
@@ -207,6 +208,37 @@ print(WorkerThreadPool.get_thread_count(), " pool threads / ", OS.get_processor_
 Files: `core/object/worker_thread_pool.cpp` (binding), `doc/classes/WorkerThreadPool.xml` (class
 reference). The demo/game-side use is to size task splits from the real pool size instead of
 assuming `OS.get_processor_count()`.
+
+### 4.3 `OS.get_thread_count()` (new method)
+
+Returns the **current number of CPU threads used by the engine**: the main thread plus every
+running `Thread` — the worker pool, the audio driver thread, engine helper threads and any
+`Thread` created by scripts. This is what makes the engine's real thread overhead visible next to
+`OS.get_processor_count()` and `WorkerThreadPool.get_thread_count()`.
+
+| method | signature | description |
+|---|---|---|
+| `get_thread_count` | `get_thread_count() -> int` | Live engine CPU thread count (main + all running `Thread`s). A threadless build reports `1`. |
+
+```gdscript
+print("engine threads=", OS.get_thread_count(),
+	" pool=", WorkerThreadPool.get_thread_count(),
+	" reported cores=", OS.get_processor_count())
+```
+
+Implementation: a `SafeNumeric<int32_t>` live counter incremented in `Thread::start()` and
+decremented at thread exit, in **both** Thread implementations — the generic one
+(`core/os/thread.{h,cpp}`, used by web/Windows/Linux) and the Apple override
+(`drivers/apple/thread_apple.{h,cpp}`, used by macOS/iOS/visionOS) — exposed through the script
+`OS` wrapper (`core/core_bind.{h,cpp}`) and documented in `doc/classes/OS.xml`.
+
+Measured composition (2026-12-05): native macOS and threaded web builds both report
+`OS.get_thread_count() = 13` with a 10-thread pool on a 10-core machine, i.e. **main + 2 engine
+threads + 10 pool threads**. On web the browser-owned threads (audio worklet, GPU/compositor)
+are not included. Because of that composition, the web auto (`-1`) pool sizing now reserves the
+two non-main engine threads (`OS_Web::get_default_thread_pool_size()` = `max(2, cores - 2)`), and
+the preallocated Emscripten pool follows the same number (layer `0003`). Explicit
+`threading/worker_pool/max_threads` values are still used as-is.
 
 The full CFFI GDScript surface lives in `../0002-modules-cffi/README.md`; no other layer adds
 GDScript-visible API.
