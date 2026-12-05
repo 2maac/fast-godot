@@ -68,7 +68,7 @@ Rendering output is identical with and without the async path (A/B screenshots),
 defers pipeline creation; the change matters on backends where pipeline creation blocks. It does
 not remove the other Web costs: shader-module creation (SPIR-V→WGSL in wasm and the browser's
 WGSL→HLSL compile), ubershader precompiles waited on by the loader, and the level asset load stay
-synchronous — see the Web shader-baking and threads work for those.
+synchronous — see the web threads/encrypted-pack and lazy-VoxelGI work for those.
 
 ## Demo-side integration pattern (game-side, not tracked in this repo)
 

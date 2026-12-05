@@ -597,7 +597,7 @@ natively and in headless Chrome/WebGPU. Recorded results:
   dedicated decode pool ("Grit: started 4 parallel encrypted-pack decode workers"),
   0 authentication/script/GPU errors, Play→level 2.94 s warm (3.87 s with the previous
   loader-task serial decode); cold/warm full-run timings are in
-  `out/editor-staging/Fast_Godot_4.8_BUILD.txt` / [`docs/WEB_SHADER_BAKING.md`](WEB_SHADER_BAKING.md).
+  `out/editor-staging/Fast_Godot_4.8_BUILD.txt`.
 * **unit suites:** 13 test cases / 492 assertions passed, 0 failed —
   `FileAccessEncrypted` 8 cases / 154 assertions (seven V2 cases plus the
   `GRIT_FAE_BENCH` case, whose body only runs when that env var is set), `GHASH`
