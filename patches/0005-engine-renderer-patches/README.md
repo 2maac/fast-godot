@@ -199,7 +199,7 @@ on web measured from the rAF cadence by `platform/web/js/engine/engine.js`, laye
 
 | method | signature | description |
 |---|---|---|
-| `get_thread_count` | `get_thread_count() -> int` | Number of worker threads in the pool. It equals a positive project setting `threading/worker_pool/max_threads`, otherwise `OS.get_processor_count()` (on web, `navigator.hardwareConcurrency`). It is a configured pool size, not a measurement of CPU cores currently busy; a threadless build reports `1` (main-thread fallback). |
+| `get_thread_count` | `get_thread_count() -> int` | Number of worker threads in the pool. It equals a positive project setting `threading/worker_pool/max_threads`; for `-1` (automatic) it is `max(2, OS.get_processor_count() - 3)` on game runs (main + 2 engine threads reserved; web uses `navigator.hardwareConcurrency` as the core count). It is a configured pool size, not a measurement of CPU cores currently busy; a threadless build reports `1` (main-thread fallback). |
 
 ```gdscript
 print(WorkerThreadPool.get_thread_count(), " pool threads / ", OS.get_processor_count(), " reported cores")
@@ -234,11 +234,12 @@ decremented at thread exit, in **both** Thread implementations — the generic o
 
 Measured composition (2026-12-05): native macOS and threaded web builds both report
 `OS.get_thread_count() = 13` with a 10-thread pool on a 10-core machine, i.e. **main + 2 engine
-threads + 10 pool threads**. On web the browser-owned threads (audio worklet, GPU/compositor)
-are not included. Because of that composition, the web auto (`-1`) pool sizing now reserves the
-two non-main engine threads (`OS_Web::get_default_thread_pool_size()` = `max(2, cores - 2)`), and
-the preallocated Emscripten pool follows the same number (layer `0003`). Explicit
-`threading/worker_pool/max_threads` values are still used as-is.
+threads + 10 pool threads**; the browser-owned threads (audio worklet, GPU/compositor) are not
+included. Automatic (`-1`) game-run sizing therefore reserves those 3 non-pool threads
+(`Main::setup()`: `max(2, cores - 3)` → pool 7 on a 10-core machine), and the preallocated
+Emscripten pool uses the same 3-thread reserve (layer `0003`), so `OS.get_thread_count()` reports
+**10** on both native and web. Explicit `threading/worker_pool/max_threads` values are still used
+as-is.
 
 The full CFFI GDScript surface lives in `../0002-modules-cffi/README.md`; no other layer adds
 GDScript-visible API.

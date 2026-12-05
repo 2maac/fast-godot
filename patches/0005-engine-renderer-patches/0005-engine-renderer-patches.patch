@@ -4778,7 +4778,7 @@ zADnGmj$``e|KGIBN;dz$81l@Fg0Iz|Ki!z#z-#bYw1KwJCfddkEc!y9Vk#F11OkCT
 kAP@)y0)apv5JU`r2j{8galPl4`v3p{07*qoM6N<$g1(zrBme*a
 
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..7a25d355a8f 100644
+index a1352e6d670..c426995a21d 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -4834,8 +4834,7 @@ index a1352e6d670..7a25d355a8f 100644
 +	String hash = String(GODOT_VERSION_HASH).left(9);
 +	if (hash.is_empty()) {
 +		return "base unknown";
- 	}
--	return String(GODOT_VERSION_FULL_BUILD) + hash;
++	}
 +	String base = "base " + hash;
 +	if (GODOT_VERSION_TIMESTAMP > 0) {
 +		base += ", " + Time::get_singleton()->get_datetime_string_from_unix_time(GODOT_VERSION_TIMESTAMP, true) + " UTC";
@@ -4855,7 +4854,8 @@ index a1352e6d670..7a25d355a8f 100644
 +	Vector<String> rendering_method_hints = p_renderer_hints.split(",");
 +	if (!rendering_method_hints.has("dummy")) {
 +		rendering_method_hints.push_back("dummy");
-+	}
+ 	}
+-	return String(GODOT_VERSION_FULL_BUILD) + hash;
 +	for (int i = 0; i < rendering_method_hints.size(); i++) {
 +		if (i == rendering_method_hints.size() - 1) {
 +			OS::get_singleton()->print(" and ");
@@ -4931,7 +4931,21 @@ index a1352e6d670..7a25d355a8f 100644
  	if (clear_shader_cache && !project_path.is_empty()) {
  		const String cache_path = project_path.path_join(".godot").path_join("shader_cache");
  		if (DirAccess::dir_exists_absolute(cache_path)) {
-@@ -2393,6 +2445,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2134,6 +2186,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 		} else {
+ 			int worker_threads = GLOBAL_GET("threading/worker_pool/max_threads");
+ 			float low_priority_ratio = GLOBAL_GET("threading/worker_pool/low_priority_thread_ratio");
++			if (worker_threads < 0) {
++				// Automatic (-1) sizing for game runs: reserve the threads the engine
++				// runs outside the pool (main + 2 engine threads), so the total measured
++				// by OS.get_thread_count() matches the reported core count instead of
++				// oversubscribing it (13 threads on a 10-core machine before this).
++				worker_threads = MAX(2, OS::get_singleton()->get_processor_count() - 3);
++			}
+ 			WorkerThreadPool::get_singleton()->init(worker_threads, low_priority_ratio);
+ 		}
+ #else
+@@ -2393,6 +2452,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ios", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
  		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
@@ -4939,7 +4953,7 @@ index a1352e6d670..7a25d355a8f 100644
  
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
  		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
-@@ -2519,33 +2572,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2519,33 +2579,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	}
  #endif
  
@@ -4978,7 +4992,7 @@ index a1352e6d670..7a25d355a8f 100644
  	if (!rendering_driver.is_empty()) {
  		// As the rendering drivers available may depend on the display driver and renderer
  		// selected, we can't do an exhaustive check here, but we can look through all
-@@ -2617,6 +2652,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2617,6 +2659,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  #endif
  #ifdef METAL_ENABLED
  			available_drivers.push_back("metal");
@@ -4988,7 +5002,7 @@ index a1352e6d670..7a25d355a8f 100644
  #endif
  		}
  #endif // RD_ENABLED
-@@ -2659,13 +2697,52 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+@@ -2659,13 +2704,52 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
  	default_renderer = renderer_hints.get_slicec(',', 0);
  	GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "rendering/renderer/rendering_method", PROPERTY_HINT_ENUM, renderer_hints), default_renderer);
  	GLOBAL_DEF_RST_BASIC("rendering/renderer/rendering_method.mobile", default_renderer_mobile);
@@ -5042,7 +5056,7 @@ index a1352e6d670..7a25d355a8f 100644
  
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
-@@ -4020,7 +4097,7 @@ void Main::setup_boot_logo() {
+@@ -4020,7 +4104,7 @@ void Main::setup_boot_logo() {
  #ifndef NO_DEFAULT_BOOT_LOGO
  			MAIN_PRINT("Main: Create bootsplash");
  #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
@@ -5051,7 +5065,7 @@ index a1352e6d670..7a25d355a8f 100644
  #else
  			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
  #endif
-@@ -4969,6 +5046,24 @@ bool Main::iteration() {
+@@ -4969,6 +5053,24 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;
  
@@ -5076,7 +5090,7 @@ index a1352e6d670..7a25d355a8f 100644
  	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
  	Engine::get_singleton()->_frame_ticks = ticks;
  	main_timer_sync.set_cpu_ticks_usec(ticks);
-@@ -5097,6 +5192,7 @@ bool Main::iteration() {
+@@ -5097,6 +5199,7 @@ bool Main::iteration() {
  
  		Engine::get_singleton()->_in_physics = false;
  	}
@@ -5084,7 +5098,7 @@ index a1352e6d670..7a25d355a8f 100644
  
  	if (Input::get_singleton()->is_agile_input_event_flushing()) {
  		Input::get_singleton()->flush_buffered_events();
-@@ -5119,8 +5215,11 @@ bool Main::iteration() {
+@@ -5119,8 +5222,11 @@ bool Main::iteration() {
  	NavigationServer3D::get_singleton()->process(process_step * time_scale);
  #endif // NAVIGATION_3D_DISABLED
  
@@ -5096,7 +5110,7 @@ index a1352e6d670..7a25d355a8f 100644
  
  	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
  #ifdef RD_ENABLED
-@@ -5146,6 +5245,12 @@ bool Main::iteration() {
+@@ -5146,6 +5252,12 @@ bool Main::iteration() {
  		}
  	}
  
@@ -5109,7 +5123,7 @@ index a1352e6d670..7a25d355a8f 100644
  	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
  	process_max = MAX(process_ticks, process_max);
  	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
-@@ -5160,6 +5265,58 @@ bool Main::iteration() {
+@@ -5160,6 +5272,58 @@ bool Main::iteration() {
  
  	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
  	AudioServer::get_singleton()->update();

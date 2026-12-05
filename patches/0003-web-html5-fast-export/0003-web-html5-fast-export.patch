@@ -860,7 +860,7 @@ index 30cc1df979f..1d748a437c6 100644
  extern int godot_js_display_touchscreen_is_available();
  extern int godot_js_display_is_swap_ok_cancel();
 diff --git a/platform/web/js/engine/config.js b/platform/web/js/engine/config.js
-index d78f1e61fc4..153b6694473 100644
+index d78f1e61fc4..51d78f5795a 100644
 --- a/platform/web/js/engine/config.js
 +++ b/platform/web/js/engine/config.js
 @@ -11,6 +11,45 @@
@@ -870,19 +870,19 @@ index d78f1e61fc4..153b6694473 100644
 +/**
 + * Default preallocated pthread-pool size for a game export when the project does
 + * not pin `threading/worker_pool/max_threads`: the machine's reported core count
-+ * minus the two non-main engine CPU threads (audio driver + engine helper), with
-+ * a floor of 2. This mirrors `OS_Web::get_default_thread_pool_size()` in
-+ * `platform/web/os_web.cpp`, so the automatic (-1) WorkerThreadPool size and the
-+ * Emscripten pool agree and no worker has to be spawned lazily at startup.
-+ * The wasm `PTHREAD_POOL_SIZE` expression is
++ * minus the threads the engine runs outside the pool (main thread + 2 engine
++ * threads), with a floor of 2. This mirrors `OS::get_default_thread_pool_size()`
++ * in `core/os/os.h` (used on every platform for automatic -1 sizing), so the
++ * automatic (-1) WorkerThreadPool size and the Emscripten pool agree and no worker
++ * has to be spawned lazily at startup. The wasm `PTHREAD_POOL_SIZE` expression is
 + * `Module['emscriptenPoolSize'] || Math.max(2, navigator.hardwareConcurrency || 4)`.
 + * @return {number}
 + * @ignore
 + */
 +function defaultEmscriptenPoolSize() {
 +	const cores = (typeof (navigator) !== 'undefined' && navigator.hardwareConcurrency) || 4;
-+	// Keep the same reserve as OS_Web::get_default_thread_pool_size().
-+	const reservedEngineThreads = 2;
++	// Keep the same reserve as OS::get_default_thread_pool_size(): main + 2 engine threads.
++	const reservedEngineThreads = 3;
 +	return Math.max(2, cores - reservedEngineThreads);
 +}
 +
@@ -1650,25 +1650,16 @@ index 3e7d0ab2678..f466bbe9c0b 100644
  
  	godot_js_os_download_buffer__proxy: 'sync',
 diff --git a/platform/web/os_web.cpp b/platform/web/os_web.cpp
-index b2b38516be7..a20e684b4e0 100644
+index b2b38516be7..f9f9d6dbeb9 100644
 --- a/platform/web/os_web.cpp
 +++ b/platform/web/os_web.cpp
-@@ -151,16 +151,20 @@ int OS_Web::get_processor_count() const {
+@@ -151,18 +151,11 @@ int OS_Web::get_processor_count() const {
  	return godot_js_os_hw_concurrency_get();
  }
  
--String OS_Web::get_unique_id() const {
--	ERR_FAIL_V_MSG("", "OS::get_unique_id() is not available on the Web platform.");
-+int OS_Web::get_default_thread_pool_size() const {
-+	// Auto (-1) worker-pool sizing on the web. Besides the main thread the engine
-+	// runs two more CPU threads on a threaded build (the web audio driver thread
-+	// and the resource-loader/engine helper thread), so using every reported core
-+	// for the pool oversubscribes the machine and adds context switching.
-+	// Reserve room for the two non-main engine threads: on a 10-core machine the
-+	// pool gets 8, which is what OS.get_thread_count() (1 + 2 + pool) can confirm.
-+	// Explicit threading/worker_pool/max_threads values are still used as-is.
-+	const int reserved_engine_threads = 2;
-+	return MAX(2, get_processor_count() - reserved_engine_threads);
++
+ String OS_Web::get_unique_id() const {
+ 	ERR_FAIL_V_MSG("", "OS::get_unique_id() is not available on the Web platform.");
  }
  
 -int OS_Web::get_default_thread_pool_size() const {
@@ -1677,12 +1668,12 @@ index b2b38516be7..a20e684b4e0 100644
 -#else // No threads.
 -	return 1;
 -#endif
-+String OS_Web::get_unique_id() const {
-+	ERR_FAIL_V_MSG("", "OS::get_unique_id() is not available on the Web platform.");
- }
- 
+-}
+-
  bool OS_Web::_check_internal_feature_support(const String &p_feature) {
-@@ -204,9 +208,9 @@ String OS_Web::get_name() const {
+ 	if (p_feature == "web") {
+ 		return true;
+@@ -204,9 +197,9 @@ String OS_Web::get_name() const {
  }
  
  void OS_Web::add_frame_delay(bool p_can_draw, bool p_wake_for_events) {
@@ -1696,16 +1687,14 @@ index b2b38516be7..a20e684b4e0 100644
  
  void OS_Web::vibrate_handheld(int p_duration_ms, float p_amplitude) {
 diff --git a/platform/web/os_web.h b/platform/web/os_web.h
-index 6e8282aabeb..88f838c5481 100644
+index 6e8282aabeb..360f66bdbcb 100644
 --- a/platform/web/os_web.h
 +++ b/platform/web/os_web.h
-@@ -89,8 +89,8 @@ public:
- 	bool is_process_running(const ProcessID &p_pid) const override;
+@@ -90,7 +90,6 @@ public:
  	int get_process_exit_code(const ProcessID &p_pid) const override;
  	int get_processor_count() const override;
--	String get_unique_id() const override;
- 	int get_default_thread_pool_size() const override;
-+	String get_unique_id() const override;
+ 	String get_unique_id() const override;
+-	int get_default_thread_pool_size() const override;
  
  	String get_executable_path() const override;
  	Error shell_open(const String &p_uri) override;
