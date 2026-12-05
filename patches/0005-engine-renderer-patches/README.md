@@ -156,12 +156,17 @@ unmodified).
 
 ---
 
-## 4. GDScript-visible API added here: MABA 3 scaling mode
+## 4. GDScript-visible API added here
 
-This layer is the only engine layer with a GDScript surface. The MABA 3 temporal upscaler (see
-§5 below) adds **enum constants only** — no new engine methods or properties. It is selected
-through the existing built-in `Viewport.scaling_3d_mode` and consumes the normal
-`Viewport.scaling_3d_scale`.
+This layer is the only engine layer with a GDScript surface: the MABA 3 scaling mode (enum
+constants, §4.1) and the `WorkerThreadPool.get_thread_count()` method (§4.2). No other GDScript
+methods, properties or classes are added by this layer; the CFFI classes are layer `0002`.
+
+### 4.1 MABA 3 scaling mode (enum constants)
+
+The MABA 3 temporal upscaler (see §5 below) adds **enum constants only** — no new engine methods
+or properties. It is selected through the existing built-in `Viewport.scaling_3d_mode` and
+consumes the normal `Viewport.scaling_3d_scale`.
 
 | constant | value | status |
 |---|---|---|
@@ -187,8 +192,24 @@ resolution implements the controller itself and only writes `Viewport.scaling_3d
 accurate display-refresh-rate detection is kept (`DisplayServer.screen_get_refresh_rate()`;
 on web measured from the rAF cadence by `platform/web/js/engine/engine.js`, layer `0003`).
 
+### 4.2 `WorkerThreadPool.get_thread_count()` (new method)
+
+`core/object/worker_thread_pool.cpp` binds the existing internal pool-size accessor:
+
+| method | signature | description |
+|---|---|---|
+| `get_thread_count` | `get_thread_count() -> int` | Number of worker threads in the pool. It equals a positive project setting `threading/worker_pool/max_threads`, otherwise `OS.get_processor_count()` (on web, `navigator.hardwareConcurrency`). It is a configured pool size, not a measurement of CPU cores currently busy; a threadless build reports `1` (main-thread fallback). |
+
+```gdscript
+print(WorkerThreadPool.get_thread_count(), " pool threads / ", OS.get_processor_count(), " reported cores")
+```
+
+Files: `core/object/worker_thread_pool.cpp` (binding), `doc/classes/WorkerThreadPool.xml` (class
+reference). The demo/game-side use is to size task splits from the real pool size instead of
+assuming `OS.get_processor_count()`.
+
 The full CFFI GDScript surface lives in `../0002-modules-cffi/README.md`; no other layer adds
-GDScript methods/properties/classes.
+GDScript-visible API.
 
 ## 5. MABA 3 temporal upscaler (native + WebGPU)
 

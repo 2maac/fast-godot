@@ -22,6 +22,7 @@ core/variant/variant_internal.h
 doc/classes/ProjectSettings.xml
 doc/classes/RenderingServer.xml
 doc/classes/Viewport.xml
+doc/classes/WorkerThreadPool.xml
 editor/editor_node.cpp
 editor/export/editor_export.cpp
 editor/export/editor_export.h

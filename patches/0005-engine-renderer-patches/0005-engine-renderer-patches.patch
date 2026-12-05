@@ -2652,7 +2652,7 @@ index 487d75f0ed1..1138672a5a9 100644
  class PlaceHolderScriptInstance : public ScriptInstance {
  	Object *owner = nullptr;
 diff --git a/core/object/worker_thread_pool.cpp b/core/object/worker_thread_pool.cpp
-index 87be597b89f..278c0260cb6 100644
+index 87be597b89f..50c257479d0 100644
 --- a/core/object/worker_thread_pool.cpp
 +++ b/core/object/worker_thread_pool.cpp
 @@ -753,6 +753,22 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
@@ -2678,6 +2678,14 @@ index 87be597b89f..278c0260cb6 100644
  	groups.erase(p_group);
  #endif
  }
+@@ -887,6 +903,7 @@ void WorkerThreadPool::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("is_task_completed", "task_id"), &WorkerThreadPool::is_task_completed);
+ 	ClassDB::bind_method(D_METHOD("wait_for_task_completion", "task_id"), &WorkerThreadPool::wait_for_task_completion);
+ 	ClassDB::bind_method(D_METHOD("get_caller_task_id"), &WorkerThreadPool::get_caller_task_id);
++	ClassDB::bind_method(D_METHOD("get_thread_count"), &WorkerThreadPool::get_thread_count);
+ 
+ 	ClassDB::bind_method(D_METHOD("add_group_task", "action", "elements", "tasks_needed", "high_priority", "description"), &WorkerThreadPool::add_group_task, DEFVAL(-1), DEFVAL(false), DEFVAL(String()));
+ 	ClassDB::bind_method(D_METHOD("is_group_task_completed", "group_id"), &WorkerThreadPool::is_group_task_completed);
 diff --git a/core/os/secure_memory.cpp b/core/os/secure_memory.cpp
 new file mode 100644
 index 00000000000..f35b01143ef
@@ -2986,6 +2994,24 @@ index 57618f2eeb1..469504cc7ed 100644
  			Represents the size of the [enum Scaling3DMode] enum.
  		</constant>
  		<constant name="MSAA_DISABLED" value="0" enum="MSAA">
+diff --git a/doc/classes/WorkerThreadPool.xml b/doc/classes/WorkerThreadPool.xml
+index 34d5a7d5897..0e58202ae1f 100644
+--- a/doc/classes/WorkerThreadPool.xml
++++ b/doc/classes/WorkerThreadPool.xml
+@@ -94,6 +94,13 @@
+ 				[b]Note:[/b] If a thread has started executing the [Callable] but is yet to finish, it won't be counted.
+ 			</description>
+ 		</method>
++		<method name="get_thread_count" qualifiers="const">
++			<return type="int" />
++			<description>
++				Returns the number of worker threads in the pool. This is the pool size the engine created at startup: the project's [code]threading/worker_pool/max_threads[/code] setting when it is positive, otherwise [method OS.get_processor_count]. It is not a measurement of how many CPU cores are currently busy, and a disabled thread pool reports [code]1[/code] (the main thread).
++				[b]Note:[/b] On the web this defaults to [code]navigator.hardwareConcurrency[/code] as reported by the browser, which can be lower than the real core count (e.g. when the browser applies fingerprinting protection).
++			</description>
++		</method>
+ 		<method name="is_group_task_completed" qualifiers="const">
+ 			<return type="bool" />
+ 			<param index="0" name="group_id" type="int" />
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
 index 2fb7e6c4ca8..d1edc3bb6d4 100644
 --- a/editor/editor_node.cpp

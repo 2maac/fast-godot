@@ -4,7 +4,7 @@
 - **Files covered:** 53 listed paths (map in [§4](#4-file-map-53-paths)); authoritative list [`0002-modules-cffi.layer`](0002-modules-cffi.layer). Keep the two in sync when adding a file.
 - **Order:** applied **2 of 8**, after [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md), before [`../0003-web-html5-fast-export/README.md`](../0003-web-html5-fast-export/README.md).
 - **Upstream base:** Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"; `version.py` status `rc`), pinned in `patches/upstream.lock`. Verified against stack commit `c5b656dd06e` and editor `4.8.rc.custom_build [c5b656dd06e]` (base `7c97c2977`).
-- **Related layers:** [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) (Grit export plugin — calls the HTML5 CFFI refusal before the template build), [`../0003-web-html5-fast-export/README.md`](../0003-web-html5-fast-export/README.md) (implements the refusal in `platform/web/export/export_plugin.cpp`), [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) (the only other GDScript surface in the stack, the MABA 3 enum constants; no CFFI class-reference hook). Build flags are driven by layer 0007 (`tools/grit_build.py`). Top-level inventory: [`../../README.md`](../../README.md).
+- **Related layers:** [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) (Grit export plugin — calls the HTML5 CFFI refusal before the template build), [`../0003-web-html5-fast-export/README.md`](../0003-web-html5-fast-export/README.md) (implements the refusal in `platform/web/export/export_plugin.cpp`), [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) (the only other engine-layer GDScript surface in the stack: the MABA 3 enum constants and `WorkerThreadPool.get_thread_count()`; no CFFI class-reference hook). Build flags are driven by layer 0007 (`tools/grit_build.py`). Top-level inventory: [`../../README.md`](../../README.md).
 
 ## 1. Purpose
 
@@ -71,7 +71,7 @@ Deliberate quirks (see the source comments): only **one** leading qualifier (`"c
 
 ### 2.6 GDScript API inventory
 
-**Totals (verified against the built editor's ClassDB, §7.2):** 14 classes, **98 methods** (77 explicit + **21 property accessors**), **17 properties**, 1 engine singleton (`CFFI`). The only other GDScript surface in the stack is the MABA 3 enum in [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) (2 constants, no methods), so this layer is the entire GDScript method/property addition of the stack. `static` in a signature means it is called on the class (`CFFI.memcpy(...)`). Getter/setter methods appear in the property *Accessors* column, not as separate method rows; they are counted in the 98.
+**Totals (verified against the built editor's ClassDB, §7.2):** 14 classes, **98 methods** (77 explicit + **21 property accessors**), **17 properties**, 1 engine singleton (`CFFI`). The only other GDScript surface in the stack is in [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) (the MABA 3 enum constants and the `WorkerThreadPool.get_thread_count()` method), so this layer is the entire CFFI method/property addition of the stack. `static` in a signature means it is called on the class (`CFFI.memcpy(...)`). Getter/setter methods appear in the property *Accessors* column, not as separate method rows; they are counted in the 98.
 
 ```gdscript
 # Type lookup, allocation and value access (verified; prints 4 4 then 42).
@@ -590,8 +590,9 @@ strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c CFFI
   engine-tree narrative CFFI docs (`docs/cffi.md`, `types.md`, `pointer.md`, `span.md`,
   `stream-peer.md`, `callable-function.md`, `function.md`, `library-handle.md`,
   `type-strings.md`, `examples.md` — see §7.6(4)).
-- **Layer 0005** owns the only other GDScript surface in the stack (MABA 3 enum: two constants, no
-  methods) and the `doc/classes/{Viewport,RenderingServer,ProjectSettings}.xml` edits. No CFFI
+- **Layer 0005** owns the only other GDScript surface in the stack (the MABA 3 enum constants plus
+  `WorkerThreadPool.get_thread_count()`) and the
+  `doc/classes/{Viewport,RenderingServer,ProjectSettings,WorkerThreadPool}.xml` edits. No CFFI
   hook lives there; the CFFI class reference lives solely in this layer's `doc_classes/`.
 - **Invariants:** `modules/cffi/config.py` platform gate + `register_types.cpp` class list +
   `platform/web/export/export_plugin.cpp` name list + `tools/grit_build.py`'s
