@@ -4,7 +4,7 @@
 |---|---|
 | Layer paths | `patches/0099-misc/` — [`0099-misc.patch`](0099-misc.patch), [`0099-misc.layer`](0099-misc.layer), this README |
 | Files covered | **34 engine-tree paths** (10 added, 22 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
-| Order | **8 of 8**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0008`–`0098` without renumbering; keep this layer last and never renumber it |
+| Order | **9 of 9**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0009`–`0098` without renumbering; keep this layer last and never renumber it |
 | Upstream base | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
 | Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `fg_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `fg_version_hash()`, build tooling |
 | Scope note | **Icons/splash are not in this layer.** Every icon, splash, logo, HTML-shell and macOS-bundle asset lives in `0005-engine-renderer-patches.layer` and is documented there (§8.6); §3 here is only a pointer |
@@ -261,7 +261,7 @@ import/script-class cache shipped inside the test app's assets, not source.
    hand-maintained, unlisted paths drop out, and a path belongs to exactly one layer.
 2. **Regenerate:** `./tools/make-patches.sh /tmp/godot48-rc1` — diffs each layer's listed paths
    against `patches/upstream.lock`'s commit (`git diff --binary`, untracked files intent-to-added)
-   and rewrites `patches/<layer>/<layer>.patch` for all 8 layers.
+   and rewrites `patches/<layer>/<layer>.patch` for all 9 layers.
 3. **Round-trip before committing:** `git worktree add --detach /tmp/fg-rt <pinned>` +
    `./tools/apply.sh /tmp/fg-rt`, regenerate into a scratch copy and `cmp` the eight `.patch` files —
    they must be byte-identical. (The old `/tmp/fg-verify/roundtrip.sh` predates the layer layout and
@@ -272,7 +272,7 @@ import/script-class cache shipped inside the test app's assets, not source.
 5. **The identity is committed, not edited.** After committing `patches/` changes, rebuild (and
    re-stage) so the shipped editor names the new stack commit; a build made while `patches/` is dirty
    carries `+`, so commit first, then rebuild. Commits outside `patches/` do not move the identity.
-6. **Keep this layer last.** New real layers go in as `0008`–`0098` with their own
+6. **Keep this layer last.** New real layers go in as `0009`–`0098` with their own
    `.layer`/`.patch`/`README.md`; never renumber `0099` (name order is the apply/regenerate order).
 
 ## 8. Verification

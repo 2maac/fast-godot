@@ -4421,18 +4421,6 @@ index 2c2d70e0bb3..1772e28039f 100644
  		ProjectSettings::CustomMap extra_settings = EditorNode::get_initial_settings();
  		for (const KeyValue<String, Variant> &extra_setting : extra_settings) {
  			// Merge with other initial settings defined above.
-diff --git a/editor/settings/editor_build_profile.h b/editor/settings/editor_build_profile.h
-index 9c53f25b117..39e1f746926 100644
---- a/editor/settings/editor_build_profile.h
-+++ b/editor/settings/editor_build_profile.h
-@@ -189,7 +189,6 @@ class EditorBuildProfileManager : public AcceptDialog {
- 	void _export_profile(const String &p_path);
- 
- 	bool updating_build_options = false;
--
- 	void _class_list_item_selected();
- 	void _class_list_item_edited();
- 	void _class_list_item_collapsed(Object *p_item);
 diff --git a/main/app_icon.png b/main/app_icon.png
 index 2f81dc8629f69763a42819f003894de2beb8aab3..f3022061668df4814856b649d6dbad9beb230e6d 100644
 GIT binary patch

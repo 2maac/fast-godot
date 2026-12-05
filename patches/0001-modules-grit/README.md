@@ -4,7 +4,7 @@
 |---|---|
 | **Layer paths** | `patches/0001-modules-grit/` — [`0001-modules-grit.patch`](0001-modules-grit.patch), [`0001-modules-grit.layer`](0001-modules-grit.layer), this README |
 | **Files covered** | **39 engine-tree paths**, all *new files* (this layer patches no existing engine file). Authoritative list: [`0001-modules-grit.layer`](0001-modules-grit.layer); per-file descriptions in the [file map](#4-file-map). |
-| **Order** | **1 of 8**, applied first (`0001` … `0099`); nothing else in the stack may precede it. |
+| **Order** | **1 of 9**, applied first (`0001` … `0099`); nothing else in the stack may precede it. |
 | **Upstream base** | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` (4.8.0-rc1); pin in [`../upstream.lock`](../upstream.lock). |
 | **Size / shape** | ~12,100 lines / 39 files / ~496 KiB patch; a self-contained engine module under `modules/grit/`. |
 | **Related layers** | **0007** (build helper + toolchain + all verification tooling this module calls), **0002/0003/0004/0005** (what the compiled template contains), **0099** (engine-side GDScript hooks, macOS Fast platform, Grit NOTICE/licence) — see [related layers](#8-related-layers). |

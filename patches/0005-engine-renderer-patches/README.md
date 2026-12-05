@@ -1,13 +1,13 @@
 # 0005-engine-renderer-patches — engine, renderer, editor and PCK patches
 
 **Layer paths:** `patches/0005-engine-renderer-patches/` (this directory)
-**Files covered:** 174 listed paths, of which 167 are currently modified and 7 are listed but are
+**Files covered:** 173 listed paths, of which 166 are currently modified and 7 are listed but are
 byte-identical to upstream (see §3): `editor/export/shader_baker/shader_baker_export_plugin.cpp`,
 `...plugin.h`, `editor/shader/shader_baker/SCsub`, `effects/tone_mapper.cpp`,
 `forward_mobile/scene_forward_mobile{,_inc}.glsl`,
 `servers/rendering/storage/render_scene_buffers.cpp`. Authoritative list:
 [`0005-engine-renderer-patches.layer`](0005-engine-renderer-patches.layer).
-**Order:** 5 of 8 — applied after `../0004-webgpu-driver/README.md` and before
+**Order:** 5 of 9 — applied after `../0004-webgpu-driver/README.md` and before
 `../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (~9.9 k added /
 ~2.8 k removed lines) and the one most future engine work will touch.
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` (see [`../upstream.lock`](../upstream.lock))
@@ -19,6 +19,8 @@ byte-identical to upstream (see §3): `editor/export/shader_baker/shader_baker_e
 - `../0006-thirdparty-vendored/README.md` — Tint/SPIRV-Tools/MABA license sources.
 - `../0007-tools-fixtures-docs/README.md` — build scripts, tests (the V2 PCK/GHASH suites,
   preset test) and fixtures that verify this layer.
+- `../0008-webrtc-native/README.md` — native WebRTC module; owns the build-profile editor
+  files this layer used to list (the WebRTC compilation-configuration entry).
 - `../0099-misc/README.md` — version identity and native export-plugin cleanups.
 
 This layer contains everything the WebGPU work needed **outside the driver**: the
@@ -77,7 +79,7 @@ The driver (layer `0004`) implements interfaces declared here. The additions (al
 Design rule: every trait is optional with a safe default; only the WebGPU driver overrides it, so
 native behaviour is unchanged unless the feature is explicitly used.
 
-## 3. File map (grouped; 174 paths)
+## 3. File map (grouped; 173 paths)
 
 **Top-level build files**
 `SConstruct`, `methods.py`, `core/SCsub` (generated-encryption-key target), `editor/shader/shader_baker/SCsub` (listed, unmodified), `platform/linuxbsd/SCsub`, `platform/windows/SCsub`, `platform/linuxbsd/grit_glibc_compat.c`, `main/main_builders.py`.
@@ -94,8 +96,8 @@ native behaviour is unchanged unless the feature is explicitly used.
 (re-reads the encryption-key env override on every call so repeated exports in one session work),
 `editor/export/project_export.{cpp,h}` (encryption filter defaults, UI), `editor/export/shader_baker/*`
 (listed; unmodified after the 2026-12-05 bake removal), `editor/icons/DefaultProjectIcon.svg`,
-`editor/inspector/editor_properties.cpp`, `editor/project_manager/project_dialog.cpp`,
-`editor/settings/editor_build_profile.h`.
+`editor/inspector/editor_properties.cpp`, `editor/project_manager/project_dialog.cpp`
+(the build-profile editor header moved to layer `0008-webrtc-native`, see §8.4).
 
 **main/**
 `main/app_icon.png`, `main/main.cpp` (WebGPU settings init, frame profile enable/report, one-shot
@@ -1630,9 +1632,12 @@ feature.
 - `editor/export/editor_export_preset.cpp` — re-reads the env key override on every call (see
   §7.3). `editor/export/shader_baker/*` and `editor/shader/shader_baker/SCsub` are listed but
   unmodified: the 2026-12-05 shader-bake removal left them at their upstream state.
-- `editor/settings/editor_build_profile.h`, `editor/editor_node.cpp`,
-  `editor/inspector/editor_properties.cpp`, `editor/project_manager/project_dialog.cpp`,
-  `editor/icons/DefaultProjectIcon.svg` — editor UI/build-profile/icon changes.
+- `editor/editor_node.cpp`, `editor/inspector/editor_properties.cpp`,
+  `editor/project_manager/project_dialog.cpp`, `editor/icons/DefaultProjectIcon.svg` — editor
+  UI/build-profile/icon changes. The build-profile editor files
+  `editor/settings/editor_build_profile.{h,cpp}` moved to
+  [`../0008-webrtc-native/README.md`](../0008-webrtc-native/README.md), which adds the **WebRTC**
+  compilation-profile entry; this layer no longer lists them.
 - `modules/mono/editor/GodotTools/GodotTools/Build/*.cs` — build-output/progress plumbing for the
   editor's C# build system.
 - Build-source changes: `SConstruct`, `methods.py`, `core/SCsub` (generated key target),
@@ -1721,7 +1726,7 @@ Invariants and rules:
 ## 10. Verification
 
 ```sh
-# 1. Bundle round-trip (must reproduce all eight .patch files byte-for-byte)
+# 1. Bundle round-trip (must reproduce all nine .patch files byte-for-byte)
 ./tools/apply.sh /tmp/godot48-clean
 ./tools/make-patches.sh /tmp/fg-harness-tree   # against the applied tree, then diff
 

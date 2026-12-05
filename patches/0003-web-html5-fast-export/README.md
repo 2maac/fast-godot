@@ -2,7 +2,7 @@
 
 **Layer paths:** `patches/0003-web-html5-fast-export/` (this directory)
 **Files covered:** 19 paths (authoritative list: [`0003-web-html5-fast-export.layer`](0003-web-html5-fast-export.layer); the diff is [`0003-web-html5-fast-export.patch`](0003-web-html5-fast-export.patch))
-**Order:** 3 of 8 — applied after `../0002-modules-cffi/README.md` and before `../0004-webgpu-driver/README.md`
+**Order:** 3 of 9 — applied after `../0002-modules-cffi/README.md` and before `../0004-webgpu-driver/README.md`
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"; see [`../upstream.lock`](../upstream.lock))
 **Related layers:**
 - [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — creates the `HTML5 Fast` preset, drives the per-project template build, supplies its PCK key. [`../0004-webgpu-driver/README.md`](../0004-webgpu-driver/README.md) — the WebGPU driver, the only renderer an HTML5 build can run.
