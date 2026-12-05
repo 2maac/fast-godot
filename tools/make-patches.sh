@@ -4,20 +4,28 @@
 #
 #   tools/make-patches.sh <godot-source-dir>
 #
-# The split into layers comes from patches/layers/*.files (path lists), and the
-# generated .patch files are written to ./patches/.
+# Each patch is one directory under ./patches/. The split into layers comes from
+# the per-layer path lists (`patches/<NNNN-name>/<NNNN-name>.layer`), and each
+# regenerated diff is written next to its layer file:
+#
+#   patches/<NNNN-name>/
+#       <NNNN-name>.patch   <- regenerated (this script)
+#       <NNNN-name>.layer   <- path list, hand-maintained
+#       README.md           <- hand-maintained documentation
+#
+# Folders are processed in name order (0001 ... 0099).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=${1:?usage: $0 <godot-source-dir>}
 PATCH_DIR="$ROOT/patches"
-LAYERS_DIR="$PATCH_DIR/layers"
 PINNED=$(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' "$ROOT/patches/upstream.lock")
 mkdir -p "$PATCH_DIR"
 # Accept linked worktrees too (their .git is a file, not a directory).
 git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 || { echo "$SRC is not a git checkout" >&2; exit 2; }
 
-for list in "$LAYERS_DIR"/*.files; do
-	name=$(basename "$list" .files)
+for list in "$PATCH_DIR"/*/*.layer; do
+	name=$(basename "$list" .layer)
+	dir=$(dirname "$list")
 	paths=()
 	while IFS= read -r p; do
 		if [ -n "$p" ]; then paths+=("$p"); fi
@@ -36,7 +44,7 @@ for list in "$LAYERS_DIR"/*.files; do
 			}
 		fi
 	done < <(git -C "$SRC" ls-files --others -- "${paths[@]}" 2>/dev/null || true)
-	git -C "$SRC" diff --binary "$PINNED" -- "${paths[@]}" > "$PATCH_DIR/$name.patch" 2>/dev/null || \
-		git -C "$SRC" diff --binary HEAD -- "${paths[@]}" > "$PATCH_DIR/$name.patch"
-	echo "$name.patch $(wc -c < "$PATCH_DIR/$name.patch") bytes"
+	git -C "$SRC" diff --binary "$PINNED" -- "${paths[@]}" > "$dir/$name.patch" 2>/dev/null || \
+		git -C "$SRC" diff --binary HEAD -- "${paths[@]}" > "$dir/$name.patch"
+	echo "$name.patch $(wc -c < "$dir/$name.patch") bytes"
 done
