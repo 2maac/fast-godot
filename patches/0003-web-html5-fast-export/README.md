@@ -109,17 +109,25 @@ here; the layer file is authoritative and matches the patch headers (verify the 
 - `config.js`: new `renderingDriver` (default `''`) and `preinitializedWebGPUDevice` (default `null`)
   fields; `Module` construction passes the device to Emscripten when set (the C++ reader is layer
   0004). `update()` copies an explicit key list with defaults (Closure-Compiler renaming made the old
-  "iterate `cfg`" loop unsafe). `defaultEmscriptenPoolSize()` =
-  `Math.max(2, navigator.hardwareConcurrency)` (fallback 4) — the pool is preallocated to the reported
-  core count (floor 2, **no fixed 8 cap**), matching the `WorkerThreadPool` size so no worker has to be
-  spawned lazily at engine start. It feeds `Module['emscriptenPoolSize']` unless pinned (link expr:
-  `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||Math.max(2,navigator.hardwareConcurrency||4)"`),
+  "iterate `cfg`" loop unsafe). **The preallocated pthread pool follows the project's
+  `threading/worker_pool/max_threads` setting.** The web export plugin (`_fix_html`) copies that
+  value into the HTML shell config as `pthreadPoolSize` (the Emscripten pool is preallocated before
+  the engine and its project settings exist); `Config.update()` parses it and
+  `resolveEmscriptenPoolSize(pthreadPoolSize)` feeds `Module['emscriptenPoolSize']`:
+  `-1`/unset = automatic → `defaultEmscriptenPoolSize()` = `Math.max(2, navigator.hardwareConcurrency)`
+  (the reported core count, floor 2); a positive value is preallocated exactly as configured; `0`
+  is treated as automatic because Emscripten reads a falsy `Module['emscriptenPoolSize']` as "use
+  the fallback". This is the same setting `Main::setup()` passes to
+  `WorkerThreadPool::init()` (`main/main.cpp`), so the pool matches the engine's thread count and
+  no worker has to be spawned lazily at startup. The link expression is
+  `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||Math.max(2,navigator.hardwareConcurrency||4)"`,
   replacing the removed `threads/emscripten_pool_size` and `godotPoolSize` plumbing. Emscripten
   documents `navigator.hardwareConcurrency` as the expression that provides "exactly enough workers
   for a threadpool equal to the number of cores": any `pthread_create` beyond the pool needs the main
   thread to yield to the JS event loop for the new Worker to start, which an engine creating its
   threads inside the wasm entry point does not do — exhausting the pool prints
-  `PTHREAD_POOL_SIZE_STRICT`'s "thread pool is exhausted" warning and risks a deadlock.
+  `PTHREAD_POOL_SIZE_STRICT`'s "thread pool is exhausted" warning and risks a deadlock. (A custom
+  HTML shell can also pass `pthreadPoolSize` directly.)
 - `engine.js`:
   - **rAF refresh-rate probe** (new): a `requestAnimationFrame` loop samples the display cadence
     while the wasm is still loading. One-second windows, at most 6 windows / 8 s; deltas above 250 ms
@@ -227,7 +235,7 @@ re-export both (V1/MD5 is refused).
 | `platform/web/display_server_web.cpp` and `platform/web/display_server_web.h` | WebGPU context/device/compositor init/teardown, swapchain resize, measured refresh rate; header holds the WebGPU `RenderingContextDriver`/`RenderingDevice` members; stock web display server otherwise. |
 | `platform/web/emscripten_helpers.py` | Template-zip comment (no translator module); editor-vs-template naming; PWA files in the template branch. |
 | `platform/web/export/export.cpp` | Registers only the `HTML5 Fast` export platform. |
-| `platform/web/export/export_plugin.cpp` | Inherited stock web export (options, HTML config, extraction, PWA, encryption via `save_pack()`); new renderer + CFFI validation. |
+| `platform/web/export/export_plugin.cpp` | Inherited stock web export (options, HTML config, extraction, PWA, encryption via `save_pack()`); new renderer + CFFI validation; writes `pthreadPoolSize` (from `threading/worker_pool/max_threads`) into the HTML shell config. |
 | `platform/web/export/export_plugin.h` and `platform/web/export/export_plugin_fast.h` | Renderer/CFFI check declarations; `EditorExportPlatformWebFast` (name, `res://exports/web_fast.zip` resolution, template-missing error filtering). |
 | `platform/web/godot_js.h` | Drops the thread-pool-size query; adds the refresh-rate getter. |
 | `platform/web/js/engine/config.js` | `renderingDriver`, `preinitializedWebGPUDevice`, explicit option parsing, pthread-pool default (`max(2,hardwareConcurrency)`, no 8 cap). |
@@ -285,7 +293,8 @@ GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --path /path/
 | WASM memory ceiling | `maximum_memory` scons option → `-sMAXIMUM_MEMORY=<n>MB` (`platform/web/detect.py`) | threaded templates only; default 2048 MiB |
 | ceiling override (env) | `GRIT_WEB_MAX_MEMORY` (`tools/grit_build.py`, 0007) | integer MiB |
 | ceiling override (project) | `[grit] export/web_max_memory_mb` in `project.godot` (0007) | 0/absent = automatic |
-| pthread pool | `Module['emscriptenPoolSize']` ← `defaultEmscriptenPoolSize()` = `max(2, navigator.hardwareConcurrency)` (`config.js`); link expr in `detect.py` — prealloc == reported cores, so no lazy worker spawns at startup | |
+| pthread pool | project setting `threading/worker_pool/max_threads` (default `-1`) → `pthreadPoolSize` in the HTML shell config (`_fix_html`, `export_plugin.cpp`) → `resolveEmscriptenPoolSize()` (`config.js`) → `Module['emscriptenPoolSize']`; `-1` = reported cores (`max(2, navigator.hardwareConcurrency)`), positive = exact. Link expr in `detect.py`. Matches the `WorkerThreadPool` size, so no lazy worker spawns at startup | |
+| pthread pool (shell pin) | `pthreadPoolSize` in the HTML/`EngineConfig` overrides the project setting (`config.js`) | |
 | processor/worker count | `navigator.hardwareConcurrency` (`library_godot_os.js`) → `OS_Web::get_processor_count()` → `WorkerThreadPool` | |
 | cross-origin isolation | `window.crossOriginIsolated` (`js/engine/features.js`) | required only for `threads=yes` |
 
