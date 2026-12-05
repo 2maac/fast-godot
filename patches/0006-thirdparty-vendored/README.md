@@ -44,6 +44,13 @@ template's `godot.wasm`:
 `thirdparty/spirv-headers/` itself is **not** in this layer — see the boundary note in
 [Inventory](#inventory).
 
+Layer [`../0008-webrtc-native/README.md`](../0008-webrtc-native/README.md) adds a separate
+vendored source drop: `thirdparty/libdatachannel/` with `deps/libjuice`, `deps/usrsctp` and
+`deps/plog` (compiled into native templates by that layer's module). It is deliberately not
+indexed by this layer's `thirdparty/README.md`; its provenance, pins, licenses and in-tree
+modifications are recorded in `thirdparty/libdatachannel/VENDORING.md` and in that layer's
+README.
+
 ## Inventory
 
 ### `thirdparty/tint/` — 825 listed paths
