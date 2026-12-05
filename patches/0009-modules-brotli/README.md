@@ -263,9 +263,18 @@ removes the encoder while decompression (and the rest of the project) keeps work
 ### 6.6 Tests
 
 `modules/brotli_enc/tests/test_brotli_enc.h` is a doctest suite (roundtrip incl. empty/binary,
-bound checks, `FileAccess` roundtrip). Run it from a `tests=yes` build with
-`--test --test-case="*Brotli*"`; it asserts the hook is registered, which is only true in a build
-that includes the module.
+bound checks, `FileAccess` roundtrip); it asserts the hook is registered, which is only true in a
+build that includes the module. Run from a `tests=yes` editor build:
+
+```sh
+scons ... target=editor tests=yes ...      # via tools/build-editor.sh tests=yes
+bin/godot.macos.editor.arm64 --headless --test --test-case="*Brotli*"
+# [doctest] test cases:  3 |  3 passed | 0 failed | 1479 skipped
+# [doctest] assertions: 33 | 33 passed | 0 failed
+# [doctest] Status: SUCCESS!
+```
+The suite was run in the `tests=yes` build tree `/tmp/godot48-tests` (121,116,888 B editor) after
+copying this layer's module and core hook; the 3 cases/33 assertions above are its output.
 
 ### 6.7 Native Fast export (macOS): enabled and disabled
 
