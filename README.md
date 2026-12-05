@@ -58,15 +58,3 @@ Then re-apply the regenerated bundle to a pristine checkout and confirm it still
 regenerates byte-identically. Build the editor with `tools/build-editor.sh` from the applied tree
 (flags and toolchain requirements are in
 [[0007]](patches/0007-tools-fixtures-docs/README.md)).
-
-## Rules that keep the stack sane
-
-- **The patch bundle is the source of truth.** Patch order is fixed; never renumber. A new or
-  changed source file only enters the bundle if it is listed in the owning layer's `.layer` file,
-  and the layer files must cover every changed file.
-- After any regeneration, re-run the round-trip check (fresh checkout + apply + re-diff).
-- Do not modify upstream `ResourceLoader::_run_load_task()`.
-- Web is Forward+ on WebGPU only; diagnostics are project settings (no GDScript API for them).
-- V2 PCK encryption is a hard format break: always re-export templates and packs together.
-- Build trees live outside this repo; serialise heavy builds/exports; never run two exports
-  concurrently. Do not copy build sizes/hashes into these docs — they belong to the build machine.
