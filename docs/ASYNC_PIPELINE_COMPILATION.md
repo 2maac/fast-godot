@@ -1,7 +1,7 @@
 # Asynchronous WebGPU render pipeline compilation
 
 Status: **on by default** in every Web build of this stack. A project can opt out with the
-project setting `rendering/webgpu/async_pipeline_compilation = false` (kept for A/B testing and
+project setting `webgpu/async_pipeline_compilation = false` (kept for A/B testing and
 as an emergency escape hatch). Native backends are unaffected: the driver trait is WebGPU-only,
 so `supports_async_pipeline_compilation()` is false elsewhere and every pipeline stays on the
 synchronous path.
@@ -57,9 +57,11 @@ browser profile, warm = second load in the same session. "Total" = Play pressed 
 Those A/B runs used a `threads=no` export (the then-published build). The current published TPS
 site is an HTML5 Fast `threads=yes` + encrypted V2 export: the async path is active there too
 (2026-12-04 headless Chrome/WebGPU check: 229 sync `createRenderPipeline` calls / 3.3 ms, Play->level
-21.4 s, level running 49.4 s). The `WebGPU` singleton exposes `get_stats()` (including
-`async_pipelines_pending`) and `flush_async_pipelines()` for measuring or forcing this, see
-[`WEBGPU_DEBUG_SINGLETON.md`](WEBGPU_DEBUG_SINGLETON.md).
+21.4 s, level running 49.4 s). Measuring this needs no game-side API any more: the periodic
+`[WebGPU] stats {…}` line from `webgpu/debug/stats_interval_ms` includes
+`async_pipelines_pending` and the async-pipeline counters. The setting is read at driver
+creation, so changing it needs an editor restart/re-export; see
+[`WEBGPU_PROJECT_SETTINGS.md`](WEBGPU_PROJECT_SETTINGS.md).
 
 Rendering output is identical with and without the async path (A/B screenshots), and no run logged
 `asynchronous render pipeline creation failed`. On macOS the win is small because Dawn/Metal already
@@ -83,7 +85,7 @@ between batches so the progress bar advances. Measurements and the standalone de
 ## Files
 
 `drivers/webgpu/rendering_device_driver_webgpu.{h,cpp}` (async implementation, completion queue,
-project setting), `servers/rendering/rendering_device_driver.{h,cpp}` (trait + virtuals),
+reads `webgpu/async_pipeline_compilation`), `servers/rendering/rendering_device_driver.{h,cpp}` (trait + virtuals),
 `servers/rendering/rendering_device.{h,cpp}` (async API, per-frame poll, pending bookkeeping),
 `servers/rendering/renderer_rd/pipeline_hash_map_rd.h` (failed-async caching),
 `servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp` (async request

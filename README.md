@@ -16,21 +16,21 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 | item | value |
 |---|---|
-| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `6a72d5a49c0` (own `[<stack commit>]` version identity; docs commits may sit on top) |
+| repo / branch | `4.8-rc1` — the only branch; the repo is tag-free (verified with `git ls-remote`: one head, no tags). Stack commit = `a9bd32efdc5` (own `[<stack commit>]` version identity; docs commits may sit on top) |
 | Godot base | upstream master `7c97c29779` ("Bump version to 4.8-rc"; `version.py` status `rc`). Upstream has no `4.8-rc1` tag — that is our branch name |
 | patch stack | 8 patches, `patches/0001…0099`; **1,819 changed files** in the pinned tree, covered by the **1,825-path** `patches/layers/*.files` union (6 listed paths currently unmodified, **0 uncovered**, 0 untracked files) |
-| round-trip | **re-verified 2026-12-05 00:46 at `6a72d5a49c0`**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically (`/tmp/fg-verify/roundtrip.sh --from-scratch`); the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
+| round-trip | **re-verified 2026-12-05 09:41 at `a9bd32efdc5`**: applying the committed bundle to a pristine `7c97c29779` checkout and re-diffing reproduces all 8 `.patch` files byte-identically (`/tmp/fg-verify/roundtrip.sh --from-scratch`); the applied tree is byte-identical to the build tree (excluding `.git`/`bin`/`out`/generated files) |
 | build tree | `/tmp/godot48-rc1` — detached at the pin with the stack applied (re-create with `tools/apply.sh` if `/tmp` is wiped) |
 | toolchain | `~/fast_godot_toolchain` (~11 GB): Emscripten 6.0.12, Python 3.12.16, SCons 4.11.1, MoltenVK 1.4.2; `engine/source` carries the current (DR-free) stack |
-| editor | `4.8.rc.custom_build [6a72d5a49c0]` — rebuilt 2026-12-05 00:49 from the committed stack at that commit (cached relink), staged/installed into `out/editor-staging/Fast_Godot_4.8.app`, `out/editor-staging/Fast_Godot_4.8-macos.zip` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified on staged/installed/unzipped bundles; the raw, staged, zipped and installed binaries all report `[6a72d5a49c0]` (raw sha256 `a848eb72…`, staged/installed `a827f485…`, zip `7ecabe00…`) |
+| editor | `4.8.rc.custom_build [a9bd32efdc5]` — rebuilt 2026-12-05 09:43 from the committed stack at that commit (cached relink), staged/installed into `out/editor-staging/Fast_Godot_4.8.app`, `out/editor-staging/Fast_Godot_4.8-macos.zip` and `~/Applications/Fast_Godot_4.8.app`; ad-hoc signed, codesign-strict verified on staged/installed/unzipped bundles; the raw, staged, zipped and installed binaries all report `[a9bd32efdc5]` (raw sha256 `33b6ce5d…`, staged/installed `83bdea3b…`, zip `d11dc42b…`) |
 | PCK encryption | **V2 authenticated streaming** (implemented in this stack, native + web Fast templates): `GDE2` header + 16-byte `GDE2GMAC` signature, 64 KiB CFB chunks with one keyed GMAC tag per chunk, O(1) open, on-demand chunk decode with a one-chunk cache, reads ≥1 MiB decoded as parallel worker-pool windows (`GRIT_DECODE_THREADS=1..8`; synchronous on `threads=no` web), and on `threads=yes` web reads that happen inside a
   threaded loader task use the decoder's own dedicated decode threads instead of nesting
   worker-pool tasks into the browser pthread pool (measured on the TPS demo: Play→level
   3.87 s → 2.94 s warm), encrypted pack
   directory verified eagerly at load, `FileAccessPack` propagates short reads/`ERR_FILE_CORRUPT`. Verified 2026-12-03: `tests=yes` 13 cases / 492 assertions; encrypted 256 MiB-asset HTML5 Fast (`threads=no`) and macOS Fast exports boot (web in headless Chrome/WebGPU) with 9 `GDE2GMAC` bodies, 0 `res://` strings, 0 pack-key occurrences, O(1) open, whole-256-MiB reads at ~685 MiB/s native / ~111 MiB/s web, 0 console errors; bench 256 MiB 0.263-0.286 s at 8 tasks vs 1.363-1.382 s at `GRIT_DECODE_THREADS=1`. **V1/MD5 packs are refused — re-export templates and packs together.** Details: [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) |
-| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The V2 verification project's templates were last built by the 19:05 editor (19:06/19:08); the TPS demo's `exports/web_fast.zip` was rebuilt 2026-12-05 00:37 by the `[6a72d5a49c0]` editor (14,820,848 B, sha256 `6004ceed…`; carries `6a72d5a` and the V2 pack format; it includes the parallel web decode) — the published site itself is still the older export below |
-| published site | **NOT re-exported with `[2b2630811a0]`** — `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) is still the published web demo re-exported 2026-12-04 20:53 with the `[2d025146601]` editor, an **HTML5 Fast `threads=yes` + encrypted V2** export (per-project template; PWA disabled in the preset). The preset had briefly been changed to `encrypt_pck=false` at 19:25 while the load-hang fix was being investigated; encryption was restored (`encrypt_pck=true`/`encrypt_directory=true`) for this re-export. Headless Chrome 158/WebGPU check from a fresh profile: banner `Godot Engine v4.8.rc.custom_build [2d025146601] (base 7c97c2977)`, `WebGPU 1.0 - Forward+`, Play → level scene ready **21.4 s**, level running **49.4 s** (the `threads=yes` encrypted-pack load hang was fixed by `9bc6f656377`), 20 warm-up steps, **0 console errors**; the `WebGPU` singleton is registered in the build but the published demo does not call it. Threads need COOP/COEP, which the Godot Web Server sends. **Returning browsers that loaded an earlier PWA-enabled export must unregister that service worker once** (DevTools → Application → Service Workers, or clear site data for godotexamples.com); the current preset has PWA disabled and does not register one. Hashes: `index.wasm` 51,131,039 B sha256 `4eaefa47…`, `index.pck` 597,042,156 B sha256 `1ce3c2c4…`, `index.html` 5,890 B sha256 `b0ae426e…` |
-| hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (**updated 2026-12-05 00:55**, the automatic bake-target/Save-&-Restart record is at the top; it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
+| export templates | **per project, built per export** — this fork has no shared/stock template zips: every Fast export (HTML5 **and** native) compiles its own template into `<project>/exports/` (`web_fast.zip`, `macos_fast.zip`, …) and the platform looks only there. The V2 verification project's templates were last built by the 19:05 editor (19:06/19:08); the TPS demo's `exports/web_fast.zip` was last rebuilt 2026-12-05 00:37 by the `[6a72d5a49c0]` editor (14,820,848 B, sha256 `6004ceed…`; carries `6a72d5a` and the V2 pack format) and is now stale relative to `a9bd32efdc5`; the Grit web profile trees were cleared when the toolchain source was synced for the settings refactor, so the next TPS export rebuilds the template from the current stack — the published site itself is still the older export below |
+| published site | **NOT re-exported with `[2b2630811a0]`** — `~/site` (Godot Web Server `root_dir`, served as `godotexamples.com`) is still the published web demo re-exported 2026-12-04 20:53 with the `[2d025146601]` editor, an **HTML5 Fast `threads=yes` + encrypted V2** export (per-project template; PWA disabled in the preset). The preset had briefly been changed to `encrypt_pck=false` at 19:25 while the load-hang fix was being investigated; encryption was restored (`encrypt_pck=true`/`encrypt_directory=true`) for this re-export. Headless Chrome 158/WebGPU check from a fresh profile: banner `Godot Engine v4.8.rc.custom_build [2d025146601] (base 7c97c2977)`, `WebGPU 1.0 - Forward+`, Play → level scene ready **21.4 s**, level running **49.4 s** (the `threads=yes` encrypted-pack load hang was fixed by `9bc6f656377`), 20 warm-up steps, **0 console errors**; that older build still registers the `WebGPU` singleton, which the stack has since removed; the published demo never called it. Threads need COOP/COEP, which the Godot Web Server sends. **Returning browsers that loaded an earlier PWA-enabled export must unregister that service worker once** (DevTools → Application → Service Workers, or clear site data for godotexamples.com); the current preset has PWA disabled and does not register one. Hashes: `index.wasm` 51,131,039 B sha256 `4eaefa47…`, `index.pck` 597,042,156 B sha256 `1ce3c2c4…`, `index.html` 5,890 B sha256 `b0ae426e…` |
+| hashes / build record | `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current artifacts' sizes/sha256 (**updated 2026-12-05 09:47**, the WebGPU-project-settings/singleton-removal record is at the top; it is build-machine state, not part of `patches/`); verify with `shasum -a 256` |
 
 ## What the stack provides (verified in the tree / artifacts)
 
@@ -60,20 +60,18 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   specialized pipeline arrives. On Windows this removes ~7.3 s of main-thread blocking in a
   TPS level load (Play→level running 200.7→159.2 s cold, 134.7→117.8 s warm session); macOS
   is unchanged in practice because Dawn/Metal already defers the compile. Per-project
-  opt-out: `rendering/webgpu/async_pipeline_compilation=false`.
+  opt-out: `webgpu/async_pipeline_compilation=false`.
   Details: [`docs/ASYNC_PIPELINE_COMPILATION.md`](docs/ASYNC_PIPELINE_COMPILATION.md).
-- **`WebGPU` GDScript singleton (web).** HTML5 Fast builds register an engine singleton named
-  `WebGPU` (`Engine.get_singleton("WebGPU")`) for debugging and warm-up: browser-console
-  `log/warn/error/time/time_end`, device/stats introspection (`get_device_info()`,
-  `get_stats()`), a runtime async-pipeline toggle + `flush_async_pipelines()`, and three explicit
-  compile triggers - `compile_shader_variants()` (shader source to SPIR-V),
-  `prewarm_ubershader_pipelines()` (the renderer's safe ubershader set) and
-  `prewarm_view(camera)` (renders that camera's view once into a small off-screen viewport so the
-  specialized Forward+ pipelines a real frame needs get compiled before it is shown). Backed by
-  `RenderingServer.shader_compile_all_variants()` / `RenderingServer.prewarm_ubershader_pipelines()`.
-  TPS demo self-test: prewarm pass visited 3163 surface caches, `prewarm_view()` compiled 37
-  specialized pipelines in one off-screen draw, 0 errors, level load unchanged.
-  Details: [`docs/WEBGPU_DEBUG_SINGLETON.md`](docs/WEBGPU_DEBUG_SINGLETON.md).
+- **A "WebGPU" project-settings section (no GDScript API).** Browser-console diagnostics,
+  the frame profiler, async-compilation control and warm-up are project settings only, so a
+  shipped game prints nothing unless the project opts in: `webgpu/debug/console` (adapter/device
+  info + driver/shader diagnostics), `webgpu/debug/frame_profile` (+ `..._slow_ms`, the engine's
+  `[FRAME]` hitch breakdown), `webgpu/debug/frame_counters`/`hitch_log_ms`/`perf_1hz`/
+  `stats_interval_ms`, `webgpu/async_pipeline_compilation`, and `webgpu/warmup/ubershader_pipelines`
+  + `webgpu/warmup/shader_variants` (one-shot after the first drawn frame). The former `WebGPU`
+  GDScript singleton and its `RenderingServer` warm-up methods are **removed completely**; the
+  frame profiler is likewise settings-only (no `--frame-profile`/`GODOT_FRAME_PROFILE`/automatic
+  report). Details: [`docs/WEBGPU_PROJECT_SETTINGS.md`](docs/WEBGPU_PROJECT_SETTINGS.md).
 - **MABA 3 temporal upscaler** is a first-class scaling mode: `Viewport.SCALING_3D_MODE_MABA`
   = 6 (`SCALING_3D_MODE_MAX` = 7), native + WebGPU. Contract/constants/verification
   numbers: [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md); A/B scene:
@@ -108,10 +106,10 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
   fullscreen and pointer lock on the next click (`docs/WEB_IMMERSIVE.md`); the TPS
   demo loads its 40.5 MB `VoxelGIData` only in VoxelGI mode
   (`docs/TPS_LAZY_VOXELGI.md`); the
-  driver's 1 Hz `[PERF]` telemetry and
-  the engine's automatic >2 s `[FRAME]` hitch report are compiled out of release
-  templates (`DEBUG_ENABLED` only, explicit `--frame-profile` still works) so a
-  shipped game's console stays clean; PWA-enabled HTML5 exports work (Grit's per-project
+  driver's `[PERF]` telemetry and the engine's `[FRAME]` hitch report are
+  project-settings-only (`webgpu/debug/perf_1hz` and `webgpu/debug/frame_profile`;
+  there is no automatic reporting or command-line/env trigger) so a shipped game's
+  console stays clean unless the project opts in; PWA-enabled HTML5 exports work (Grit's per-project
   template packs `godot.service.worker.js`, so the stock PWA path can emit
   `index.service.worker.js` + `index.manifest.json`); threaded templates get a
   per-project wasm memory ceiling (auto-sized from the exported pack, 2048–3072 MiB,
@@ -140,8 +138,10 @@ dated build/port logs) is not kept in the tree; git history has it if needed.
 
 **Not in the stack** (removed; see git history): the
 pmndrs spatial/temporal upscalers (2026-12-02), the engine dynamic-resolution
-port (2026-12-03), the Forward Mobile / WebGL 2 web path (2026-11-30), and the
-4.7.2 stack (dropped 2026-11-26). Web shader baking was removed as a default on
+port (2026-12-03), the Forward Mobile / WebGL 2 web path (2026-11-30), the
+`WebGPU` GDScript singleton and its `RenderingServer` warm-up methods
+(2026-12-05, replaced by the WebGPU project settings), and the 4.7.2 stack
+(dropped 2026-11-26). Web shader baking was removed as a default on
 2026-12-01 (pack size) and is back as the opt-in export option described above.
 
 ## Patch layers (`patches/`)
@@ -342,10 +342,13 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - The published site is exported straight to `~/site`; browsers cache
   `index.wasm`/`index.pck`, so hard-reload or use a fresh profile before judging
   a new export. Graphics settings persist in the browser's `user://` config.
-- Debug project settings that still exist: `rendering/webgpu/debug_frames`
-  (per-frame ring/pass counters), `rendering/webgpu/hitch_log_ms`,
-  `rendering/gi/parity_debug`; `rendering/webgpu/disable_batching` was removed
-  with the batching traits in 2026-11-30.
+- WebGPU diagnostics/warm-up are project settings under **WebGPU** (see
+  [`docs/WEBGPU_PROJECT_SETTINGS.md`](docs/WEBGPU_PROJECT_SETTINGS.md)): all off by
+  default; `webgpu/debug/console`, `webgpu/debug/frame_profile`, `webgpu/debug/frame_counters`,
+  `webgpu/debug/hitch_log_ms`, `webgpu/debug/perf_1hz`, `webgpu/debug/stats_interval_ms`,
+  plus `webgpu/async_pipeline_compilation` and `webgpu/warmup/*`. Only
+  `rendering/gi/parity_debug` remains outside that section; `rendering/webgpu/disable_batching`
+  was removed with the batching traits in 2026-11-30.
 - The patch bundle is the source of truth. `out/`, the staged app and the site
   are build output; the reference docs' dated verification numbers are history,
   not current state.
@@ -357,7 +360,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 | `patches/` | the self-contained portable stack: `*.patch` + `layers/*.files` + `upstream.lock` |
 | `tools/apply.sh`, `tools/make-patches.sh` | apply / regenerate the bundle |
 | `demos/` | deterministic A/B scenes: `gi_parity/`, `maba_parity/`, `shadow_parity/` |
-| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`, `WEBGPU_DEBUG_SINGLETON`, `WEB_SHADER_BAKING`, `TPS_LAZY_VOXELGI`) |
+| `docs/` | engine reference docs (`MABA_UPSCALER`, `GI_PARITY`, `WEBGPU_GI_PIPELINE_AUDIT`, `GDSCRIPT_API_ADDITIONS`, `WHITE_BOX_PCK_ENCRYPTION`, `WEBGPU_PROJECT_SETTINGS`, `WEB_SHADER_BAKING`, `TPS_LAZY_VOXELGI`) |
 | `out/editor-staging/` | staged editor, its zip and `Fast_Godot_4.8_BUILD.txt` (gitignored build output) |
 
 ## Reference docs
@@ -365,7 +368,7 @@ Native captures for the parity harnesses: `demos/gi_parity/run_native.sh`,
 - [`docs/MABA_UPSCALER.md`](docs/MABA_UPSCALER.md) — MABA 3 temporal upscaler contract, constants, limits, verification.
 - [`docs/GI_PARITY.md`](docs/GI_PARITY.md) — SDFGI/VoxelGI parity contract, `[GIPAR]` internal-buffer A/B harness, validation rules; [`docs/WEBGPU_GI_PIPELINE_AUDIT.md`](docs/WEBGPU_GI_PIPELINE_AUDIT.md) — the pipeline audit that drove it.
 - [`docs/GDSCRIPT_API_ADDITIONS.md`](docs/GDSCRIPT_API_ADDITIONS.md) — every GDScript-visible API the stack adds.
-- [`docs/WEBGPU_DEBUG_SINGLETON.md`](docs/WEBGPU_DEBUG_SINGLETON.md) — the `WebGPU` singleton: console/timers, device/stat introspection, async-pipeline control, and the shader/pipeline warm-up triggers (including the off-screen `prewarm_view()` render).
+- [`docs/WEBGPU_PROJECT_SETTINGS.md`](docs/WEBGPU_PROJECT_SETTINGS.md) — the "WebGPU" project-settings section: all diagnostic/console output, the frame profiler, async-compilation control and the settings-only warm-up (and where each removed `WebGPU` singleton method went).
 - [`docs/WEB_SHADER_BAKING.md`](docs/WEB_SHADER_BAKING.md) — the opt-in WebGPU shader bake: why, automatic renderer feature-set detection and the Save & Restart flow, measured cold/warm numbers, size trade-off.
 - [`docs/TPS_LAZY_VOXELGI.md`](docs/TPS_LAZY_VOXELGI.md) — demo-side lazy `giprobe_data.res` patch (loads the 40.5 MB VoxelGI bake only in VoxelGI mode).
 - [`docs/WHITE_BOX_PCK_ENCRYPTION.md`](docs/WHITE_BOX_PCK_ENCRYPTION.md) — white-box PCK encryption for Fast exports: per-export pack key, table-network generator, V2 authenticated streaming decode (per-chunk GMAC, parallel windows, native + web), build/export wiring, key lifecycle, tests.

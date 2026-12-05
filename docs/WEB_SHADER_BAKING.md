@@ -48,8 +48,8 @@ per-preset choice with the same trade-off.
    (169 files / 389.4 MB for the TPS demo).
 4. **Runtime.** `ShaderRD::_load_from_cache()` opens those files instead of compiling;
    `RenderingDeviceDriverWebGPU::_shader_build()` uses the baked WGSL and skips
-   `_spv_to_wgsl_cached()` (Tint). The `WebGPU` singleton's `get_stats()` exposes
-   `wgsl_baked_hits`.
+   `_spv_to_wgsl_cached()` (Tint). `webgpu/debug/stats_interval_ms` prints the
+   `[WebGPU] stats` line that includes `wgsl_baked_hits`.
 
 ## 3. The editor must build its renderer with the WebGPU feature set — handled automatically
 
@@ -112,8 +112,9 @@ GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot \
 ## 4. Measured effect (TPS demo, HTML5 Fast, threads=yes, V2 encrypted pack)
 
 Environment: Apple M5, headless Chrome 158 / WebGPU, game served with COOP/COEP on
-localhost, page clock used for phase timings (`--frame-profile` injected into the export
-shell by the verification server). *cold* = fresh Chrome profile and empty caches;
+localhost, page clock used for phase timings (`webgpu/debug/frame_profile` enabled in the
+project before exporting; earlier builds injected `--frame-profile` into the export's HTML
+shell instead). *cold* = fresh Chrome profile and empty caches;
 *warm* = second launch on the same profile. "load" = Play → level resources loaded;
 "add" = level instantiated + first frame; "warm-up" = the demo's 16 reveal steps.
 
