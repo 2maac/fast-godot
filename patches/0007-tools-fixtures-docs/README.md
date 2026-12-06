@@ -573,7 +573,7 @@ out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --version
   encryption (the editor greps `SCRIPT_AES256_ENCRYPTION_KEY`/`GRIT_WB_KEYSTREAM`), and a template
   only decodes the pack it was built for — re-export both together, do not mix build tools.
 - **Stale documentation is expected in this layer**: `webgpu/notes` and the review/site documents mix
-  dates (2026-03…2026-05 notes, 2026-11 migration log); `webgpu/UPSTREAM_README.md` links to
+  dates (2026-03…2026-05 notes, with a 2026-11-29 update); `webgpu/UPSTREAM_README.md` links to
   renamed/absent files; `webgpu/tests/README.md` speaks of Godot 4.6/`dlink_enabled` shared templates
   and 18 scenes (config has 19). None of it affects the build.
 - **Staged app naming / staging contract**: `stage_editor.sh` stages `Fast_Godot.app` (older
