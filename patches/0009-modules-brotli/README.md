@@ -6,7 +6,7 @@
 | Files covered | **102 engine-tree paths** — 97 added (`modules/brotli_enc/`: module code, tests, vendored Brotli encoder) and 5 modified (`core/io/compression.{h,cpp}`, `doc/classes/FileAccess.xml`, `editor/settings/editor_build_profile.{h,cpp}` — the last two moved here from `0008`); authoritative list [`0009-modules-brotli.layer`](0009-modules-brotli.layer) |
 | Order | **9 of 10**, applied after [`../0008-webrtc-native/README.md`](../0008-webrtc-native/README.md), before [`../0099-misc/README.md`](../0099-misc/README.md) |
 | Upstream base | Godot `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
-| Size / shape | ~1.9 MiB patch (1,944,218 B): 23 encoder `.c` files + 65 encoder/common/include headers + the module glue, plus ~60 lines of core/profile edits |
+| Size / shape | ~1.9 MiB patch (1,949,767 B): 23 encoder `.c` files + 65 encoder/common/include headers + the module glue, plus ~60 lines of core/profile edits |
 | Related layers | `0001` (Grit export plugin: per-project template builds consume the build profile), `0003`/`0004` (HTML5 Fast and its WebGPU-only wasm template), `0005` (engine `SConstruct`/`core/SCsub` — untouched, which is why the encoder ships as a module), `0007` (`grit_build.py` native/web export flags, build tooling), `0008` (module + build-profile precedent and the files that carry the profile entries), `0099` (version identity) |
 
 ## 1. Purpose
@@ -106,6 +106,18 @@ the "WebRTC" rows and the "Brotli Compression" rows both live in this layer's di
 README/header records the move and its layer no longer lists the two files (its patch shrinks to
 289 paths).
 
+**Auto-detect ("Detect from project").** Brotli's API is a constant on an always-present class
+(`FileAccess.COMPRESSION_BROTLI`), so there is no removable class for the detector to find and the
+option would otherwise stay enabled forever. The build-profile data therefore gains
+`build_option_usage_tokens` (option → tokens) and the detector records `module_brotli_enc_enabled`
+as a per-file build dependency when a project text resource (`.gd`, `.tscn`, `.tres`, `.cs`)
+contains `COMPRESSION_BROTLI` or `CompressionMode.Brotli`; the option is listed in
+`build_option_explicit_use`, so "Detect from project" disables it when nothing matched. Because the
+per-file cache predates the scan, it now carries a version prefix (`DETECT_CACHE_VERSION = 2`): an
+unversioned cache is rescanned instead of trusted. A project that passes the mode as a literal
+integer (`compress(4)`) or derives it at runtime cannot be detected and must uncheck the option by
+hand.
+
 ### 2.4 Class-reference update (`doc/classes/FileAccess.xml`)
 
 `COMPRESSION_BROTLI` no longer says "(only decompression is supported)"; it documents that
@@ -141,12 +153,13 @@ asset compression; there is no per-call quality argument because the other modes
   encoder is plain C. The wasm template compiles the identical translation units through
   Emscripten. Android/iOS/visionOS builds are not exercised by Fast exports, but nothing in the
   module is platform-specific.
-- Size cost, measured on this stack's `production=yes` editor and a 4.8-rc1 HTML5 Fast export of a
-  one-script test project (see §6):
+- Size cost, measured on this stack's `production=yes` editor (both columns built after the
+  detection changes in §6.8 and the macOS progress guard in `0099`) and a 4.8-rc1 HTML5 Fast export
+  of a one-script test project (see §6):
 
 | artifact | module enabled | module disabled | delta |
 |---|---|---|---|
-| macOS editor binary | 109,625,016 B | 108,997,272 B | +627,744 B (+0.57 %) |
+| macOS editor binary | 109,625,016 B | 108,997,288 B | +627,728 B (+0.58 %) |
 | HTML5 `index.wasm` | 50,667,101 B | 50,067,637 B | +599,464 B (+1.20 %) |
 | per-project web template `exports/web_fast.zip` | 14,343,462 B | 14,081,784 B | +261,678 B |
 | macOS Fast template `exports/macos_fast.zip` | 45,937,159 B | 45,264,545 B | +672,614 B |
@@ -304,6 +317,23 @@ This is the native half of §6.4/§6.5: the optional profile entry removes the e
 Fast templates too, while the exported game still reads Brotli (including the external upstream
 stream from §6.3) and the native app runs the same Brotli roundtrip as the editor build.
 
+### 6.8 Auto-detect ("Detect from project")
+
+The detector was exercised with a temporary headless probe build (removed before the patches were
+regenerated) that ran the detector's action and printed
+`is_build_option_disabled(BUILD_OPTION_BROTLI_COMPRESSION)`:
+
+| project content | brotli_disabled ("unchecked") | notes |
+|---|---|---|
+| one plain `.gd` script, no compression | **yes** | option unchecked |
+| one `.gd` script calling `compress(FileAccess.COMPRESSION_BROTLI)` | **no** | kept; the script's cache line lists `module_brotli_enc_enabled` |
+| plain project with an old-format (unversioned) cache file | **yes** | old cache ignored and rescanned; cache rewritten with a leading `2` version line |
+
+A second run of each case gave the same answer from the version-2 cache, so cached files keep their
+recorded dependency. The GUI path (open the tool → "Detect from project") runs the same code.
+Brotli usage that is not visible as those tokens (`compress(4)`, a mode stored in a variable) is not
+detected — see §7.
+
 ## 7. Limits, gotchas and invariants
 
 - **Encoder only, and the split is deliberate.** Decoding is core's `#ifdef BROTLI_ENABLED` path;
@@ -322,6 +352,10 @@ stream from §6.3) and the native app runs the same Brotli roundtrip as the edit
 - **Profile table is parallel-array code.** Add an option by appending to *all seven* arrays in
   `editor_build_profile.cpp` and the enum in `editor_build_profile.h`; the arrays are indexed by
   the enum, a missing row silently shifts every option after it.
+- **Auto-detect is textual.** Brotli usage is found by scanning project text resources for
+  `COMPRESSION_BROTLI`/`CompressionMode.Brotli`; a literal `4` or a runtime-chosen mode is invisible
+  to the detector, and the option must then be unchecked by hand. The per-file cache is versioned
+  (`DETECT_CACHE_VERSION = 2`); bump it again if detection learns a new signal.
 - **Web build needs nothing extra.** No JS changes, no COOP/COEP change, no threads requirement;
   the encoder is in the wasm like any other module. A threads-enabled template is unaffected.
 - **Ownership:** `core/io/compression.*` and `doc/classes/FileAccess.xml` were unowned before this

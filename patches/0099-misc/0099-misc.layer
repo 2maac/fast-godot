@@ -16,6 +16,7 @@ modules/gdscript/tests/scripts/runtime/features/packed_array_temporary_reuse.out
 patches/0001-gdscript-native-call-hooks.patch
 platform/android/java/app/src/instrumented/assets/.godot/global_script_class_cache.cfg
 platform/android/java/app/src/instrumented/assets/.godot/imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.md5
+platform/macos/display_server_macos.mm
 platform/macos/export/export.cpp
 platform/macos/export/export_plugin_fast.cpp
 platform/macos/export/export_plugin_fast.h

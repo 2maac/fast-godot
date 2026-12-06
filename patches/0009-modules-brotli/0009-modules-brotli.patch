@@ -70,10 +70,21 @@ index 7dafc8a8da8..d70efeb1698 100644
  		<constant name="UNIX_READ_OWNER" value="256" enum="UnixPermissionFlags" is_bitfield="true">
  			Read for owner bit.
 diff --git a/editor/settings/editor_build_profile.cpp b/editor/settings/editor_build_profile.cpp
-index 49e542cb1ef..0c45f5c57ee 100644
+index 49e542cb1ef..47c103f3af5 100644
 --- a/editor/settings/editor_build_profile.cpp
 +++ b/editor/settings/editor_build_profile.cpp
-@@ -83,6 +83,8 @@ const char *EditorBuildProfile::build_option_identifiers[BUILD_OPTION_MAX] = {
+@@ -51,6 +51,10 @@
+ 
+ #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
+ 
++// Bump when the per-file detection cache gains new data; caches with another version are
++// rescanned instead of being trusted (see EditorBuildProfileManager::_detect_from_project).
++static const int DETECT_CACHE_VERSION = 2;
++
+ const char *EditorBuildProfile::build_option_identifiers[BUILD_OPTION_MAX] = {
+ 	// This maps to SCons build options.
+ 	"disable_2d",
+@@ -83,6 +87,8 @@ const char *EditorBuildProfile::build_option_identifiers[BUILD_OPTION_MAX] = {
  	"brotli",
  	"graphite",
  	"module_msdfgen_enabled",
@@ -82,7 +93,7 @@ index 49e542cb1ef..0c45f5c57ee 100644
  };
  
  const bool EditorBuildProfile::build_option_disabled_by_default[BUILD_OPTION_MAX] = {
-@@ -117,6 +119,8 @@ const bool EditorBuildProfile::build_option_disabled_by_default[BUILD_OPTION_MAX
+@@ -117,6 +123,8 @@ const bool EditorBuildProfile::build_option_disabled_by_default[BUILD_OPTION_MAX
  	false, // WOFF2_FONTS
  	false, // GRAPHITE_FONTS
  	false, // MSDFGEN
@@ -91,7 +102,7 @@ index 49e542cb1ef..0c45f5c57ee 100644
  };
  
  const bool EditorBuildProfile::build_option_disable_values[BUILD_OPTION_MAX] = {
-@@ -151,6 +155,8 @@ const bool EditorBuildProfile::build_option_disable_values[BUILD_OPTION_MAX] = {
+@@ -151,6 +159,8 @@ const bool EditorBuildProfile::build_option_disable_values[BUILD_OPTION_MAX] = {
  	false, // WOFF2_FONTS
  	false, // GRAPHITE_FONTS
  	false, // MSDFGEN
@@ -100,16 +111,16 @@ index 49e542cb1ef..0c45f5c57ee 100644
  };
  
  // Options that require some resource explicitly asking for them when detecting from the project.
-@@ -185,6 +191,8 @@ const bool EditorBuildProfile::build_option_explicit_use[BUILD_OPTION_MAX] = {
+@@ -185,6 +195,8 @@ const bool EditorBuildProfile::build_option_explicit_use[BUILD_OPTION_MAX] = {
  	false, // WOFF2_FONTS
  	false, // GRAPHITE_FONTS
  	true, // MSDFGEN
 +	false, // WEBRTC
-+	false, // BROTLI_COMPRESSION
++	true, // BROTLI_COMPRESSION (detected from COMPRESSION_BROTLI tokens, see _find_files)
  };
  
  const EditorBuildProfile::BuildOptionCategory EditorBuildProfile::build_option_category[BUILD_OPTION_MAX] = {
-@@ -218,6 +226,8 @@ const EditorBuildProfile::BuildOptionCategory EditorBuildProfile::build_option_c
+@@ -218,6 +230,8 @@ const EditorBuildProfile::BuildOptionCategory EditorBuildProfile::build_option_c
  	BUILD_OPTION_CATEGORY_TEXT_SERVER, // WOFF2_FONTS
  	BUILD_OPTION_CATEGORY_TEXT_SERVER, // GRAPHITE_FONTS
  	BUILD_OPTION_CATEGORY_TEXT_SERVER, // MSDFGEN
@@ -118,7 +129,7 @@ index 49e542cb1ef..0c45f5c57ee 100644
  };
  
  // Can't assign HashMaps to a HashMap at declaration, so do it in the class' constructor.
-@@ -347,6 +357,11 @@ const HashMap<EditorBuildProfile::BuildOption, LocalVector<String>> EditorBuildP
+@@ -347,6 +361,20 @@ const HashMap<EditorBuildProfile::BuildOption, LocalVector<String>> EditorBuildP
  			"Label3D",
  			"TextServerAdvanced",
  	} },
@@ -127,10 +138,19 @@ index 49e542cb1ef..0c45f5c57ee 100644
 +			"WebRTCDataChannel",
 +			"WebRTCMultiplayerPeer",
 +	} },
++};
++
++// Features consumed through a method/constant on an always-present class have no removable class
++// to detect; these tokens are searched in the project's text resources instead (see _find_files).
++const HashMap<EditorBuildProfile::BuildOption, LocalVector<String>> EditorBuildProfile::build_option_usage_tokens = {
++	{ BUILD_OPTION_BROTLI_COMPRESSION, {
++			"COMPRESSION_BROTLI",
++			"CompressionMode.Brotli",
++	} },
  };
  
  /* clang-format on */
-@@ -450,6 +465,8 @@ String EditorBuildProfile::get_build_option_name(BuildOption p_build_option) {
+@@ -450,6 +478,8 @@ String EditorBuildProfile::get_build_option_name(BuildOption p_build_option) {
  		TTRC("WOFF2 Fonts"),
  		TTRC("SIL Graphite Fonts"),
  		TTRC("Multi-channel Signed Distance Field Font Rendering"),
@@ -139,17 +159,95 @@ index 49e542cb1ef..0c45f5c57ee 100644
  	};
  	return TTR(build_option_names[p_build_option]);
  }
-@@ -488,6 +505,8 @@ String EditorBuildProfile::get_build_option_description(BuildOption p_build_opti
+@@ -488,6 +518,8 @@ String EditorBuildProfile::get_build_option_description(BuildOption p_build_opti
  		TTRC("WOFF2 font format support using FreeType and Brotli libraries."),
  		TTRC("SIL Graphite smart font technology support (supported by Advanced Text Server only)."),
  		TTRC("Multi-channel signed distance field font rendering support using msdfgen library (pre-rendered MSDF fonts can be used even if this option is disabled)."),
 +		TTRC("Native WebRTC data channels (peer connections, data channels, multiplayer) for desktop platforms.\nBuilt into native exports; disable to shrink exports that do not use WebRTC. Has no effect on HTML5 exports."),
-+		TTRC("Brotli compression (encoder) for PackedByteArray.compress() and compressed FileAccess files.\nDecompression is always available; disabling this only removes the encoder, which shrinks exports that never compress with Brotli. Applies to native and HTML5 exports."),
++		TTRC("Brotli compression (encoder) for PackedByteArray.compress() and compressed FileAccess files.\nDecompression is always available; disabling this only removes the encoder, which shrinks exports that never compress with Brotli. Applies to native and HTML5 exports. Detect from project disables it when no project script uses FileAccess.COMPRESSION_BROTLI."),
  	};
  
  	return TTR(build_option_descriptions[p_build_option]);
+@@ -518,6 +550,11 @@ LocalVector<String> EditorBuildProfile::get_build_option_classes(BuildOption p_b
+ 	return build_option_classes.has(p_build_option) ? LocalVector<String>(build_option_classes[p_build_option]) : LocalVector<String>();
+ }
+ 
++LocalVector<String> EditorBuildProfile::get_build_option_usage_tokens(BuildOption p_build_option) {
++	ERR_FAIL_INDEX_V(p_build_option, BUILD_OPTION_MAX, LocalVector<String>());
++	return build_option_usage_tokens.has(p_build_option) ? LocalVector<String>(build_option_usage_tokens[p_build_option]) : LocalVector<String>();
++}
++
+ String EditorBuildProfile::get_build_option_category_name(BuildOptionCategory p_build_option_category) {
+ 	ERR_FAIL_INDEX_V(p_build_option_category, BUILD_OPTION_CATEGORY_MAX, String());
+ 
+@@ -881,6 +918,25 @@ void EditorBuildProfileManager::_find_files(EditorFileSystemDirectory *p_dir, co
+ 			cache.build_deps.push_back(E);
+ 		}
+ 
++		// Build options whose feature is a method/constant on an always-present class cannot be
++		// found by class detection; record them as dependencies of any file that uses their tokens.
++		const String ext = p.get_extension().to_lower();
++		if (ext == "gd" || ext == "tscn" || ext == "tres" || ext == "cs") {
++			Ref<FileAccess> text_file = FileAccess::open(p, FileAccess::READ);
++			if (text_file.is_valid()) {
++				const String text = text_file->get_as_text();
++				for (int i = 0; i < EditorBuildProfile::BUILD_OPTION_MAX; i++) {
++					const LocalVector<String> tokens = EditorBuildProfile::get_build_option_usage_tokens(EditorBuildProfile::BuildOption(i));
++					for (const String &token : tokens) {
++						if (text.contains(token)) {
++							cache.build_deps.push_back(EditorBuildProfile::get_build_option_identifier(EditorBuildProfile::BuildOption(i)));
++							break;
++						}
++					}
++				}
++			}
++		}
++
+ 		if (md5.is_empty()) {
+ 			cache.timestamp = FileAccess::get_modified_time(p_check);
+ 			cache.md5 = FileAccess::get_md5(p_check);
+@@ -906,17 +962,20 @@ void EditorBuildProfileManager::_detect_from_project() {
+ 
+ 	Ref<FileAccess> f = FileAccess::open(cache_path, FileAccess::READ);
+ 	if (f.is_valid()) {
+-		while (!f->eof_reached()) {
+-			String l = f->get_line();
+-			Vector<String> fields = l.split("::");
+-			if (fields.size() == 5) {
+-				const String &path = fields[0];
+-				DetectedFile df;
+-				df.timestamp = fields[1].to_int();
+-				df.md5 = fields[2];
+-				df.classes = fields[3].split(",", false);
+-				df.build_deps = fields[4].split(",", false);
+-				previous_file_cache.insert(path, df);
++		const int cache_version = f->get_line().to_int();
++		if (cache_version == DETECT_CACHE_VERSION) {
++			while (!f->eof_reached()) {
++				String l = f->get_line();
++				Vector<String> fields = l.split("::");
++				if (fields.size() == 5) {
++					const String &path = fields[0];
++					DetectedFile df;
++					df.timestamp = fields[1].to_int();
++					df.md5 = fields[2];
++					df.classes = fields[3].split(",", false);
++					df.build_deps = fields[4].split(",", false);
++					previous_file_cache.insert(path, df);
++				}
+ 			}
+ 		}
+ 		f.unref();
+@@ -941,6 +1000,7 @@ void EditorBuildProfileManager::_detect_from_project() {
+ 	// Find classes and update the disk cache in the process.
+ 	f = FileAccess::open(cache_path, FileAccess::WRITE);
+ 	if (f.is_valid()) {
++		f->store_line(itos(DETECT_CACHE_VERSION));
+ 		for (const KeyValue<String, DetectedFile> &E : updated_file_cache) {
+ 			String l = E.key + "::" + itos(E.value.timestamp) + "::" + E.value.md5 + "::";
+ 			for (int i = 0; i < E.value.classes.size(); i++) {
 diff --git a/editor/settings/editor_build_profile.h b/editor/settings/editor_build_profile.h
-index 9c53f25b117..ae47b72c742 100644
+index 9c53f25b117..d83639cecad 100644
 --- a/editor/settings/editor_build_profile.h
 +++ b/editor/settings/editor_build_profile.h
 @@ -70,6 +70,8 @@ public:
@@ -160,6 +258,22 @@ index 9c53f25b117..ae47b72c742 100644
 +		BUILD_OPTION_BROTLI_COMPRESSION,
  		BUILD_OPTION_MAX,
  	};
+ 
+@@ -97,6 +99,7 @@ private:
+ 	static const HashMap<BuildOption, LocalVector<BuildOption>> build_option_dependencies;
+ 	static HashMap<BuildOption, HashMap<String, LocalVector<Variant>>> build_option_settings;
+ 	static const HashMap<BuildOption, LocalVector<String>> build_option_classes;
++	static const HashMap<BuildOption, LocalVector<String>> build_option_usage_tokens;
+ 
+ 	String _get_build_option_name(BuildOption p_build_option) { return get_build_option_name(p_build_option); }
+ 
+@@ -132,6 +135,7 @@ public:
+ 	static LocalVector<BuildOption> get_build_option_dependencies(BuildOption p_build_option);
+ 	static HashMap<String, LocalVector<Variant>> get_build_option_settings(BuildOption p_build_option);
+ 	static LocalVector<String> get_build_option_classes(BuildOption p_build_option);
++	static LocalVector<String> get_build_option_usage_tokens(BuildOption p_build_option);
+ 
+ 	static String get_build_option_category_name(BuildOptionCategory p_build_option_category);
  
 diff --git a/modules/brotli_enc/README.md b/modules/brotli_enc/README.md
 new file mode 100644

@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | Layer paths | `patches/0099-misc/` — [`0099-misc.patch`](0099-misc.patch), [`0099-misc.layer`](0099-misc.layer), this README |
-| Files covered | **34 engine-tree paths** (10 added, 22 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
+| Files covered | **35 engine-tree paths** (10 added, 23 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
 | Order | **10 of 10**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0010`–`0098` without renumbering; keep this layer last and never renumber it |
 | Upstream base | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
 | Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `fg_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `fg_version_hash()`, build tooling |
@@ -16,7 +16,8 @@ This is the stack's catch-all "long tail" layer: changes that do not belong to a
 ordered subsystem layers readable and carries the one change that is cross-cutting by nature — the
 `[<stack commit>]` version identity that makes every editor and per-project export template say
 which Fast Godot revision it is. It holds the identity headers and editor display sites (§2), the
-native export cleanups (§4), one engine-side GDScript patch with its test (§5), and the remaining
+native export cleanups (§4), one engine-side GDScript patch with its test and one macOS display-server
+fix (§5), and the remaining
 engine-root files (`GODOT_README.md`, `NOTICE.md`, `.metadata_never_index`, `modules/ALLOWED`, a
 class-reference note, stale Android generated assets). It must not contain repository documentation
 or demo content, build artifacts, or generated files.
@@ -215,7 +216,32 @@ doc-only, verify before quoting). The two Android instrumented-asset files
 `.../imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.md5`) are deleted: stale generated Godot
 import/script-class cache shipped inside the test app's assets, not source.
 
-## 6. File map — all 34 paths
+### 5.5 macOS taskbar progress on sub-windows
+
+`platform/macos/display_server_macos.mm`'s `window_set_taskbar_progress_value()` and
+`window_set_taskbar_progress_state()` asserted `p_window == MAIN_WINDOW_ID`. That is wrong for the
+editor: with the default editor settings (`interface/editor/display/single_window_mode=false`)
+editor dialogs are native windows, and `ProgressDialog` reparents itself into the last exclusive
+window before running a task (`editor/gui/progress_dialog.cpp`). A progress task started while a
+tool dialog (for example the build profile manager's "Detect from project") owns the dialog thus
+called the taskbar API with a non-main window id and printed one error per progress step — the
+reported `Condition "p_window != DisplayServerEnums::MAIN_WINDOW_ID" is true.` spam.
+
+**This is upstream 4.8-rc1 behaviour, not a Fast Godot regression.** The official unmodified
+`4.8.rc1.official.7c97c2977` app reproduces the same error at the same line: a minimal project with
+`display/window/subwindows/embed_subwindows=false` whose script calls
+`Window.set_taskbar_progress_value()` on a child window prints
+`... at: window_set_taskbar_progress_value (platform/macos/display_server_macos.mm:2772)`, and the
+pre-fix Fast editor does the same. The stack does not modify `display_server_macos.mm`,
+`progress_dialog.cpp` or `window.cpp` (the build-profile files only gained extra option rows).
+
+Fix: on macOS dock progress is app-global, so a sub-window request is ignored (as
+`window_request_attention()` already ignores the window id) instead of erroring; main-window calls
+still drive the dock. Windows keeps its per-window taskbar support because that platform implements
+it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, both print
+`SUBWINDOW_PROGRESS_ATTEMPTED`; the official 4.8-rc1 binary keeps printing the upstream error.
+
+## 6. File map — all 35 paths
 
 | group | path | one-liner |
 |---|---|---|
@@ -251,6 +277,7 @@ import/script-class cache shipped inside the test app's assets, not source.
 | export | `platform/linuxbsd/doc_classes/EditorExportPlatformLinuxBSD.xml` | remove the options from docs |
 | export | `platform/macos/doc_classes/EditorExportPlatformMacOS.xml` | remove the options from docs |
 | export | `platform/windows/doc_classes/EditorExportPlatformWindows.xml` | remove the options from docs |
+| platform | `platform/macos/display_server_macos.mm` | ignore taskbar-progress calls for non-main windows (dock progress is app-global; fixed upstream ERR spam) |
 | misc | `doc/classes/SoftBody3D.xml` | one Jolt note on `total_mass` (doc-only) |
 | misc | `modules/ALLOWED` | new; hand-maintained module allow-list (no in-tree consumer) |
 
@@ -263,7 +290,7 @@ import/script-class cache shipped inside the test app's assets, not source.
    against `patches/upstream.lock`'s commit (`git diff --binary`, untracked files intent-to-added)
    and rewrites `patches/<layer>/<layer>.patch` for all 10 layers.
 3. **Round-trip before committing:** `git worktree add --detach /tmp/fg-rt <pinned>` +
-   `./tools/apply.sh /tmp/fg-rt`, regenerate into a scratch copy and `cmp` the eight `.patch` files —
+   `./tools/apply.sh /tmp/fg-rt`, regenerate into a scratch copy and `cmp` the ten `.patch` files —
    they must be byte-identical. (The old `/tmp/fg-verify/roundtrip.sh` predates the layer layout and
    is stale; don't run `make-patches.sh` against the live bundle.)
 4. **Rebuild through the toolchain path**, not plain `scons`:
@@ -297,6 +324,12 @@ grep -m1 '^Editor' out/editor-staging/Fast_Godot_4.8_BUILD.txt
 unzip -p <project>/exports/web_fast.zip godot.wasm > /tmp/fast.wasm
 grep -a -c '<stack commit>' /tmp/fast.wasm                 # 1
 strings -a /tmp/fast.wasm | grep 'Godot Engine v4.8.rc.custom_build'
+
+# macOS sub-window taskbar progress (the §5.5 regression): a project with
+# display/window/subwindows/embed_subwindows=false whose script calls
+# Window.set_taskbar_progress_value() on a child window must print no
+# "display_server_macos.mm:… p_window != MAIN_WINDOW_ID" error. The official
+# 4.8.rc1.official.7c97c2977 build prints it; this stack's editor must not.
 ```
 
 These commands need only a built binary. Machine-local paths such as `/tmp/fg-verify/…` and
@@ -315,6 +348,8 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
   Comments only: the real tag is the bare `[<stack commit>]`, and the only fallback is plain upstream.
 - **Generated file.** `core/version_hash.gen.cpp` is build output (gitignored); never edit/commit it.
   The banner's `<date>` is the upstream **commit** date, not the build date.
+- **macOS taskbar progress is main-window only.** Sub-window requests are no-ops after the §5.5 fix;
+  the dock progress stays app-global. Other platforms keep their per-window behaviour.
 - **Features straddle layers.** The debug-symbol/custom-template cleanup is split between this layer
   and `0005`; the version identity is split between this layer (constant + editor display), `0005`
   (bake, banner, system info) and `0007`/`0001` (computation, `fg_version.txt`). Read the related

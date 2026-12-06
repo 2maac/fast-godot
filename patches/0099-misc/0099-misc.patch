@@ -1143,6 +1143,36 @@ index e91532939c5..0861c3e9798 100644
  	virtual Error fixup_embedded_pck(const String &p_path, int64_t p_embedded_start, int64_t p_embedded_size) override;
  	virtual bool is_executable(const String &p_path) const override;
  
+diff --git a/platform/macos/display_server_macos.mm b/platform/macos/display_server_macos.mm
+index 53a3b8b4a03..a80c96df3c5 100644
+--- a/platform/macos/display_server_macos.mm
++++ b/platform/macos/display_server_macos.mm
+@@ -2769,7 +2769,12 @@
+ }
+ 
+ void DisplayServerMacOS::window_set_taskbar_progress_value(float p_value, DisplayServerEnums::WindowID p_window) {
+-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
++	// Dock progress is app-global: sub-windows have no dock tile of their own. This is not
++	// misuse - the editor's progress dialog can be reparented into a tool dialog (e.g. the
++	// build profile manager), so ignore non-main windows instead of spamming errors.
++	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
++		return;
++	}
+ 
+ 	if (!dock_progress) {
+ 		dock_progress = [[GodotProgressView alloc] init];
+@@ -2780,7 +2785,10 @@
+ }
+ 
+ void DisplayServerMacOS::window_set_taskbar_progress_state(DisplayServerEnums::ProgressState p_state, DisplayServerEnums::WindowID p_window) {
+-	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
++	// App-global dock state; see window_set_taskbar_progress_value().
++	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
++		return;
++	}
+ 
+ 	if (!dock_progress) {
+ 		dock_progress = [[GodotProgressView alloc] init];
 diff --git a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml b/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
 index 076f7070886..0d3dcbd81e8 100644
 --- a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
