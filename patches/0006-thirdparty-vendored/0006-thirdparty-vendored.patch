@@ -1,5 +1,5 @@
 diff --git a/thirdparty/README.md b/thirdparty/README.md
-index 3d4764db9f7..0fde4b55a2a 100644
+index 3d4764db9f7..1bc78c06f7e 100644
 --- a/thirdparty/README.md
 +++ b/thirdparty/README.md
 @@ -683,6 +683,23 @@ Patches:
@@ -40,7 +40,7 @@ index 3d4764db9f7..0fde4b55a2a 100644
 +
 +Note: Version updated and additional headers added for spirv-tools dependency.
 +
-+The three generated headers are the union of both snapshots on purpose: 4.7.2's
++The three generated headers are the union of both snapshots on purpose: upstream Godot's
 +native renderers (`spirv-cross`) need the newer Vulkan SDK enum members, while
 +the vendored Tint/spirv-tools used by the WebGPU backend need the newer opcodes
 +from the godotwebgpu branch.

@@ -210,8 +210,7 @@ derived from the CFFI GDExtension); MABA's licence/NOTICE is a third-party file 
 `modules/ALLOWED` is a plain list of 59 module names (including `grit`, `cffi`); no file in the
 applied tree reads it (verified), so it does not restrict a build — keep it in sync by hand.
 `doc/classes/SoftBody3D.xml` adds one Jolt note on `total_mass` (with Jolt the default becomes `0.0`
-and the body computes 1 kg per point; the note claims a 4.7 fix, so it reads as a carry-over —
-doc-only, verify before quoting). The two Android instrumented-asset files
+and the body computes 1 kg per point). The two Android instrumented-asset files
 (`platform/android/java/app/src/instrumented/assets/.godot/global_script_class_cache.cfg` and
 `.../imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.md5`) are deleted: stale generated Godot
 import/script-class cache shipped inside the test app's assets, not source.
@@ -355,7 +354,7 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
   (bake, banner, system info) and `0007`/`0001` (computation, `fg_version.txt`). Read the related
   layers before judging "the whole change".
 - **Inert files.** `modules/ALLOWED` has no build reader; the engine-tree hook patch is applied by
-  nothing; the SoftBody3D note says "fixed in 4.7" on a 4.8 tree — verify before quoting.
+  nothing.
 
 ## 10. Related layers
 

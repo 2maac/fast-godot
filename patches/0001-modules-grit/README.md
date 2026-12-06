@@ -596,7 +596,7 @@ from the current tree and its history:
   prints the build/base identity at startup.
 * `modules/grit/tests/test_grit.h` documents the intended conformance workflow but is **not
   wired into the build** (see §2.5): as shipped, `tests=yes` does not compile the Grit doctests,
-  so do not claim a conformance run from this tree. Any pre-tidy Grit benchmarks (the old 4.7.2
+  so do not claim a conformance run from this tree. Any pre-tidy Grit benchmarks (the old
   snapshots claimed "up to 80×" for selected functions) are **historical and not re-verified on
   4.8-rc1** — do not repeat them as current facts.
 

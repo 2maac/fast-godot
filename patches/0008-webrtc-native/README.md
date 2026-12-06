@@ -226,7 +226,7 @@ module reports a detected `*.gdextension` addon at startup (best-effort scan of
 # extension configured." warning) and native exports need no addon or library.
 
 # 1. Bundle still applies cleanly and reproduces itself byte-identically
-./tools/apply.sh /tmp/fg-webRTC-check        # all 9 patches ok
+./tools/apply.sh /tmp/fg-webRTC-check        # all 10 patches ok
 ./tools/make-patches.sh /tmp/fg-webRTC-check # cmp against patches/*/*.patch
 
 # 2. WebRTC without a separate library (native Fast export of a test project):

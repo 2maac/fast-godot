@@ -191,14 +191,14 @@ index e34870d1f12..91d70e0ab1f 100644
  // Set to 0 if unknown.
  extern const unsigned long long GODOT_VERSION_TIMESTAMP;
 diff --git a/doc/classes/SoftBody3D.xml b/doc/classes/SoftBody3D.xml
-index 148eb5c63e6..fb4953a754b 100644
+index 148eb5c63e6..ba152e6e3fd 100644
 --- a/doc/classes/SoftBody3D.xml
 +++ b/doc/classes/SoftBody3D.xml
 @@ -168,6 +168,7 @@
  		</member>
  		<member name="total_mass" type="float" setter="set_total_mass" getter="get_total_mass" default="1.0">
  			The SoftBody3D's mass.
-+			[b]Note:[/b] When using Jolt Physics, the default value of this property will instead be [code]0.0[/code], which will cause the body to automatically calculate the mass to 1 kg per point. This is a bug, which will be fixed in Godot 4.7.
++			[b]Note:[/b] When using Jolt Physics, the default value of this property will instead be [code]0.0[/code], which will cause the body to automatically calculate the mass to 1 kg per point.
  		</member>
  	</members>
  	<constants>

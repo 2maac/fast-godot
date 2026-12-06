@@ -1,5 +1,4 @@
 .gitignore
-WEBGPU_DRIVER_MIGRATION.md
 docs/_config.yml
 docs/assets/fast-godot-logo.png
 docs/callable-function.md

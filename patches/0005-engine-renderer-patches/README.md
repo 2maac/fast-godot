@@ -1579,7 +1579,7 @@ repeated either; it remains the cheapest regression check whenever the plain pat
 | `tests/editor/test_editor_export_preset_key.cpp` | 0007 | repeated-export regression test (environment override is not cached) |
 
 Git history carries the original 4.8 white-box port write-up (`d0bcf08cea3`, and
-`docs/WEBGPU_HANDOFF.md` before `a60b4830a31`); the 4.7.2 V2 files are the reference for the
+`docs/WEBGPU_HANDOFF.md` before `a60b4830a31`); the pre-4.8 V2 files are the reference for the
 streaming re-port.
 
 ## 8. Other renderer, engine, editor and platform changes in this layer

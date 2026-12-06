@@ -359,7 +359,7 @@ Totals: 825 (tint) + 389 (spirv-tools) + 3 (maba) + 3 (fsr2) + 1 (README) = **1,
 
 ```sh
 # 0. Stack applies cleanly to the pinned base.
-./tools/apply.sh /tmp/verify-clean          # all 8 patches report ok
+./tools/apply.sh /tmp/verify-clean          # all 10 patches report ok
 git -C /tmp/verify-clean status --short     # clean apart from build outputs
 
 # 1. The vendored files are the ones the layer claims (layer completeness).

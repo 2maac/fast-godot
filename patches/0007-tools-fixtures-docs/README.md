@@ -2,8 +2,8 @@
 
 | field | value |
 |---|---|
-| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), `WEBGPU_DRIVER_MIGRATION.md`, engine-tree `.gitignore` |
-| Files covered | **252 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
+| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), engine-tree `.gitignore` |
+| Files covered | **251 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
 | Order | **7 of 10** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
 | Upstream base | upstream Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in `../upstream.lock` |
 | Related layers | [`0001-modules-grit`](../0001-modules-grit/README.md) (Grit export plugin: the consumer of `grit_build.py`), [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md), [`0004-webgpu-driver`](../0004-webgpu-driver/README.md), [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md) (PCK-encryption implementation), [root README](../../README.md) |
@@ -36,8 +36,7 @@ part of this repo.)
    fixtures, driver unit tests, preprocessing tests, WGSL-cache tests, benchmark scenes, scene
    smoke tests, screenshot comparison, resource-lifecycle stress.
 7. **WebGPU driver provenance/documentation** — `webgpu/DRIVER_README.md`,
-   `webgpu/UPSTREAM_README.md`, `webgpu/notes/` (54 files), `webgpu/site/` (5 files), and the
-   root-level `WEBGPU_DRIVER_MIGRATION.md`.
+   `webgpu/UPSTREAM_README.md`, `webgpu/notes/` (54 files), `webgpu/site/` (5 files).
 8. **A shipped CFFI documentation site** — engine-tree `docs/` (11 Markdown pages + `_config.yml`
    and two PNG assets), a Jekyll site for the CFFI module from layer 0002; and the engine
    `.gitignore` additions that keep build output, per-project templates, profile trees and test
@@ -357,7 +356,7 @@ links are rewritten on publish.
 
 | file | purpose |
 |---|---|
-| `docs/_config.yml` | Jekyll site config (title "CFFI", midnight theme, relative-link plugins). Its description still says "Godot 4.7.2" — authored before the 4.8 rebase, content is version-agnostic |
+| `docs/_config.yml` | Jekyll site config (title "CFFI", midnight theme, relative-link plugins). Its description is version-agnostic |
 | `docs/index.md` | landing page: what CFFI is, quick start (`CFFI.open`, `get_function`, `invokev`), table of pages |
 | `docs/cffi.md` | the `CFFI` singleton API: `open`, `find_type`, `define_struct`, `create_function`, pointer/string/memory helpers, null-terminated buffers |
 | `docs/type-strings.md` | type-string grammar: base names, pointers/arrays, `const`, struct dictionaries, variadic markers |
@@ -379,17 +378,16 @@ Deployment: push and enable GitHub Pages from the engine tree's `docs/`; nothing
 |---|---|---|
 | `webgpu/DRIVER_README.md` | design document for `RenderingDeviceDriverWebGPU` / `RenderingContextDriverWebGPU`: architecture diagram, file/line table, push-constant ring emulation, subpass flattening, Tint translation, buffer/BGL workarounds, known limits (4 bind groups, no 3-component formats, no multi-draw-indirect, async readback), build instructions, browser matrix | written for the 4.6/4.6.2 port: says the Mobile renderer is auto-selected; this fork's web backend is **Forward+ only**, and build flags below are the upstream ones, not `grit_build.py`'s |
 | `webgpu/UPSTREAM_README.md` | the `dwalter/godotwebgpu` project README kept as provenance: history, milestones, benchmark/marketing numbers, FAQ pointers | links to `webgpu_site/…`, `GODOT_README.md` (exists at tree root) and images that are not all in this tree; historical |
-| `WEBGPU_DRIVER_MIGRATION.md` | 349-line migration checklist/log for adopting `komm64/godot-webgpu` (4.7, `ce9595d`) while keeping the Grit HTML5 export path: two-key layout, "what must not change", port order, engine patch surface (69 files), round-2 measurements, reference builds | historical planning record; references the **removed** web shader bake, the old directory names (`webgpu_notes/`, `webgpu_tests/`, `webgpu_site/`) and a branch that is not in this repo |
 | `webgpu/notes/` (30 files) | engineering notebook from the port: design/research (`DESIGN`, `RESEARCH`, `IMPLEMENTATION`, `INITIAL_PLAN`, `TASKS`, `PR_DESCRIPTION`), IPC/command-stream work (`COMMAND_BUFFERING_WASM_TO_JS`, `COMMAND_STREAM_RECORDER_PERF_OPTIM`, `IPC_OPTIMIZATION_SUMMARY`), perf analyses (`perf_optimization_may3_2026`, `native_vs_web_benchmarks`, `benchmark_vs_threejs`, `STARTUP_PROFILING`, `SLOW_WINDOW_OR_TEXTURE_CREATION`, `finish_async_shader_comp`, `batched_images_to_vram`, `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE`, `push_constant_ring_buffer`), backend history (`naga_to_tint*`, `precompile_*`, `remove_rust`, `ASYNC_WEBGPU` — an abandoned experiment), build/fix logs (`BUILD_BLOCKERS`, `FIX_*`), and manual benchmark notes | reference only; mixed dates and some abandoned plans |
 | `webgpu/notes/review_v3/` (15 files) | production-readiness review: 8 topic reviews (`01_driver_core` … `08_architecture`), 5 synthesis documents (`FINAL_1_ARCHITECTURE_AND_DESIGN`, `FINAL_2_TECHNICAL_REFERENCE`, `FINAL_3_PERFORMANCE_AND_OPTIMIZATION`, `FINAL_4_CORRECTNESS_AND_COMPATIBILITY`, `FINAL_5_LAUNCH_TODO`), `FINAL_FAQ`, `PLAN` | review snapshot |
 | `webgpu/notes/stubs/` (9 files) | skeleton/API-mapping versions of the driver files (`rendering_device_driver_webgpu.*`, context driver, shader container, `webgpu_objects.h`, `pixel_formats_webgpu.h`, an `SCsub`) from the early port | **not compiled** (outside `drivers/`); design reference only — never add this directory to a build |
 | `webgpu/site/` (5 files) | public-facing docs set (architecture, technical reference, performance, correctness, FAQ); near-copies of the `review_v3/FINAL_*` documents, staged for a published site | historical; describes the 4.6 Forward-Mobile port |
 
-## 5. File map (252 paths)
+## 5. File map (251 paths)
 
 Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer). Group counts:
 `webgpu/` 198 (tests 137, notes 54, site 5, 2 readmes), `test_project/` 16, `tools/` 14, `docs/` 14,
-`tests/` 8, root files 2 (`.gitignore`, `WEBGPU_DRIVER_MIGRATION.md`).
+`tests/` 8, root files 1 (`.gitignore`).
 
 **`tools/` — engine build/export tooling (14)**
 
@@ -439,9 +437,9 @@ Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.
 scene_smoketest 7, screenshot_comparison 6, resource_lifecycle 5, wgsl_cache 5,
 preprocessing_tests 1, root files 5).
 
-**root files (2)**: `.gitignore` additions (build output, per-project `bin/`/`out/`/`*.app`/
+**root files (1)**: `.gitignore` additions (build output, per-project `bin/`/`out/`/`*.app`/
 `test_project/build-fast/`, `test_project/exports/`, `test_project/.godot/grit/`, handoff notes,
-test `HOME`) and `WEBGPU_DRIVER_MIGRATION.md`.
+test `HOME`).
 
 ## 6. Changing or regenerating this layer
 
@@ -575,10 +573,9 @@ out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --version
   encryption (the editor greps `SCRIPT_AES256_ENCRYPTION_KEY`/`GRIT_WB_KEYSTREAM`), and a template
   only decodes the pack it was built for — re-export both together, do not mix build tools.
 - **Stale documentation is expected in this layer**: `webgpu/notes` and the review/site documents mix
-  dates (2026-03…2026-05 notes, 2026-11 migration log); `WEBGPU_DRIVER_MIGRATION.md` describes a
-  branch not in this repo and the since-removed web shader bake; `webgpu/UPSTREAM_README.md` links to
+  dates (2026-03…2026-05 notes, 2026-11 migration log); `webgpu/UPSTREAM_README.md` links to
   renamed/absent files; `webgpu/tests/README.md` speaks of Godot 4.6/`dlink_enabled` shared templates
-  and 18 scenes (config has 19); `docs/_config.yml` says 4.7.2. None of it affects the build.
+  and 18 scenes (config has 19). None of it affects the build.
 - **Staged app naming / staging contract**: `stage_editor.sh` stages `Fast_Godot.app` (older
   build-machine docs mention the renamed `Fast_Godot_4.8.app` — use what the script prints).
   `grit_stage_editor.sh` documents a `run.sh`/`home/`/`VERIFIED` staging layout it does not create;

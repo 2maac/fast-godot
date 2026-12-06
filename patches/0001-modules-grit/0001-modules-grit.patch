@@ -6134,7 +6134,7 @@ index 00000000000..e87f760a74f
 +    ]
 diff --git a/modules/grit/editor/grit_export_plugin.cpp b/modules/grit/editor/grit_export_plugin.cpp
 new file mode 100644
-index 00000000000..9b9ddc548ea
+index 00000000000..ddf6926d06b
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.cpp
 @@ -0,0 +1,1176 @@
@@ -6613,7 +6613,7 @@ index 00000000000..9b9ddc548ea
 +	}
 +	// Encryption needs a helper that passes the key to SCons, and the LTO option
 +	// needs one that reads it. Toolchains created before either read this file
-+	// from an older 4.7.2 snapshot; refuse rather than silently ignoring the
++	// from an older snapshot; refuse rather than silently ignoring the
 +	// setting (an encryption-less template cannot decrypt its own pack, and an
 +	// ignored LTO mode would just be a lie in the preset).
 +	const String helper_source = FileAccess::get_file_as_string(script);
@@ -7703,7 +7703,7 @@ index 00000000000..72e068203e9
 +};
 diff --git a/modules/grit/editor/grit_provisioner.cpp b/modules/grit/editor/grit_provisioner.cpp
 new file mode 100644
-index 00000000000..e5fa153eeb8
+index 00000000000..f5248f35797
 --- /dev/null
 +++ b/modules/grit/editor/grit_provisioner.cpp
 @@ -0,0 +1,794 @@
@@ -7808,7 +7808,7 @@ index 00000000000..e5fa153eeb8
 +// GitHub repositories, so the bootstrap no longer depends on a published source
 +// archive. The patch stack is fetched from the 4.8-rc1 *branch* (refs/heads):
 +// the repository is tag-free, so there is no tag ref to depend on.
-+// (The 4.7.2 line would bootstrap an Emscripten 4.0.11 toolchain, which
++// (An older Godot line would bootstrap an Emscripten 4.0.11 toolchain, which
 +// the 4.8 engine cannot use - it requires Emscripten 6.0.1+.)
 +static constexpr const char *PATCH_STACK_REF = "4.8-rc1";
 +static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/fast-godot/archive/refs/heads/4.8-rc1.tar.gz";
@@ -7822,7 +7822,7 @@ index 00000000000..e5fa153eeb8
 +			!FileAccess::exists(p_dir.path_join("tools").path_join("grit_build.py"))) {
 +		return false;
 +	}
-+	// Reject a tree from another Godot line: an existing 4.7.2 engine source
++	// Reject a tree from another Godot line: an existing pre-4.8 engine source
 +	// would silently bootstrap the wrong toolchain (Emscripten 4.0.11).
 +	const String version = FileAccess::get_file_as_string(p_dir.path_join("version.py"));
 +	return version.contains("minor = 8");
@@ -8251,7 +8251,7 @@ index 00000000000..e5fa153eeb8
 +		return String();
 +	}
 +	// The toolchain is not tied to an editor revision: an engine tree from any
-+	// 4.7.x toolchain is used as it is, with no revision checks.
++	// 4.8.x toolchain is used as it is, with no revision checks.
 +	const String tree = relative.is_relative_path() ? root.path_join(relative) : relative;
 +	return _engine_present(tree) ? tree : String();
 +}
@@ -11942,7 +11942,7 @@ index 00000000000..c0870a6351a
 +}
 diff --git a/modules/grit/runtime/grit_runtime_access.h b/modules/grit/runtime/grit_runtime_access.h
 new file mode 100644
-index 00000000000..475cf66205e
+index 00000000000..77028e9ce29
 --- /dev/null
 +++ b/modules/grit/runtime/grit_runtime_access.h
 @@ -0,0 +1,107 @@
@@ -11968,7 +11968,7 @@ index 00000000000..475cf66205e
 +	static _FORCE_INLINE_ const Variant *get_native_constants(const GDScriptFunction *p_function) { return p_function->native_constants.ptr(); }
 +	static _FORCE_INLINE_ void set_native_constants(GDScriptFunction *p_function, const Vector<Variant> &p_constants) { p_function->native_constants = p_constants; }
 +	static _FORCE_INLINE_ const GDScriptDataType &get_argument_type(const GDScriptFunction *p_function, int p_index) { return p_function->argument_types[p_index]; }
-+	// Default value of a declared type. Upstream 4.7 exposed this as
++	// Default value of a declared type. Upstream exposed this helper as
 +	// GDScriptFunction::_get_default_variant_for_data_type(); 4.8 dropped it, so
 +	// grit implements the same rule locally (typed containers degrade to plain
 +	// empty Array/Dictionary).
