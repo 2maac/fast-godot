@@ -112,14 +112,14 @@ index 00000000000..8aaeacf4756
 +Modifications: converted from a GDExtension into an engine module (engine class registration,
 +plain filesystem library paths instead of a custom `.ffilibrary` resource format, system libffi
 +instead of a vendored build).
-diff --git a/core/fast_godot_version.h b/core/fast_godot_version.h
+diff --git a/core/patch_stack_version.h b/core/patch_stack_version.h
 new file mode 100644
 index 00000000000..cd2587ef34d
 --- /dev/null
-+++ b/core/fast_godot_version.h
++++ b/core/patch_stack_version.h
 @@ -0,0 +1,54 @@
 +/**************************************************************************/
-+/*  fast_godot_version.h                                                  */
++/*  patch_stack_version.h                                                  */
 +/**************************************************************************/
 +/*                         This file is part of:                          */
 +/*                             GODOT ENGINE                               */
@@ -153,7 +153,7 @@ index 00000000000..cd2587ef34d
 +#include "core/string/ustring.h"
 +#include "core/version.h"
 +
-+// Fast Godot's own version identity.
++// Godot Engine's own version identity.
 +//
 +// The stack patches upstream engine code, so the upstream commit hash only names
 +// the base the stack is applied to. The identity is the patch repo commit that last
@@ -161,15 +161,15 @@ index 00000000000..cd2587ef34d
 +// uncommitted at build time ("[dc59d608517+]"). Builds made without the patch repo
 +// (e.g. ones from the toolchain's engine copy) have no tag: the version string is
 +// then the plain upstream form.
-+inline String fast_godot_version_tag() {
-+	const String stack_hash = String(GODOT_VERSION_FG_HASH);
++inline String patch_stack_version_tag() {
++	const String stack_hash = String(GODOT_VERSION_STACK_HASH);
 +	return stack_hash.is_empty() ? String() : "[" + stack_hash + "]";
 +}
 +
 +// The tag with its separating space, or an empty string: appends to a version
 +// string without leaving a stray space when there is no stack hash.
-+inline String fast_godot_version_suffix() {
-+	const String tag = fast_godot_version_tag();
++inline String patch_stack_version_suffix() {
++	const String tag = patch_stack_version_tag();
 +	return tag.is_empty() ? String() : " " + tag;
 +}
 diff --git a/core/version.h b/core/version.h
@@ -180,12 +180,12 @@ index e34870d1f12..91d70e0ab1f 100644
  // Git commit hash, generated at build time in `core/version_hash.gen.cpp`.
  extern const char *const GODOT_VERSION_HASH;
  
-+// Fast Godot stack revision, generated at build time in `core/version_hash.gen.cpp`
-+// from FG_VERSION_HASH (set by tools/grit_build.py): the short hash of the patch
++// Godot Engine stack revision, generated at build time in `core/version_hash.gen.cpp`
++// from PATCH_STACK_HASH (set by tools/grit_build.py): the short hash of the patch
 +// repo commit that last changed `patches/`, with a trailing "+" when the bundle was
 +// uncommitted at build time. Empty for builds made without the patch repo (e.g. the
 +// toolchain's engine copy); those show the plain upstream version string.
-+extern const char *const GODOT_VERSION_FG_HASH;
++extern const char *const GODOT_VERSION_STACK_HASH;
 +
  // Git commit date UNIX timestamp (in seconds), generated at build time in `core/version_hash.gen.cpp`.
  // Set to 0 if unknown.
@@ -210,7 +210,7 @@ index 63934c70b7b..dd16228b244 100644
  #include "core/os/keyboard.h"
  #include "core/os/os.h"
  #include "core/version.h"
-+#include "core/fast_godot_version.h"
++#include "core/patch_stack_version.h"
  #include "editor/docks/editor_dock.h"
  #include "editor/editor_node.h"
  #include "editor/editor_string_names.h"
@@ -219,7 +219,7 @@ index 63934c70b7b..dd16228b244 100644
  	type_filter_map.insert(MSG_TYPE_EDITOR, editor_filter);
  
 -	add_message(GODOT_VERSION_FULL_NAME " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
-+	add_message(GODOT_VERSION_FULL_NAME + fast_godot_version_suffix() + " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
++	add_message(GODOT_VERSION_FULL_NAME + patch_stack_version_suffix() + " (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.");
  
  	eh.errfunc = _error_handler;
  	eh.userdata = this;
@@ -276,12 +276,12 @@ index 1e72106ebb4..827b7278b74 100644
  
  #include "core/os/time.h"
  #include "core/version.h"
-+#include "core/fast_godot_version.h"
++#include "core/patch_stack_version.h"
  #include "editor/gui/editor_toaster.h"
  #include "servers/display/display_server.h"
  
 +// The upstream commit the patch stack is applied to: "7c97c2977, 2026-11-26 23:52:05 UTC".
-+// The version label itself names our patch revision (fast_godot_version_tag()), so this
++// The version label itself names our patch revision (patch_stack_version_tag()), so this
 +// only appears in the tooltip.
 +String _get_upstream_base_string() {
 +	String hash = String(GODOT_VERSION_HASH).left(9);
@@ -312,9 +312,9 @@ index 1e72106ebb4..827b7278b74 100644
 -		hash = vformat(" [%s]", hash.left(9));
 -	}
 -	return main + hash;
-+	// Fast Godot: the engine identity is our patch-stack revision, because the stack
++	// Unofficial build: the engine identity is our patch-stack revision, because the stack
 +	// changes upstream code and the upstream hash only names the base.
-+	return main + fast_godot_version_suffix();
++	return main + patch_stack_version_suffix();
  }
  
  void EditorVersionButton::_notification(int p_what) {
@@ -329,8 +329,8 @@ index 1e72106ebb4..827b7278b74 100644
 -				build_date = TTR("(unknown)");
 -			}
 -			set_tooltip_text(vformat(TTR("Git commit date: %s\nClick to copy the version information."), build_date));
-+			const String tag = fast_godot_version_tag();
-+			set_tooltip_text(vformat(TTR("Fast Godot %s, based on upstream Godot %s.\nClick to copy the version information."), tag.is_empty() ? TTR("(unknown revision)") : tag, _get_upstream_base_string()));
++			const String tag = patch_stack_version_tag();
++			set_tooltip_text(vformat(TTR("Godot Engine %s, unofficial build, based on upstream Godot %s.\nClick to copy the version information."), tag.is_empty() ? TTR("(unknown revision)") : tag, _get_upstream_base_string()));
  		} break;
  	}
  }

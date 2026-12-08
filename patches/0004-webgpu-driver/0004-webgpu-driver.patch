@@ -2502,7 +2502,7 @@ index 00000000000..b66ed34641c
 +	// never ran: the page reported `tint=0ms` and the old "code is unreachable"
 +	// warnings survived). Include the Fast stack hash as well; the pruning below then
 +	// drops the previous build's cache automatically on the first use.
-+	const String stack_hash = String(GODOT_VERSION_FG_HASH);
++	const String stack_hash = String(GODOT_VERSION_STACK_HASH);
 +	const String name = "webgpu_wgsl_" + String(GODOT_VERSION_HASH).left(12) +
 +			(stack_hash.is_empty() ? String() : "_" + stack_hash);
 +	if (DirAccess::make_dir_recursive_absolute(root.path_join(name)) != OK) {
@@ -19351,7 +19351,7 @@ index 00000000000..d6b6895b19f
 +OPT="${GRIT_TINT_CLI_OPT:--O1}"
 +# Cache the finished converter: the build tree is seeded per profile, so without
 +# this every project/export recompiled all of Tint and SPIRV-Tools for the host.
-+CACHE_ROOT="${GRIT_TINT_CLI_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/fast-godot/tint-cli}"
++CACHE_ROOT="${GRIT_TINT_CLI_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/godot-performance-patches/tint-cli}"
 +CXX="${CXX:-c++}"
 +
 +# Parse args.

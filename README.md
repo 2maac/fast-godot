@@ -1,4 +1,12 @@
-# Fast Godot — Godot 4.8-rc1 patch stack
+# Godot 4.8 performance patch stack — unofficial builds
+
+An independent, ordered patch stack for [Godot Engine](https://godotengine.org) 4.8-rc1, plus
+**unofficial prebuilt binaries** distributed as a convenience. The patches are free and published
+in full; every binary can be rebuilt from them with the instructions below.
+
+> **Unofficial — not affiliated with or endorsed by the Godot Foundation.** "Godot" and
+> "Godot Engine" are trademarks of the Godot Foundation. This stack modifies no Godot branding
+> assets: builds use stock Godot artwork and identify themselves as `custom_build`.
 
 ## Features
 
@@ -41,3 +49,25 @@ Then re-apply the regenerated bundle to a pristine checkout and confirm it still
 regenerates byte-identically. Build the editor with `tools/build-editor.sh` from the applied tree
 (flags and toolchain requirements are in
 [[0007]](patches/0007-tools-fixtures-docs/README.md)).
+
+## Distributing builds (unofficial)
+
+These conventions keep a distributed build clearly unofficial:
+
+- **Name**: "Performance builds for Godot 4.x — unofficial". Never present the build as "Godot",
+  "Godot Engine", an official release, or "the fast version of Godot".
+- **Artifacts**: `*-unofficial.zip` filenames, e.g. `godot-4.8-perf-patches-<stack>-macos-unofficial.zip`.
+- **Identity**: keep the `custom_build [<stack>]` version string; do not rebrand the engine, its
+  icons or its splash — stock Godot artwork, no derivative logo.
+- **Disclaimer**: [`DISCLAIMER.txt`](DISCLAIMER.txt) is written into the root of every archive the
+  build tooling produces — `stage_editor.sh` stages it next to the app bundle, and
+  `make_bundle_zip.py` embeds it in bundle zips. Put the same statement on the download page.
+- **Transparency**: the patches in this repository are the complete source of the modifications;
+  link them from every release.
+
+## License
+
+The patch stack is MIT-licensed — see [`LICENSE`](LICENSE). It patches Godot Engine, which is also
+MIT-licensed. Third-party components and the notices required when redistributing binaries are
+listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Ship both files with any binary
+distribution.

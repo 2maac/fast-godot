@@ -8,7 +8,7 @@
 - [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — creates the `HTML5 Fast` preset, drives the per-project template build, supplies its PCK key. [`../0004-webgpu-driver/README.md`](../0004-webgpu-driver/README.md) — the WebGPU driver, the only renderer an HTML5 build can run.
 - [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `rendering_method.web`, renderer/main.cpp options, 44-texture cluster gate, PCK decode, WebGPU settings. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `tools/grit_build.py`: build flags, zip assembly, memory-ceiling sizing, `GRIT_JOBS`.
 
-This layer is the **web platform half** of "Fast Godot": the `HTML5 Fast` export platform, the web
+This layer is the **web platform half** of "Godot Engine": the `HTML5 Fast` export platform, the web
 display-server hooks for the RenderingDevice path, the JS engine-wrapper/library changes the exported
 page needs, and the build flags that make the wasm template **Forward+ on WebGPU only**. The WebGPU
 driver, renderer seams, project settings and PCK decoder are other layers and are only referenced
@@ -136,7 +136,7 @@ here; the layer file is authoritative and matches the patch headers (verify the 
     start a new window (hidden/throttled tab); the window's base interval is the median delta and
     each delta is divided by its nearest whole multiple (coalesced frames), so `rate = intervals /
     span`; the highest valid window output wins and is published as
-    `globalThis['__fastGodotDisplayRefreshMs']` (not snapped to a table of known rates).
+    `globalThis['__unofficialDisplayRefreshMs']` (not snapped to a table of known rates).
   - **`Engine.requestWebGPUDevice()`** (new; also exported on the closure-safe `SafeEngine`) rejects
     with `"WebGPU is not supported in this browser..."` without `navigator.gpu`, requests a
     high-performance adapter and every optional adapter feature (timestamp-query, texture-format
@@ -286,7 +286,7 @@ trees after changing the engine source if generated files/objects look stale.
 **HTML5 export** (the editor builds the template as part of the export):
 
 ```sh
-GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --path /path/to/project \
+GRIT_JOBS=6 ~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --path /path/to/project \
   --export-release "HTML5 Fast" /path/to/site/index.html
 ```
 
@@ -349,7 +349,7 @@ grep -n 'forward_mobile_renderer\|WEBGPU_ENABLED\|maximum_memory' <tree>/platfor
 /tmp/fg-verify/roundtrip.sh --from-scratch        # external harness, optional
 
 # 3. Export an HTML5 Fast preset (the editor builds the per-project template)
-GRIT_JOBS=6 ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+GRIT_JOBS=6 ~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /path/to/project --export-release "HTML5 Fast" /tmp/site/index.html
 
 # 4. Serve with COOP/COEP for threads=yes exports, then drive a real WebGPU browser
@@ -377,7 +377,7 @@ bake** — no `shader_baker/enabled` option on the HTML5 preset and a web PCK ha
 `git log -1 --format=%h -- patches` (a trailing `+` means the bundle was uncommitted at build time);
 the editor and its templates report the same tag, recorded as `[c5b656dd06e]` when this page was
 written. The canonical artifact record is the build machine's
-`out/editor-staging/Fast_Godot_4.8_BUILD.txt` (gitignored). **Historical** — earlier numbers (TPS
+`out/editor-staging/Godot_4.8_BUILD.txt` (gitignored). **Historical** — earlier numbers (TPS
 demo HTML5 sizes, Play→level times, published-site hashes, async-pipeline A/B) came from demo
 projects that are not part of this patch stack; treat them as historical, not repeatable checks.
 

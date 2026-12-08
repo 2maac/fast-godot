@@ -1,7 +1,6 @@
 .gitattributes
 .gitignore
 docs/_config.yml
-docs/assets/fast-godot-logo.png
 docs/callable-function.md
 docs/cffi.md
 docs/examples.md

@@ -20,3 +20,6 @@ __pycache__/
 /servers/
 /test_project/
 /tests/
+
+# Local-only analysis (legal review, brand research) — not part of the published stack
+docs/

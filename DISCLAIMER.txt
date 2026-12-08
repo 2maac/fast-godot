@@ -1,0 +1,13 @@
+UNOFFICIAL BUILD — NOT AN OFFICIAL GODOT RELEASE
+
+This is an unofficial build of Godot Engine produced from the public
+"Godot 4.8 performance patch stack" (source, patches and build instructions:
+https://github.com/2maac/godot-performance-patches).
+
+It is NOT affiliated with or endorsed by the Godot Foundation.
+"Godot" and "Godot Engine" are trademarks of the Godot Foundation.
+
+The build is marked `custom_build` and contains modifications that are not part of
+upstream Godot. Read the patch stack before relying on it in production.
+
+No warranty is provided. Use at your own risk.

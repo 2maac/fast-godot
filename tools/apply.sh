@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Apply the Fast Godot patch stack to a Godot source checkout.
+# Apply the Godot 4.8 performance patch stack to a Godot source checkout.
 #
 #   tools/apply.sh <godot-source-dir>
 #

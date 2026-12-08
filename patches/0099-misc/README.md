@@ -6,7 +6,7 @@
 | Files covered | **35 engine-tree paths** (10 added, 23 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
 | Order | **10 of 10**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0010`–`0098` without renumbering; keep this layer last and never renumber it |
 | Upstream base | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
-| Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `fg_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `fg_version_hash()`, build tooling |
+| Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `stack_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `stack_version_hash()`, build tooling |
 | Scope note | **Icons/splash are not in this layer.** Every icon, splash, logo, HTML-shell and macOS-bundle asset lives in `0005-engine-renderer-patches.layer` and is documented there (§8.6); §3 here is only a pointer |
 
 ## 1. Purpose
@@ -15,7 +15,7 @@ This is the stack's catch-all "long tail" layer: changes that do not belong to a
 (Grit, CFFI, web export, WebGPU driver, engine/renderer, vendored code, tooling). It keeps the
 ordered subsystem layers readable and carries the one change that is cross-cutting by nature — the
 `[<stack commit>]` version identity that makes every editor and per-project export template say
-which Fast Godot revision it is. It holds the identity headers and editor display sites (§2), the
+which Godot Engine revision it is. It holds the identity headers and editor display sites (§2), the
 native export cleanups (§4), one engine-side GDScript patch with its test and one macOS display-server
 fix (§5), and the remaining
 engine-root files (`GODOT_README.md`, `NOTICE.md`, `.metadata_never_index`, `modules/ALLOWED`, a
@@ -27,26 +27,26 @@ or demo content, build artifacts, or generated files.
 ### 2.1 Why the upstream hash is not the identity
 
 The stack patches upstream engine code, so `GODOT_VERSION_HASH` (the engine checkout's own commit)
-only names the **base** — identical for every stack revision. Fast Godot builds therefore carry
+only names the **base** — identical for every stack revision. Godot Engine builds therefore carry
 their own identity: the short hash of the **patch-repo commit that last changed `patches/`**,
 written `[<stack commit>]`, with a trailing `+` when the bundle was uncommitted at build time
 (`[<stack commit>+]`).
 
 ### 2.2 The baked constant and helpers
 
-`core/version.h` declares `extern const char *const GODOT_VERSION_FG_HASH;`, generated at build time
-into `core/version_hash.gen.cpp` from `FG_VERSION_HASH` (empty without the patch repo).
-`core/fast_godot_version.h` adds `fast_godot_version_tag()` → `"[" + hash + "]"` or `""` and
-`fast_godot_version_suffix()` → `" " + tag` or `""` (no stray space).
+`core/version.h` declares `extern const char *const GODOT_VERSION_STACK_HASH;`, generated at build time
+into `core/version_hash.gen.cpp` from `PATCH_STACK_HASH` (empty without the patch repo).
+`core/patch_stack_version.h` adds `patch_stack_version_tag()` → `"[" + hash + "]"` or `""` and
+`patch_stack_version_suffix()` → `" " + tag` or `""` (no stray space).
 
-### 2.3 How `fg_version_hash()` derives it
+### 2.3 How `stack_version_hash()` derives it
 
-`tools/grit_build.py::fg_version_hash(engine)` (layer `0007`):
+`tools/grit_build.py::stack_version_hash(engine)` (layer `0007`):
 
 ```text
 common = git -C <engine> rev-parse --git-common-dir   # joined to <engine> if relative
 repo   = dirname(normalize(common))                    # the patch repo root
-if <repo>/patches is not a directory: return ""   # not a Fast Godot build tree
+if <repo>/patches is not a directory: return ""   # not a Godot Engine build tree
 commit = git -C <repo> log -1 --format=%h -- patches
 if commit is empty: return ""
 if git -C <repo> status --porcelain -- patches is non-empty: commit += "+"
@@ -63,38 +63,38 @@ found; a standalone Godot clone with the stack applied has no commit touching `p
 
 ### 2.4 How the hash is baked into builds
 
-The editor: `tools/grit_build.py editor` sets `FG_VERSION_HASH = fg_version_hash(engine)` in the SCons
+The editor: `tools/grit_build.py editor` sets `PATCH_STACK_HASH = stack_version_hash(engine)` in the SCons
 environment and logs `Grit: version identity [<hash>]`; `core/SCsub` runs
 `core_builders.version_hash_builder` with `methods.get_git_info()` and writes
-`core/version_hash.gen.cpp` with `GODOT_VERSION_FG_HASH` plus the upstream
+`core/version_hash.gen.cpp` with `GODOT_VERSION_STACK_HASH` plus the upstream
 `GODOT_VERSION_HASH`/commit timestamp (bake/plumbing files are in `0005`). Templates: `OS::execute`
-does not inherit the editor's environment, so `GritExportPlugin` writes `fg_version.txt` next to the
+does not inherit the editor's environment, so `GritExportPlugin` writes `stack_version.txt` next to the
 project's generated sources (layer `0001`), and `tools/grit_build.py` reads it (or
-`FG_VERSION_HASH` from the environment) and passes it to the template build. A plain `scons` build
-has no `FG_VERSION_HASH`, so its constant is `""` and it shows the plain upstream version string,
+`PATCH_STACK_HASH` from the environment) and passes it to the template build. A plain `scons` build
+has no `PATCH_STACK_HASH`, so its constant is `""` and it shows the plain upstream version string,
 like a tree without the patch repo.
 
 ### 2.5 Every place the tag is displayed
 
 `<base hash>` is `GODOT_VERSION_HASH.left(9)` (e.g. `7c97c2977`); `<date>` is the upstream **commit**
-timestamp (not build date), `YYYY-MM-DD HH:MM:SS UTC`. With an empty `GODOT_VERSION_FG_HASH` the
+timestamp (not build date), `YYYY-MM-DD HH:MM:SS UTC`. With an empty `GODOT_VERSION_STACK_HASH` the
 tag/suffix is omitted entirely (`4.8.rc.custom_build`, `Godot Engine v4.8.rc.custom_build (base …) - https://godotengine.org`).
 
 | surface | exact format | code owner |
 |---|---|---|
 | Version buttons: Project Manager / editor bottom bar / About | `v4.8.rc.custom_build [<stack commit>]` (`FORMAT_WITH_BUILD`) / `4.8.rc [<stack commit>]` (`FORMAT_BASIC`) / `Godot Engine v4.8.rc.custom_build [<stack commit>]` (`FORMAT_WITH_NAME_AND_BUILD`) | this layer, `editor/gui/editor_version_button.cpp` |
-| Version-button tooltip / click | tooltip `Fast Godot [<stack commit>], based on upstream Godot <base hash>, <date> UTC.` + newline + `Click to copy the version information.`; clicking copies `v4.8.rc.custom_build [<stack commit>]` and toasts `Copied Godot editor version.` | this layer, `_get_upstream_base_string()` |
+| Version-button tooltip / click | tooltip `Godot Engine [<stack commit>], based on upstream Godot <base hash>, <date> UTC.` + newline + `Click to copy the version information.`; clicking copies `v4.8.rc.custom_build [<stack commit>]` and toasts `Copied Godot editor version.` | this layer, `_get_upstream_base_string()` |
 | Editor output log header | `Godot Engine v4.8.rc.custom_build [<stack commit>] (c) 2007-present Juan Linietsky, Ariel Manzur & Godot Contributors.` | this layer, `editor/editor_log.cpp` |
 | Help → Copy System Info, first line | `Godot v4.8.rc [<stack commit>] (<base hash>)` | `editor/editor_node.cpp` (`0005`) |
 | `--version` | `4.8.rc.custom_build [<stack commit>]` | `main/main.cpp` (`0005`) |
 | Startup banner | `Godot Engine v4.8.rc.custom_build [<stack commit>] (base <base hash>, <date> UTC) - https://godotengine.org` | `main/main.cpp` (`0005`) |
 | Grit editor startup line | `Grit: Fast export tools active (build 4.8.rc.custom_build [<stack commit>], base <base hash>).` | `modules/grit/register_types.cpp` (`0001`) |
-| Exported HTML5 Fast template | same banner/tag in the browser console; the template wasm carries `GODOT_VERSION_FG_HASH` via `fg_version.txt`/`FG_VERSION_HASH` | this layer's constant |
+| Exported HTML5 Fast template | same banner/tag in the browser console; the template wasm carries `GODOT_VERSION_STACK_HASH` via `stack_version.txt`/`PATCH_STACK_HASH` | this layer's constant |
 | WebGPU WGSL cache key | cache directory embeds the stack hash so a browser cannot reuse WGSL from an older build | `drivers/webgpu/…_webgpu.cpp` (`0004`) |
 
 ### 2.6 Verifying against the build record
 
-`out/editor-staging/Fast_Godot_4.8_BUILD.txt` is the canonical record of the current staged artifacts
+`out/editor-staging/Godot_4.8_BUILD.txt` is the canonical record of the current staged artifacts
 (editor tag/stack commit, sizes/sha256). It is **gitignored build-machine state**, absent in a fresh
 clone — point at it, never copy its hashes into docs. A build is trustworthy when `--version` reports
 the same stack commit as the record and the banner's `base <hash>` matches `patches/upstream.lock`.
@@ -226,7 +226,7 @@ tool dialog (for example the build profile manager's "Detect from project") owns
 called the taskbar API with a non-main window id and printed one error per progress step — the
 reported `Condition "p_window != DisplayServerEnums::MAIN_WINDOW_ID" is true.` spam.
 
-**This is upstream 4.8-rc1 behaviour, not a Fast Godot regression.** The official unmodified
+**This is upstream 4.8-rc1 behaviour, not a Godot Engine regression.** The official unmodified
 `4.8.rc1.official.7c97c2977` app reproduces the same error at the same line: a minimal project with
 `display/window/subwindows/embed_subwindows=false` whose script calls
 `Window.set_taskbar_progress_value()` on a child window prints
@@ -244,8 +244,8 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
 
 | group | path | one-liner |
 |---|---|---|
-| identity | `core/version.h` | declares `GODOT_VERSION_FG_HASH` next to the upstream `GODOT_VERSION_HASH` |
-| identity | `core/fast_godot_version.h` | new; `fast_godot_version_tag()` / `_suffix()` helpers |
+| identity | `core/version.h` | declares `GODOT_VERSION_STACK_HASH` next to the upstream `GODOT_VERSION_HASH` |
+| identity | `core/patch_stack_version.h` | new; `patch_stack_version_tag()` / `_suffix()` helpers |
 | identity | `editor/gui/editor_version_button.cpp` | version label = build string + tag; tooltip names the upstream base hash/date |
 | identity | `editor/editor_log.cpp` | editor log header appends the tag |
 | docs | `GODOT_README.md` | new; Godot README preserved under a second name (two link edits) |
@@ -294,7 +294,7 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
    is stale; don't run `make-patches.sh` against the live bundle.)
 4. **Rebuild through the toolchain path**, not plain `scons`:
    `bash <toolchain>/tools/build-editor.sh -Engine /tmp/godot48-rc1` (or `tools/grit_build.py editor`)
-   — only that sets `FG_VERSION_HASH`. Re-export Fast templates after rebuilding; they are per project.
+   — only that sets `PATCH_STACK_HASH`. Re-export Fast templates after rebuilding; they are per project.
 5. **The identity is committed, not edited.** After committing `patches/` changes, rebuild (and
    re-stage) so the shipped editor names the new stack commit; a build made while `patches/` is dirty
    carries `+`, so commit first, then rebuild. Commits outside `patches/` do not move the identity.
@@ -305,7 +305,7 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
 
 ```sh
 # version identity and banner of a built editor (path is an example; use your build)
-BIN=out/editor-staging/Fast_Godot_4.8.app/Contents/MacOS/Godot
+BIN=out/editor-staging/Godot_4.8_unofficial.app/Contents/MacOS/Godot
 "$BIN" --version                                   # 4.8.rc.custom_build [<stack commit>]
 "$BIN" --headless --quit 2>&1 | head -1             # Godot Engine v4.8.rc.custom_build [<stack commit>] (base <base hash>, <date> UTC) - https://godotengine.org
 
@@ -314,10 +314,10 @@ strings -a "$BIN" | grep -c dynamic_resolution            # 0
 strings -a "$BIN" | grep -c SCALING_3D_MODE_MABA          # > 0
 strings -a "$BIN" | grep -c 7c97c2977                     # > 0 (upstream base hash baked in)
 strings -a "$BIN" | grep -c '<stack commit>'              # 1   (identity baked in)
-strings -a "$BIN" | grep -F 'Fast Godot %s, based on upstream Godot %s.'  # tooltip format present
+strings -a "$BIN" | grep -F 'Godot Engine %s, unofficial build, based on upstream Godot %s.'  # tooltip format present
 
 # canonical build record (gitignored): its editor tag must equal "$BIN" --version
-grep -m1 '^Editor' out/editor-staging/Fast_Godot_4.8_BUILD.txt
+grep -m1 '^Editor' out/editor-staging/Godot_4.8_BUILD.txt
 
 # an exported web template carries the same tag
 unzip -p <project>/exports/web_fast.zip godot.wasm > /tmp/fast.wasm
@@ -336,14 +336,14 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
 
 ## 9. Limits and gotchas
 
-- **Build record is state, not source.** `out/editor-staging/Fast_Godot_4.8_BUILD.txt` is gitignored
+- **Build record is state, not source.** `out/editor-staging/Godot_4.8_BUILD.txt` is gitignored
   and exists only on the build machine; never copy its current hashes into docs.
 - **No tags, by design** (one branch, `4.8-rc1`; Grit's bootstrap downloads the branch archive). The
-  identity is a commit hash, and it is only baked when `fg_version_hash()` can see the patch repo:
+  identity is a commit hash, and it is only baked when `stack_version_hash()` can see the patch repo:
   in practice the engine tree must be a worktree of this repo at the pinned commit; a standalone
   Godot clone with the stack applied has no commit that changed `patches/`, so the hash is empty.
 - **Stale comments.** `tools/grit_build.py`, `methods.py` and `grit_export_plugin.cpp` still talk in
-  comments about `[FG-<hash>]`, a "manual `[FG Patch NN]` revision" fallback, or a build-date tooltip.
+  comments about `[stack-<hash>]`, a "manual `[stack Patch NN]` revision" fallback, or a build-date tooltip.
   Comments only: the real tag is the bare `[<stack commit>]`, and the only fallback is plain upstream.
 - **Generated file.** `core/version_hash.gen.cpp` is build output (gitignored); never edit/commit it.
   The banner's `<date>` is the upstream **commit** date, not the build date.
@@ -351,7 +351,7 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
   the dock progress stays app-global. Other platforms keep their per-window behaviour.
 - **Features straddle layers.** The debug-symbol/custom-template cleanup is split between this layer
   and `0005`; the version identity is split between this layer (constant + editor display), `0005`
-  (bake, banner, system info) and `0007`/`0001` (computation, `fg_version.txt`). Read the related
+  (bake, banner, system info) and `0007`/`0001` (computation, `stack_version.txt`). Read the related
   layers before judging "the whole change".
 - **Inert files.** `modules/ALLOWED` has no build reader; the engine-tree hook patch is applied by
   nothing.
@@ -359,10 +359,10 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
 ## 10. Related layers
 
 - [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the hooks in §5.1
-  (`set_native_call`/`set_native_constants`) and writes `fg_version.txt` for template builds.
+  (`set_native_call`/`set_native_constants`) and writes `stack_version.txt` for template builds.
 - [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — banner,
   `--version`, system info, the hash bake, the shared export-platform changes, and the icon/splash
   files mentioned in §3.
 - [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `grit_build.py`
-  (`fg_version_hash()`), build/stage wrappers and the toolchain the rebuild uses; [`../../README.md`](../../README.md)
+  (`stack_version_hash()`), build/stage wrappers and the toolchain the rebuild uses; [`../../README.md`](../../README.md)
   holds the repo-level apply/build/verification recipes.

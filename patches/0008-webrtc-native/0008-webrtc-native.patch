@@ -8,7 +8,7 @@ index 9b857d305fe..9d7dd586cd7 100644
  void WebRTCPeerConnection::set_default_extension(const StringName &p_extension) {
 +	const String extension_name = p_extension.string();
 +	if (extension_name == "WebRTCLibPeerConnection" || extension_name == "WebRTCLibDataChannel" || extension_name == "WebRTCPeerConnectionGDNative" || extension_name.begins_with("WebRTCLib")) {
-+		ERR_FAIL_MSG("The WebRTC GDExtension (webrtc-native) is no longer supported: native WebRTC is built into Fast Godot. Remove the `webrtc_native` addon from the project. HTML5 exports use the browser's built-in WebRTC implementation instead.");
++		ERR_FAIL_MSG("The WebRTC GDExtension (webrtc-native) is no longer supported: native WebRTC is built into Godot Engine. Remove the `webrtc_native` addon from the project. HTML5 exports use the browser's built-in WebRTC implementation instead.");
 +	}
  	ERR_FAIL_COND_MSG(!ClassDB::is_parent_class(p_extension, WebRTCPeerConnectionExtension::get_class_static()), vformat("Can't make %s the default WebRTC extension since it does not extend WebRTCPeerConnectionExtension.", p_extension));
  	default_extension = StringName(p_extension, true);
@@ -511,7 +511,7 @@ index 00000000000..2cdf4fbc685
 +		const String text = FileAccess::get_file_as_string(path).to_lower();
 +		if (file.to_lower().contains("webrtc") || text.contains("webrtc")) {
 +			_webrtc_gdextension_reported = true;
-+			ERR_PRINT(vformat("WebRTC GDExtension detected ('%s'). The webrtc-native GDExtension is not supported by Fast Godot: native WebRTC is built into the engine, and HTML5 exports use the browser WebRTC implementation. Remove the addon from the project.", path));
++			ERR_PRINT(vformat("WebRTC GDExtension detected ('%s'). The webrtc-native GDExtension is not supported by Unofficial build: native WebRTC is built into the engine, and HTML5 exports use the browser WebRTC implementation. Remove the addon from the project.", path));
 +			return;
 +		}
 +	}
@@ -534,7 +534,7 @@ index 00000000000..2cdf4fbc685
 +	for (const char *known : { "res://addons/webrtc_native", "res://addons/webrtc-native", "res://webrtc_native" }) {
 +		if (DirAccess::open(known).is_valid()) {
 +			_webrtc_gdextension_reported = true;
-+			ERR_PRINT(vformat("WebRTC GDExtension detected ('%s'). The webrtc-native GDExtension is not supported by Fast Godot: native WebRTC is built into the engine. Remove the addon from the project.", String(known)));
++			ERR_PRINT(vformat("WebRTC GDExtension detected ('%s'). The webrtc-native GDExtension is not supported by Unofficial build: native WebRTC is built into the engine. Remove the addon from the project.", String(known)));
 +			return;
 +		}
 +	}
@@ -2128,9 +2128,9 @@ index 00000000000..070b0dce152
 --- /dev/null
 +++ b/thirdparty/libdatachannel/VENDORING.md
 @@ -0,0 +1,23 @@
-+# Vendoring notes — libdatachannel + deps (Fast Godot WebRTC layer)
++# Vendoring notes — libdatachannel + deps (Godot Engine WebRTC layer)
 +
-+Compiled into native Fast Godot templates by `modules/webrtc_native/SCsub`.
++Compiled into native Godot Engine templates by `modules/webrtc_native/SCsub`.
 +No CMake, no submodules, no network at build time.
 +
 +| tree | upstream | pin | license |

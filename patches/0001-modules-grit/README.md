@@ -244,7 +244,7 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
 
 1. Export starts → `GritProjectCompiler::compile()` records every script, builds the IR, emits
    `<project>/.godot/grit/generated/*.gen.cpp` + `grit_registry.gen.cpp` and the fingerprint.
-2. `GritExportPlugin` writes `build_profile.json`, key files and `fg_version.txt` beside the
+2. `GritExportPlugin` writes `build_profile.json`, key files and `stack_version.txt` beside the
    generated sources and invokes `tools/grit_build.py` with the engine tree.
 3. The helper seeds an **isolated profile tree** and runs SCons with
    `grit_generated=<generated dir>`; the Grit module's SCsub then compiles the generated
@@ -264,7 +264,7 @@ Project settings (registered in `register_types.cpp`, editor builds only):
 | setting | type / default | meaning |
 |---|---|---|
 | `grit/export/build_profile` | `String`, default `""`, hint `PROPERTY_HINT_GLOBAL_FILE "*.gdbuild,*.build"` | Optional engine build profile for this project's Fast template. Empty = full engine. May be `res://`-relative or absolute; validated as JSON with `"type": "build_profile"`, then copied next to the generated sources as `build_profile.json`. |
-| `grit/export/generated_directory` | `String`, default `res://.godot/grit/generated`, `GLOBAL_DEF_INTERNAL` (storage only, hidden from UI) | Where the export writes generated C++, key files, `build_profile.json`, `fg_version.txt`. |
+| `grit/export/generated_directory` | `String`, default `res://.godot/grit/generated`, `GLOBAL_DEF_INTERNAL` (storage only, hidden from UI) | Where the export writes generated C++, key files, `build_profile.json`, `stack_version.txt`. |
 | `grit/strip_scripts` | `bool`, read as an unregistered custom setting with default `false` | Fallback for "Strip Scripts" when the export dialog's stored value is absent. The dialog checkbox lives in **0005**'s `editor/export/project_export.cpp` and is persisted as editor project metadata `export_options/strip_scripts`; that bool wins when present. Stripping only happens in release exports (debug is logged and ignored). |
 
 Editor setting (registered by `GritProvisioner` at editor startup):
@@ -381,8 +381,8 @@ SCons. Facts the Grit side relies on:
   (or empty); the plugin temporarily points `GODOT_SCRIPT_ENCRYPTION_KEY` at it so the stock
   packer encrypts the PCK with it, and restores the previous value in `_export_end()`;
 * `build_profile.json` — the validated build profile;
-* `fg_version.txt` — `GODOT_VERSION_FG_HASH` when the editor was built from the patch repo (the
-  helper exports it to the template as `FG_VERSION_HASH`; 0007/0099 own the version identity);
+* `stack_version.txt` — `GODOT_VERSION_STACK_HASH` when the editor was built from the patch repo (the
+  helper exports it to the template as `PATCH_STACK_HASH`; 0007/0099 own the version identity);
 * (a leftover retired `script_wrapped_key.txt` is deleted).
 
 The plugin also refuses to use a helper that is too old for the options it asked for: it scans
@@ -544,14 +544,14 @@ the root README):
 ./tools/build-editor.sh
 # grit_build.py ultimately runs:
 # python -m SCons platform=macos target=editor -j10 production=yes lto=none vulkan=yes \
-#   vulkan_sdk_path=$HOME/fast_godot_toolchain/moltenvk \
+#   vulkan_sdk_path=$HOME/patch_stack_toolchain/moltenvk \
 #   ccflags=-fmodules-cache-path=$PWD/out/clangmods
 ```
 
 Keep that exact flag set: a different set (adding `arch=`, `tests=`, dropping `lto=none`, …)
 changes the build signature and forces a full engine rebuild. Editor builds also need the
 toolchain folder (`grit/settings/toolchain_root_folder_path`, or `GRIT_TOOLCHAIN` /
-`$HOME/fast_godot_toolchain`); `grit_build.py editor` auto-detects the engine tree from
+`$HOME/patch_stack_toolchain`); `grit_build.py editor` auto-detects the engine tree from
 `GRIT_ENGINE`, `-Engine`, the cwd or the toolchain.
 
 Grit-specific SCons options (only relevant when the module is built):
@@ -565,18 +565,18 @@ scons ... target=editor tests=yes grit_conformance=yes grit_generated=/abs/path/
 
 Environment variables this layer reads/writes (everything else — `GRIT_JOBS`,
 `GRIT_PROFILE_WORKDIR`, `GRIT_ENGINE`, `GRIT_TOOLCHAIN`, `GRIT_PACK_KEY`, `GRIT_WB_SEED`,
-`FG_VERSION_HASH`, `SCRIPT_AES256_ENCRYPTION_KEY`, `GODOT_VERSION_HASH_OVERRIDE` — belongs to
+`PATCH_STACK_HASH`, `SCRIPT_AES256_ENCRYPTION_KEY`, `GODOT_VERSION_HASH_OVERRIDE` — belongs to
 the helper/engine: layer 0007/0005):
 
 | variable | where | effect |
 |---|---|---|
 | `GRIT_DISABLE` | editor (`1`/`true`) and runtime (`"1"` exactly) | Forces a VM-only export / disables the native registry at runtime. Editor env wins over the preset. Ignored at runtime (with an error) for stripped packs. |
 | `GRIT_PROBE_NOW` | editor startup | Any non-empty value runs `GritProvisioner::run_probe()` (engine-source presence check) deferred, for headless testing. |
-| `GRIT_DOWNLOAD_NOW` | editor startup | Any non-empty value runs `run_download_probe()` → downloads the toolchain into `~/fast_godot_toolchain`. |
+| `GRIT_DOWNLOAD_NOW` | editor startup | Any non-empty value runs `run_download_probe()` → downloads the toolchain into `~/patch_stack_toolchain`. |
 | `GRIT_ENGINE_PROBE` | editor startup | Any non-empty value runs `run_engine_probe()`: prepares only the engine source (patch-stack + Godot archives + `git apply`) into the toolchain, without downloading the whole toolchain. |
 | `GODOT_SCRIPT_ENCRYPTION_KEY` | editor export | Read as the user key when set (env wins over the preset, 0005 behaviour); temporarily repointed at the per-export pack key during the template build and restored in `_export_end()`. |
 | `GRIT_CONFORMANCE_OUTPUT` | conformance doctest | Output directory for generated conformance code. |
-| `HOME` / `USERPROFILE` | provisioner | Base for `~/fast_godot_toolchain` (falls back to the OS data path). |
+| `HOME` / `USERPROFILE` | provisioner | Base for `~/patch_stack_toolchain` (falls back to the OS data path). |
 
 ## 6. Verification / evidence
 
@@ -588,7 +588,7 @@ from the current tree and its history:
   `macos_fast.zip`, …), HTML5 Fast/macOS Fast exports booting (web in headless Chrome/WebGPU),
   the PCK encryption flow through `GritExportPlugin::prepare_export` →
   `tools/grit_build.py` → `core/SCsub` (0005) → template, and the stack hash reaching the
-  template through `FG_VERSION_HASH`. PWA-enabled HTML5 exports rely on Grit's per-project
+  template through `PATCH_STACK_HASH`. PWA-enabled HTML5 exports rely on Grit's per-project
   template packing `godot.service.worker.js` (0007 packaging).
 * The compile side has in-tree diagnostics rather than a test harness: every export log prints
   per-function fallbacks ("`<script>::<fn> stays in the GDScript VM: <reason>`") and a summary
@@ -610,7 +610,7 @@ cd /path/to/applied-engine-tree && ./tools/build-editor.sh
 
 # 2. Export a project with a Fast preset (headless). The preset is created by the
 #    export dialog on first open; Grit options are grit/enabled, grit/lto, grit/optimize.
-GRIT_JOBS=6 "$HOME/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot" \
+GRIT_JOBS=6 "$HOME/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot" \
   --headless --path /path/to/project --export-release "HTML5 Fast" /tmp/site/index.html
 #    expect in the editor output:
 #    "Grit: N of M functions in K scripts compiled to native code."
@@ -622,13 +622,13 @@ GRIT_JOBS=6 "$HOME/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot" \
 # 3. Inspect the artifacts produced by this layer.
 ls /path/to/project/.godot/grit/generated/           # *.gen.cpp, grit_registry.gen.cpp,
                                                      # build_profile.json, script_*_key.txt,
-                                                     # fg_version.txt
+                                                     # stack_version.txt
 cat /path/to/project/.godot/grit/fingerprint          # 64-hex SHA-256 fingerprint
 ls /path/to/project/exports/                          # web_fast.zip + web_fast.zip.gritmode
 cat /path/to/project/exports/web_fast.zip.gritmode    # "grit" (or "vm")
-ls "$HOME/fast_godot_toolchain/engine/source/out/grit-profiles/" # isolated profile trees:
+ls "$HOME/patch_stack_toolchain/engine/source/out/grit-profiles/" # isolated profile trees:
                                                      # <hash>-web-wasm32-release etc.
-tail -50 "$HOME/fast_godot_toolchain/engine/source/bin/grit/release/build.log"
+tail -50 "$HOME/patch_stack_toolchain/engine/source/bin/grit/release/build.log"
 
 # 4. Grep the generated code (what the compiler emitted for a project function).
 grep -n "grit_register_generated_functions\|GritRuntime::" \
@@ -756,7 +756,7 @@ scripts that used to exercise exported Fast builds.
   `modules/grit` does not compile: `GDScriptFunction::NativeCall`/`native_call`/
   `native_constants`/`set_native_call` and the VM dispatch, `GDScriptCompiler::
   set_code_generator_factory`, `friend class GritRuntimeAccess` in `gdscript*.h`/`object.h`, the
-  `macOS Fast` platform, the version identity (`GODOT_VERSION_FG_HASH`) and the `NOTICE.md`
+  `macOS Fast` platform, the version identity (`GODOT_VERSION_STACK_HASH`) and the `NOTICE.md`
   Grit attribution/licence.
 * [`../../README.md`](../../README.md) — current repo state, build/export discipline, layer
   table and verification commands.

@@ -420,7 +420,7 @@ ClassDB signatures come from the C++ bindings, so rebuild before verifying a sur
 /tmp/godot48-rc1/tools/build-editor.sh -Engine /tmp/godot48-rc1
 # no staging/install: STAGE_EDITOR=0 /tmp/godot48-rc1/tools/build-editor.sh -Engine /tmp/godot48-rc1
 
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /tmp/cffi-api-dump --script dump_api.gd      # writes res://api_dump.json
 ```
 
@@ -453,7 +453,7 @@ The tables in §2.6 come from the **built editor's ClassDB**, not from reading t
 git -C /tmp/godot48-rc1 diff 7c97c297793 -- modules/cffi \
   | grep -E '^\+.*(ClassDB::bind_method|ClassDB::bind_static_method|bind_vararg_method|ADD_PROPERTY)'
 # dump the shipping editor's ClassDB (any Godot project works; here /tmp/cffi-api-dump)
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /tmp/cffi-api-dump --script dump_api.gd
 # then diff the dump against doc_classes/*.xml (names, signatures, defaults, properties, accessors)
 ```
@@ -500,10 +500,10 @@ func _initialize() -> void:
 ### 7.1 Build identity context
 
 Stack commit `c5b656dd06e` (base `7c97c297793ce4711679491d34693a5719a79ebe`). Editor used for every check:
-`~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot`, `4.8.rc.custom_build [c5b656dd06e]`
+`~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot`, `4.8.rc.custom_build [c5b656dd06e]`
 (base `7c97c2977, 2026-11-26 23:52:05 UTC`), sha256
 `44a398e1a3ad5e1c680a6a5cf352b1a1116d030b88491f5410f106ee388c0f0f` — matches
-`out/editor-staging/Fast_Godot_4.8_BUILD.txt`. `/tmp/godot48-rc1/modules/cffi` and
+`out/editor-staging/Godot_4.8_BUILD.txt`. `/tmp/godot48-rc1/modules/cffi` and
 `/tmp/applytest-new/modules/cffi` are byte-identical (only `__pycache__` differs).
 
 ### 7.2 ClassDB dump vs docs
@@ -539,7 +539,7 @@ first for the `HTML5 Fast` platform. Checked on the installed editor with a scra
 `HTML5 Fast` preset:
 
 ```sh
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /tmp/cffi-refusal-check --export-release "Web" /tmp/cffi-out/index.html
 ```
 
@@ -565,7 +565,7 @@ for command-line/scripted exports.
 ```sh
 strings -a /tmp/godot48-rc1/bin/godot.web.template_release.wasm32.nothreads.wasm | grep -c CFFI  # 0
 unzip -p web_fast.zip godot.wasm > /tmp/godot.wasm && strings -a /tmp/godot.wasm | grep -c CFFI  # 0
-strings -a ~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot | grep -c CFFISpan             # >0 (native editor has it)
+strings -a ~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot | grep -c CFFISpan             # >0 (native editor has it)
 ```
 
 ### 7.6 Known doc/code discrepancies (trust the code)

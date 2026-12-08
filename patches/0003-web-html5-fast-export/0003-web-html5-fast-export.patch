@@ -19,7 +19,7 @@ index 36aae28ee67..27e164574fe 100644
          "rendering_device": False,
 -        # Embree is heavy and requires too much memory (GH-70621).
 -        "module_raycast_enabled": False,
-+        # Fast Godot: compile the raycast module so projects that enable
++        # Unofficial build: compile the raycast module so projects that enable
 +        # `rendering/occlusion_culling/use_occlusion_culling` actually get CPU
 +        # occlusion culling on web/WebGPU. Upstream disables this by default
 +        # because Embree is heavy (GH-70621); Embree is vendored in-tree
@@ -78,7 +78,7 @@ index 36aae28ee67..27e164574fe 100644
  
      if env["threads"]:
          # Thread support (via SharedArrayBuffer).
-+        # Fast Godot fix (2026-11-28): use the upstream Godot configuration again
++        # Godot Engine fix (2026-11-28): use the upstream Godot configuration again
 +        # (`-pthread` plus a preallocated worker pool). The previous fork scheme
 +        # (-sUSE_PTHREADS + PTHREAD_POOL_SIZE=0) compiled without the
 +        # __EMSCRIPTEN_PTHREADS__ macro and spawned every pthread lazily during
@@ -1098,7 +1098,7 @@ index 592a97f9e90..9abd8a8cc53 100644
 +		}
 +		function publish() {
 +			if (bestMs > 0.0) {
-+				globalThis['__fastGodotDisplayRefreshMs'] = bestMs;
++				globalThis['__unofficialDisplayRefreshMs'] = bestMs;
 +			}
 +		}
 +		function tick(timestamp) {
@@ -1618,7 +1618,7 @@ index 81172591155..422eb9022fe 100644
 +	godot_js_display_refresh_rate_get__proxy: 'sync',
 +	godot_js_display_refresh_rate_get__sig: 'i',
 +	godot_js_display_refresh_rate_get: function () {
-+		const ms = globalThis['__fastGodotDisplayRefreshMs'];
++		const ms = globalThis['__unofficialDisplayRefreshMs'];
 +		if (typeof ms !== 'number' || !(ms > 0)) {
 +			return 0;
 +		}

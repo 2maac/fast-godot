@@ -1,16 +1,16 @@
 # 0005-engine-renderer-patches — engine, renderer, editor and PCK patches
 
 **Layer paths:** `patches/0005-engine-renderer-patches/` (this directory)
-**Files covered:** 182 listed paths, of which 175 currently differ from upstream (23 added,
-142 modified, 10 deleted) and 7 are listed but are byte-identical to upstream (see §3):
+**Files covered:** 171 listed paths, of which 164 currently differ from upstream (21 added,
+134 modified, 9 deleted) and 7 are listed but are byte-identical to upstream (see §3):
 `editor/export/shader_baker/shader_baker_export_plugin.cpp`,
 `...plugin.h`, `editor/shader/shader_baker/SCsub`, `effects/tone_mapper.cpp`,
 `forward_mobile/scene_forward_mobile{,_inc}.glsl`,
 `servers/rendering/storage/render_scene_buffers.cpp`. Authoritative list:
 [`0005-engine-renderer-patches.layer`](0005-engine-renderer-patches.layer).
 **Order:** 5 of 10 — applied after `../0004-webgpu-driver/README.md` and before
-`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (10,004 added /
-2,835 removed lines) and the one most future engine work will touch.
+`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (9,893 added /
+2,829 removed lines) and the one most future engine work will touch.
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` (see [`../upstream.lock`](../upstream.lock))
 **Related layers:**
 - `../0001-modules-grit/README.md` — per-project template builds, export plugin that drives them.
@@ -99,19 +99,17 @@ native behaviour is unchanged unless the feature is explicitly used.
 `editor_export_platform_pc.cpp`, `editor_export_plugin.h`, `editor_export_preset.cpp`
 (re-reads the encryption-key env override on every call so repeated exports in one session work),
 `editor/export/project_export.{cpp,h}` (encryption filter defaults, UI), `editor/export/shader_baker/*`
-(listed; unmodified after the 2026-12-05 bake removal), `editor/icons/DefaultProjectIcon.svg`,
+(listed; unmodified after the 2026-12-05 bake removal),
 `editor/inspector/editor_properties.cpp`, `editor/project_manager/project_dialog.cpp`
 (the build-profile editor header moved to layer `0008-webrtc-native`, see §8.4).
 
 **main/**
-`main/app_icon.png`, `main/main.cpp` (WebGPU settings init, frame profile enable/report, one-shot
-warm-up hook, renderer options), `main/main_builders.py`, `main/splash.png`, `main/splash_editor.png`.
+`main/main.cpp` (WebGPU settings init, frame profile enable/report, one-shot warm-up hook,
+renderer options).
 
 **misc/dist**
-`misc/dist/html/full-size.html`, `misc/dist/html/webgpu-full-size.html` (HTML5 shells),
-`misc/dist/macos/editor_info_plist.template`, `misc/dist/macos_tools.app/Contents/Info.plist`,
-`.../Resources/Assets.car`, `.../Resources/GodotLG.icns`, `.../Resources/Resource.icns`,
-`misc/logo/fast_godot_icon.png`, `misc/dist/html/*`.
+`misc/dist/html/full-size.html`, `misc/dist/html/webgpu-full-size.html` (HTML5 shells, WebGPU
+detection and status).
 
 **modules/**
 `modules/glslang/config.py` (SPIR-V/glslang build wiring),
@@ -1414,7 +1412,7 @@ Chrome/WebGPU. Recorded results:
   V2, cold and warm Chrome 158/WebGPU profiles) loads with the dedicated decode pool ("Grit:
   started 4 parallel encrypted-pack decode workers"), 0 authentication/script/GPU errors, Play→level
   2.94 s warm (3.87 s with the previous loader-task serial decode); cold/warm full-run timings are
-  in the build record `out/editor-staging/Fast_Godot_4.8_BUILD.txt` (gitignored build-machine
+  in the build record `out/editor-staging/Godot_4.8_BUILD.txt` (gitignored build-machine
   state, not part of the repo).
 - **unit suites:** 13 test cases / 492 assertions passed, 0 failed — `FileAccessEncrypted` 8 cases
   / 154 assertions (seven V2 cases plus the `GRIT_FAE_BENCH` case, whose body only runs when that
@@ -1490,7 +1488,7 @@ end; the standalone FIPS known-answer check was not re-run in that pass.
 
 ```sh
 # Headless encrypted export (the preset's Encryption section must have a 64-hex key)
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /path/to/project --export-release "HTML5 Fast" /tmp/enc/index.html
 
 # 1. the pack uses the V2 authenticated format (the signature is inside each body)
@@ -1637,8 +1635,8 @@ feature.
   §7.3). `editor/export/shader_baker/*` and `editor/shader/shader_baker/SCsub` are listed but
   unmodified: the 2026-12-05 shader-bake removal left them at their upstream state.
 - `editor/editor_node.cpp`, `editor/inspector/editor_properties.cpp`,
-  `editor/project_manager/project_dialog.cpp`, `editor/icons/DefaultProjectIcon.svg` — editor
-  UI/build-profile/icon changes. The build-profile editor files
+  `editor/project_manager/project_dialog.cpp` — editor
+  UI/build-profile changes. The build-profile editor files
   `editor/settings/editor_build_profile.{h,cpp}` moved to
   [`../0008-webrtc-native/README.md`](../0008-webrtc-native/README.md), which adds the **WebRTC**
   compilation-profile entry; this layer no longer lists them.
@@ -1646,39 +1644,37 @@ feature.
   editor's C# build system.
 - Build-source changes: `SConstruct`, `methods.py`, `core/SCsub` (generated key target),
   `modules/glslang/config.py` (SPIR-V/glslang), `platform/{linuxbsd,windows}/SCsub`,
-  `platform/linuxbsd/grit_glibc_compat.c`, `main/main_builders.py`.
+  `platform/linuxbsd/grit_glibc_compat.c`.
 - Platform export cleanups: `platform/linuxbsd/export/{export.cpp,export_plugin_fast.h}`,
   `platform/windows/{SCsub,display_server_windows.cpp,export/*,godot.ico}`,
-  `misc/dist/{html/*,macos/*}` (web shells, macOS icons/plist), `misc/logo/fast_godot_icon.png`,
-  `main/{app_icon.png,splash.png,splash_editor.png}`.
+  `misc/dist/html/*` (web shells).
 - Misc engine fixes: `core/io/logger.cpp`, `core/os/secure_memory.*`,
   `core/object/{object.h,worker_thread_pool.cpp}`, `core/variant/variant*.h`,
   `scene/{3d/physics/soft_body_3d.cpp,gui/color_picker.*,gui/file_dialog.*,main/viewport.*,
   resources/compressed_texture.cpp}`, `platform/windows/display_server_windows.cpp`.
 
-### 8.6 Branding assets (icons, splash, HTML shells)
+### 8.6 Branding assets — deliberately not patched
 
-These files are in this layer's diff (layer 0005), not in `0099`; `0099-misc` only carries the
-version identity and export-plugin cleanups.
+This layer does **not** rebrand the engine. Every upstream branding asset is left at its upstream
+state, so a build of this stack looks like stock Godot:
 
-- `main/app_icon.png` — built-in application icon; `main/main_builders.py::make_app_icon` compiles
-  it into `main/app_icon.gen.h` (`app_icon_png[]`) for the running app/window icon; replaced with
-  the Fast Godot icon.
-- `main/splash.png` — default **game** boot splash (`make_splash` → `boot_splash_png`);
-  `main/splash_editor.png` — **editor** boot splash (`make_splash_editor` →
-  `boot_splash_editor_png`); both replaced with Fast Godot artwork. `main/main_builders.py` also
-  changes both splash background colours to `Color(0.035, 0.047, 0.078)` (dark navy) so the art
-  blends in instead of stock grey/blue.
-- `editor/icons/DefaultProjectIcon.svg` — default icon for projects without a custom one (Project
-  Manager/editor), replaced with Fast Godot artwork; `misc/logo/fast_godot_icon.png` is the logo
-  source asset.
-- macOS bundle — `misc/dist/macos_tools.app/Contents/Resources/GodotLG.icns` and `Resource.icns`
-  replaced with Fast Godot icons, `Assets.car` deleted, and
-  `misc/dist/macos/editor_info_plist.template` + `misc/dist/macos_tools.app/Contents/Info.plist`
-  drop `CFBundleIconName` so the bundle uses `CFBundleIconFile` = `GodotLG.icns` rather than an
-  asset catalogue.
+- `main/app_icon.png`, `main/splash.png`, `main/splash_editor.png`,
+  `editor/icons/DefaultProjectIcon.svg`, `main/main_builders.py` (splash colours) — upstream,
+  unchanged.
+- `misc/dist/macos/*` (`GodotLG.icns`, `Resource.icns`, `Assets.car`, plist templates) — upstream,
+  unchanged.
+- `misc/logo/*` — upstream, unchanged; **no derivative logo is added**.
+
+The only identity change in the stack is the version string (`[<stack commit>]`, layer `0099`),
+which reports the patch revision and keeps the build marked `custom_build`; it does not change the
+engine's brand.
+
+Rationale: a derivative of the Godot logo, or a Godot-derived product name, would breach the Godot
+Foundation's trademark policy for a commercial fork. Stock artwork, a descriptive distribution
+name and the non-affiliation notice keep the stack inside the policy's descriptive-use allowance.
+
 - `misc/dist/html/full-size.html` / `webgpu-full-size.html` — WebGPU availability detection and an
-  "Initializing WebGPU…" status in the export shells (same `misc/dist` cleanup).
+  "Initializing WebGPU…" status in the export shells (functional, not branding).
 
 ### 8.5 Interaction with the web loader
 
@@ -1724,7 +1720,7 @@ cd /tmp/godot48-clean && STAGE_EDITOR=0 ./tools/build-editor.sh
 
 Editor build flags recorded by the stack (keep them; a different flag set changes the build
 signature and forces a full rebuild): `scons platform=macos target=editor -j10 production=yes
-lto=none vulkan=yes vulkan_sdk_path=$HOME/fast_godot_toolchain/moltenvk
+lto=none vulkan=yes vulkan_sdk_path=$HOME/patch_stack_toolchain/moltenvk
 ccflags=-fmodules-cache-path=$PWD/out/clangmods`.
 
 Invariants and rules:
@@ -1744,8 +1740,8 @@ Invariants and rules:
   synchronous readback/descriptor arrays); any new path needs a native equivalent and a WebGPU
   fallback selected by a trait.
 - Build/export discipline (from the old repo README, still valid): heavy builds serialise on the
-  shared build lock (`/tmp/fast-godot-build.lock` with the flock shim at `/tmp/fg-verify/bin/flock`
-  if available), Grit web builds compile from `~/fast_godot_toolchain/engine/source` (re-sync it
+  shared build lock (`/tmp/godot-performance-patches-build.lock` with the flock shim at `/tmp/fg-verify/bin/flock`
+  if available), Grit web builds compile from `~/patch_stack_toolchain/engine/source` (re-sync it
   when the engine changes, delete the profile tree), and never run two exports concurrently.
 
 ## 10. Verification

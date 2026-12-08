@@ -258,7 +258,7 @@ the place to look for any build change:
   `wgsl_precompile.build_wgsl_precompiled` in `drivers/webgpu/wgsl_precompile.py`. That function
   first builds the **native host tool** `bin/tint_convert_cli` via
   `drivers/webgpu/tint_cli/build.sh` (which compiles the same Tint + SPIRV-Tools snapshot with the
-  host compiler, cached under `~/.cache/fast-godot/tint-cli` keyed by source hashes; knobs
+  host compiler, cached under `~/.cache/godot-performance-patches/tint-cli` keyed by source hashes; knobs
   `GRIT_TINT_CLI_CACHE`, `GRIT_TINT_CLI_JOBS`, `GRIT_TINT_CLI_OPT`), then compiles the ubershader
   GLSL corpus with `glslangValidator` (`GLSLANG` env var or PATH — Godot's `modules/glslang` is not
   used for this), converts each variant through the CLI, hashes the SPIR-V with MurmurHash3
@@ -373,7 +373,7 @@ find /tmp/verify-clean/thirdparty/tint /tmp/verify-clean/thirdparty/spirv-tools 
 
 # 2. Editor: no Tint / SPIRV-Tools linked after the 2026-12-05 removal.
 scons platform=macos target=editor -j10 production=yes lto=none vulkan=yes \
-  vulkan_sdk_path=$HOME/fast_godot_toolchain/moltenvk \
+  vulkan_sdk_path=$HOME/patch_stack_toolchain/moltenvk \
   ccflags=-fmodules-cache-path=$PWD/out/clangmods
 nm bin/godot.macos.editor.arm64 | grep -cE '_ZN4tint|_ZN8spvtools'      # -> 0
 

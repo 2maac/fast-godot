@@ -133,7 +133,7 @@ in `WebRTCPeerConnection::set_default_extension()`: class names `WebRTCLibPeerCo
 `WebRTCLibDataChannel`, `WebRTCPeerConnectionGDNative` and any `WebRTCLib*` prefix print
 
 > The WebRTC GDExtension (webrtc-native) is no longer supported: native WebRTC is built into
-> Fast Godot. Remove the `webrtc_native` addon from the project. HTML5 exports use the
+> Godot Engine. Remove the `webrtc_native` addon from the project. HTML5 exports use the
 > browser's built-in WebRTC implementation instead.
 
 and the assignment is aborted, so the built-in implementation stays active. In addition the

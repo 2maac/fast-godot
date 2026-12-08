@@ -6603,7 +6603,7 @@ index 00000000000..ddf6926d06b
 +	}
 +	const String engine_root = _resolve_engine_root();
 +	if (engine_root.is_empty()) {
-+		ERR_PRINT(vformat("Grit: could not find the Fast_Godot source tree for \"%s\". Install the build tools from the export window (the toolchain carries the engine source), or run an editor built from a checkout, then export again.", OS::get_singleton()->get_executable_path()));
++		ERR_PRINT(vformat("Grit: could not find the Godot Engine source tree for \"%s\". Install the build tools from the export window (the toolchain carries the engine source), or run an editor built from a checkout, then export again.", OS::get_singleton()->get_executable_path()));
 +		return ERR_UNCONFIGURED;
 +	}
 +	const String script = engine_root.path_join("tools/grit_build.py");
@@ -6684,21 +6684,21 @@ index 00000000000..ddf6926d06b
 +		pack_key_file->store_string(pack_key_hex);
 +		pack_key_file->close();
 +	}
-+	// Fast Godot: the template reports the same [FG-<stack hash>] identity as the
++	// Unofficial build: the template reports the same [stack-<stack hash>] identity as the
 +	// editor that built it. OS::execute does not inherit the editor's environment,
 +	// so the hash travels as a file next to the generated sources (grit_build.py
-+	// reads it and exports FG_VERSION_HASH for the template build).
++	// reads it and exports PATCH_STACK_HASH for the template build).
 +	{
-+		const String fg_hash_path = p_generated_dir.path_join("fg_version.txt");
-+		if (String(GODOT_VERSION_FG_HASH).is_empty()) {
++		const String stack_hash_path = p_generated_dir.path_join("stack_version.txt");
++		if (String(GODOT_VERSION_STACK_HASH).is_empty()) {
 +			// A build without the patch repo (e.g. a toolchain bootstrap) has no stack
-+			// hash; the template then falls back to its manual [FG Patch NN] revision.
-+			DirAccess::remove_absolute(fg_hash_path);
++			// hash; the template then falls back to its manual [stack Patch NN] revision.
++			DirAccess::remove_absolute(stack_hash_path);
 +		} else {
-+			Ref<FileAccess> fg_hash_file = FileAccess::open(fg_hash_path, FileAccess::WRITE);
-+			if (fg_hash_file.is_valid()) {
-+				fg_hash_file->store_string(String(GODOT_VERSION_FG_HASH));
-+				fg_hash_file->close();
++			Ref<FileAccess> stack_hash_file = FileAccess::open(stack_hash_path, FileAccess::WRITE);
++			if (stack_hash_file.is_valid()) {
++				stack_hash_file->store_string(String(GODOT_VERSION_STACK_HASH));
++				stack_hash_file->close();
 +			}
 +		}
 +	}
@@ -7135,7 +7135,7 @@ index 00000000000..ddf6926d06b
 +		const String project_root = _absolute_dir(ProjectSettings::get_singleton()->globalize_path("res://"));
 +		const String engine_root = _absolute_dir(_resolve_engine_root());
 +		if (!engine_root.is_empty() && _is_inside(engine_root, project_root)) {
-+			ERR_PRINT(vformat("Grit: the Fast_Godot source tree is inside the project (\"%s\"). Move the checkout (or the toolchain) out of the project folder; otherwise its scripts are scanned, compiled and packed as game content.", engine_root));
++			ERR_PRINT(vformat("Grit: the Godot Engine source tree is inside the project (\"%s\"). Move the checkout (or the toolchain) out of the project folder; otherwise its scripts are scanned, compiled and packed as game content.", engine_root));
 +			return ERR_INVALID_DATA;
 +		}
 +		const String toolchain_root = _absolute_dir(GritProvisioner::configured_toolchain());
@@ -7152,7 +7152,7 @@ index 00000000000..ddf6926d06b
 +			for (const String &name : project_dir->get_directories()) {
 +				const String candidate = String("res://") + name;
 +				if (FileAccess::exists(candidate.path_join("SConstruct")) && FileAccess::exists(candidate.path_join("tools").path_join("grit_build.py"))) {
-+					ERR_PRINT(vformat("Grit: %s is a Fast_Godot source tree inside the project. Move the checkout (or the toolchain) out of the project folder; every script under res:// is treated as project content.", candidate));
++					ERR_PRINT(vformat("Grit: %s is a Godot Engine source tree inside the project. Move the checkout (or the toolchain) out of the project folder; every script under res:// is treated as project content.", candidate));
 +					return ERR_INVALID_DATA;
 +				}
 +			}
@@ -7811,7 +7811,7 @@ index 00000000000..f5248f35797
 +// (An older Godot line would bootstrap an Emscripten 4.0.11 toolchain, which
 +// the 4.8 engine cannot use - it requires Emscripten 6.0.1+.)
 +static constexpr const char *PATCH_STACK_REF = "4.8-rc1";
-+static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/fast-godot/archive/refs/heads/4.8-rc1.tar.gz";
++static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/godot-performance-patches/archive/refs/heads/4.8-rc1.tar.gz";
 +
 +static String _godot_archive_url(const String &p_commit) {
 +	return vformat("https://github.com/godotengine/godot/archive/%s.tar.gz", p_commit);
@@ -7884,7 +7884,7 @@ index 00000000000..f5248f35797
 +// either way, so a cancelled download never leaves something that looks installed.
 +static bool _download_engine_archive(const String &p_url, const String &p_dest, const String &p_label, String &r_error) {
 +	const int64_t total = _remote_size(p_url);
-+	EditorProgress progress("grit_engine_download", TTR("Downloading the Fast_Godot toolchain"), 100, true);
++	EditorProgress progress("grit_engine_download", TTR("Downloading the Godot Engine toolchain"), 100, true);
 +
 +	List<String> args;
 +	args.push_back("-L");
@@ -8092,7 +8092,7 @@ index 00000000000..f5248f35797
 +	if (home.is_empty()) {
 +		home = OS::get_singleton()->get_data_path();
 +	}
-+	return home.path_join("fast_godot_toolchain");
++	return home.path_join("patch_stack_toolchain");
 +}
 +
 +bool GritProvisioner::download_toolchain(const String &p_dest, String *r_error) {
@@ -8147,8 +8147,8 @@ index 00000000000..f5248f35797
 +		return false;
 +	}
 +
-+	EditorProgress progress("grit_toolchain_download", TTR("Downloading the Fast_Godot toolchain"), 100, true);
-+	String state = TTR("Downloading the Fast_Godot toolchain");
++	EditorProgress progress("grit_toolchain_download", TTR("Downloading the Godot Engine toolchain"), 100, true);
++	String state = TTR("Downloading the Godot Engine toolchain");
 +	int percent = -1;
 +	bool finished = false;
 +	while (true) {
@@ -8265,7 +8265,7 @@ index 00000000000..f5248f35797
 +	// error, and the archive is only fetched while a toolchain is being created.
 +	const String toolchain = configured_toolchain();
 +	if (toolchain.is_empty()) {
-+		error = "no Fast_Godot build tools are installed. Open the export window and press Download Build Tools; the toolchain carries the engine source, so an export never downloads anything.";
++		error = "no Godot Engine build tools are installed. Open the export window and press Download Build Tools; the toolchain carries the engine source, so an export never downloads anything.";
 +		return String();
 +	}
 +	const String in_toolchain = toolchain_engine();
@@ -8357,7 +8357,7 @@ index 00000000000..f5248f35797
 +	}
 +	if (!_engine_present(tree)) {
 +		_remove_tree(scratch);
-+		error = vformat("Godot %s plus the %s patches is not a usable Fast_Godot tree.", commit.left(12), PATCH_STACK_REF);
++		error = vformat("Godot %s plus the %s patches is not a usable Godot Engine tree.", commit.left(12), PATCH_STACK_REF);
 +		return String();
 +	}
 +
@@ -8553,7 +8553,7 @@ index 00000000000..44f8e8bc916
 +	// True when the configured toolchain folder has everything this platform needs.
 +	static bool toolchain_ready();
 +
-+	// ~/fast_godot_toolchain (or %USERPROFILE%\fast_godot_toolchain).
++	// ~/patch_stack_toolchain (or %USERPROFILE%\patch_stack_toolchain).
 +	static String home_toolchain_folder();
 +
 +	// Runs tools/toolchain/download_toolchain.{sh,cmd} from the engine source with a
@@ -8770,7 +8770,7 @@ index 00000000000..8bc6e0c94ff
 +
 +	path_edit = memnew(LineEdit);
 +	path_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-+	path_edit->set_placeholder(TTR("Folder containing the Fast_Godot toolchain"));
++	path_edit->set_placeholder(TTR("Folder containing the Godot Engine toolchain"));
 +	path_edit->connect("text_submitted", callable_mp(this, &GritPathEditor::_text_submitted));
 +	path_edit->connect("text_changed", callable_mp(this, &GritPathEditor::_text_changed));
 +	path_edit->connect("focus_exited", callable_mp(this, &GritPathEditor::_focus_exited));
@@ -9006,7 +9006,7 @@ index 00000000000..abb94a2dee3
 +
 +#include "core/config/project_settings.h"
 +#include "core/version.h"
-+#include "core/fast_godot_version.h"
++#include "core/patch_stack_version.h"
 +#include "core/object/callable_mp.h"
 +#include "core/os/os.h"
 +#include "editor/editor_node.h"
@@ -9056,7 +9056,7 @@ index 00000000000..abb94a2dee3
 +	if (!OS::get_singleton()->get_environment("GRIT_ENGINE_PROBE").is_empty()) {
 +		callable_mp_static(&GritProvisioner::run_engine_probe).call_deferred();
 +	}
-+	print_line(vformat("Grit: Fast export tools active (build %s%s, base %s).", VERSION_FULL_BUILD, fast_godot_version_suffix(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
++	print_line(vformat("Grit: Fast export tools active (build %s%s, base %s).", VERSION_FULL_BUILD, patch_stack_version_suffix(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
 +	for (const Ref<EditorExportPlugin> &plugin : other_plugins) {
 +		editor_export->add_export_plugin(plugin);
 +	}

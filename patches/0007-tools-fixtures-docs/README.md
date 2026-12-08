@@ -2,14 +2,14 @@
 
 | field | value |
 |---|---|
-| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), engine-tree `.gitignore` + `.gitattributes` |
-| Files covered | **252 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
+| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (13), `webgpu/` (198), engine-tree `.gitignore` + `.gitattributes` |
+| Files covered | **251 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
 | Order | **7 of 10** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
 | Upstream base | upstream Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in `../upstream.lock` |
 | Related layers | [`0001-modules-grit`](../0001-modules-grit/README.md) (Grit export plugin: the consumer of `grit_build.py`), [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md), [`0004-webgpu-driver`](../0004-webgpu-driver/README.md), [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md) (PCK-encryption implementation), [root README](../../README.md) |
 
 **Not to be confused with repo tooling or the repo's old `docs/`.** The repo-root
-`tools/apply.sh`/`tools/make-patches.sh` are fast-godot repo tooling (documented in the
+`tools/apply.sh`/`tools/make-patches.sh` are godot-performance-patches repo tooling (documented in the
 [root README](../../README.md)), not part of this layer; this layer adds the **engine tree's**
 `tools/` (`<engine>/tools/grit_build.py`, wrappers, toolchain provisioning). The `docs/` here is a
 CFFI site **inside the engine tree**, unrelated to any repo-level reference documents — every
@@ -19,7 +19,7 @@ part of this repo.)
 ## 1. What this layer adds
 
 1. **One build helper** — `tools/grit_build.py` (1,162 lines): builds the editor and the per-project
-   Fast export templates (native + HTML5) in isolated profile trees, computes the Fast Godot version
+   Fast export templates (native + HTML5) in isolated profile trees, computes the Godot Engine version
    hash, and wires PCK-encryption keys into the SCons build. There are **no shared/stock template
    zips**: every Fast export compiles its own template into `<project>/exports/` (`web_fast.zip`,
    `macos_fast.zip`, …).
@@ -67,7 +67,7 @@ The last form is what an export uses. Exact positional slots (all verified again
 
 | # | argument | values / meaning |
 |---:|---|---|
-| 1 | engine root | the Fast Godot checkout; exports are compiled in a profile copy of it |
+| 1 | engine root | the Godot Engine checkout; exports are compiled in a profile copy of it |
 | 2 | generated dir | `<project>/.godot/grit/<target>`-style dir with the Grit-generated C++ (skipped for `vm`) |
 | 3 | target | `debug` \| `release` |
 | 4 | out template | `<project>/exports/web_fast.zip`, `macos_fast.zip`, `windows_fast_release_x86_64.exe`, … |
@@ -125,7 +125,7 @@ encryption keys** — encrypted exports must go through the editor path.
 5. **Child environment** (the build must not depend on the editor's env): `SCRIPT_AES256_ENCRYPTION_KEY`
    (user key), `GRIT_PACK_KEY` + `GRIT_WB_SEED` (16 random bytes per export, only with both keys),
    `GODOT_VERSION_HASH_OVERRIDE=<engine_id>` (shader-cache agreement with the editor),
-   `FG_VERSION_HASH` (env, else `<generated>/fg_version.txt`), Windows `MINGW_PREFIX`, and for web
+   `PATCH_STACK_HASH` (env, else `<generated>/stack_version.txt`), Windows `MINGW_PREFIX`, and for web
    `EMSDK`/`EM_CONFIG`/`EMSDK_PYTHON` + emsdk/node `PATH`; `GRIT_WRAPPED_KEY` is popped.
 6. **Staging/logs**: `<engine>/bin/grit/<target>/build.log` (the editor tails it; Esc writes
    `cancel_build` and the helper kills the whole SCons process group), `helper_argv.txt`,
@@ -150,42 +150,42 @@ checked before SCons (Linux: gcc/clang and optional libffi; Windows: MinGW, libf
 D3D12 Agility SDK/ANGLE install from `misc/scripts/`; macOS: `xcrun`). Fixed flags are
 `production=yes lto=none`; macOS adds `vulkan=yes vulkan_sdk_path=<toolchain>/moltenvk` when
 available and `ccflags=-fmodules-cache-path=<engine>/out/clangmods` unless the caller passed
-`ccflags=`. `FG_VERSION_HASH` = `fg_version_hash(engine)` goes into the build env (see 2.5); anything
+`ccflags=`. `PATCH_STACK_HASH` = `stack_version_hash(engine)` goes into the build env (see 2.5); anything
 after the recognised options is appended verbatim to SCons (e.g. `tests=yes`).
 
 ### 2.4 Wrapper scripts
 
 | file | what it does |
 |---|---|
-| `tools/build-editor.sh` / `.cmd` | Find the engine (`-Engine`/`--engine`, `GRIT_ENGINE`, `GRIT_SRC`, cwd, toolchain parents, common dirs) and the toolchain (`-Toolchain`/`--toolchain`, `GRIT_TOOLCHAIN`, `FAST_GODOT_TOOLCHAIN`, `$HOME/fast_godot_toolchain`), run `grit_build.py editor --engine … --toolchain …`, and stage the result on macOS unless `STAGE_EDITOR=0`; the `.cmd` is the Windows equivalent (validates the bundle, sets `PATH`/`PYTHONPATH`/`MINGW_PREFIX`, installs D3D12/ANGLE once if needed, `GRIT_JOBS` default 16). Extra args pass through. |
+| `tools/build-editor.sh` / `.cmd` | Find the engine (`-Engine`/`--engine`, `GRIT_ENGINE`, `GRIT_SRC`, cwd, toolchain parents, common dirs) and the toolchain (`-Toolchain`/`--toolchain`, `GRIT_TOOLCHAIN`, `PATCH_STACK_TOOLCHAIN`, `$HOME/patch_stack_toolchain`), run `grit_build.py editor --engine … --toolchain …`, and stage the result on macOS unless `STAGE_EDITOR=0`; the `.cmd` is the Windows equivalent (validates the bundle, sets `PATH`/`PYTHONPATH`/`MINGW_PREFIX`, installs D3D12/ANGLE once if needed, `GRIT_JOBS` default 16). Extra args pass through. |
 | `tools/build.sh` | Upstream-style convenience loop (`PLATFORM` default `macos`, `JOBS` default 10): `target=editor`, `template_debug`, `template_release` with plain `scons`; it does **not** use the toolchain or the stack flags, so it is not the supported editor path — use `build-editor.sh`. |
-| `tools/stage_editor.sh` | Copies `bin/godot.macos.editor.arm64` into `out/editor-staging/Fast_Godot.app` (`STAGE_DIR` overrides), strips Dropbox/Finder xattrs (`xattr -cr`), ad-hoc signs and verifies the bundle, and prints the staged binary's `--version`. Recreates the bundle from `misc/dist/macos_tools.app` if it was moved away. |
+| `tools/stage_editor.sh` | Copies `bin/godot.macos.editor.arm64` into `out/editor-staging/Godot_4.8_unofficial.app` (`STAGE_DIR` overrides), strips Dropbox/Finder xattrs (`xattr -cr`), ad-hoc signs and verifies the bundle, prints the staged binary's `--version`, and writes `DISCLAIMER.txt` into the staging dir so every archive built from it carries the unofficial-build notice. Recreates the bundle from `misc/dist/macos_tools.app` if it was moved away. |
 | `tools/grit_stage_editor.sh` | Harder staging contract: wipes `GRIT_EDITOR_STAGE` (default `<engine>/out/editor-staging`), rebuilds the app bundle around the built binary, ad-hoc signs, then verifies the **copy** (class list ≈1078; warns below 1000 and exits 2) and warns about stray files in the staging dir. `GRIT_EDITOR_APP_NAME` renames the app; the second argument/`GRIT_TEMPLATES_SRC` is accepted but unused (templates are per project). |
 | `tools/export_webgpu_grit.sh` | Exports `test_project/` through the Grit `HTML5 Fast` path into `test_project/build-fast/` (writes `.gdignore` there first). Rejects a project whose `rendering_method.web` is not `forward_plus` or whose `driver.web` is not `webgpu`/unset, since the template only contains the WebGPU Forward+ renderer. `GODOT_EDITOR` overrides the editor; `release` (default) or `debug`. |
 | `tools/smoke_webgpu.js` | Headless-browser smoke test for a served export (`PORT` 8125, `CHROME` Chrome-for-Testing path, `WAIT_MS` 20000, `TIMEOUT_MS` 150000, `SHOT`). Needs `playwright-core` on `NODE_PATH`; waits for `window.__webgpu_test_ready` (set by `test_project/main.gd`), then reads `__webgpu_fps`/`__webgpu_draws`; **pass** = ready, FPS ≥ 50, 0 `GPUValidationError`/`WebGPU uncaptured error`, and no other console/page errors. |
 | `tools/toolchain/*` | Provisioning, below. |
 
-### 2.5 Version identity (`FG_VERSION_HASH`)
+### 2.5 Version identity (`PATCH_STACK_HASH`)
 
-`fg_version_hash(engine)` follows the engine worktree's `git rev-parse --git-common-dir` to the
+`stack_version_hash(engine)` follows the engine worktree's `git rev-parse --git-common-dir` to the
 **patch repo** (the directory that contains `patches/`), takes
 `git log -1 --format=%h -- patches` and appends **`+` when `git status --porcelain -- patches` is
 non-empty** — i.e. the bundle had uncommitted changes at build time. Trees without the patch repo
 (the toolchain's engine copy, branch archives) return `""` and the engine falls back to its manual
-revision. The editor bakes the hash into `GODOT_VERSION_FG_HASH` (version identity is layer 0099), and
-the same hash reaches template builds through `fg_version.txt` next to the generated sources or
-`FG_VERSION_HASH` in the environment, so an exported HTML5 template reports the editor's stack commit.
+revision. The editor bakes the hash into `GODOT_VERSION_STACK_HASH` (version identity is layer 0099), and
+the same hash reaches template builds through `stack_version.txt` next to the generated sources or
+`PATCH_STACK_HASH` in the environment, so an exported HTML5 template reports the editor's stack commit.
 
 ### 2.6 Toolchain provisioning (`tools/toolchain/`)
 
 | file | what it does |
 |---|---|
-| `download_toolchain.sh` | Bare `sh`/`curl`/`tar` downloader of a complete bundle (default `~/fast_godot_toolchain`, ~11 GB): standalone CPython 3.12.16 + `zstandard==0.25.0`, SCons 4.11.1, Linux libffi 3.3 + jammy GCC 11/glibc 2.35 sysroot (`make_linux_gcc.sh`), macOS MoltenVK 1.4.2, Emscripten 6.0.12 via emsdk, and the engine source copied to `<toolchain>/engine/source` (skipping `.git`, `bin`, `out`, `.godot`, SCons state). Every URL is SHA-256 pinned; progress protocol `GRIT_PROGRESS <pct> <label>` / `GRIT_ERROR` / `GRIT_DONE <path>` (the editor reads those lines). Writes `toolchain.json`. |
+| `download_toolchain.sh` | Bare `sh`/`curl`/`tar` downloader of a complete bundle (default `~/patch_stack_toolchain`, ~11 GB): standalone CPython 3.12.16 + `zstandard==0.25.0`, SCons 4.11.1, Linux libffi 3.3 + jammy GCC 11/glibc 2.35 sysroot (`make_linux_gcc.sh`), macOS MoltenVK 1.4.2, Emscripten 6.0.12 via emsdk, and the engine source copied to `<toolchain>/engine/source` (skipping `.git`, `bin`, `out`, `.godot`, SCons state). Every URL is SHA-256 pinned; progress protocol `GRIT_PROGRESS <pct> <label>` / `GRIT_ERROR` / `GRIT_DONE <path>` (the editor reads those lines). Writes `toolchain.json`. |
 | `download_toolchain.cmd` | The same for Windows with `curl.exe`/`tar.exe`/`certutil.exe`: portable Python + `zstandard==0.25.0`, SCons, winlibs MinGW-w64 GCC 16.2.0, libffi 3.8.0 (its `dl*` symbols are renamed to `ffi_dl*` with `nm`/`objcopy` to avoid a clash with SDL dlmalloc), emsdk, engine copy. |
 | `fetch_linux_toolchain.sh` | Fills an existing Linux bundle directory with portable Python + SCons + `toolchain.json` + the engine-source copy (used to build a bundle around a pre-built Linux compiler tree). |
 | `make_linux_gcc.sh` | Builds `gcc/` from pinned Ubuntu jammy packages, fixes absolute symlinks so the sysroot resolves, and writes wrappers (`gcc`, `g++`, `gcc-ar`, `gcc-ranlib`, `wayland-scanner`) that add `--sysroot`/`-B` paths. GCC 11 can do LTO (the Zig wrapper it replaced cannot); 4.8 refuses anything older than GCC 11. |
 | `linux_gcc_packages.txt` | 26 pinned package URLs + SHA-256 (gcc-11/g++-11/cpp-11, libstdc++-11-dev, glibc 2.35 dev/linux-libc-dev, binutils 2.38 with LTO plugin, libmpc/isl/gmp/mpfr/zlib/zstd, wayland-bin). |
-| `make_bundle_zip.py` | Deterministic toolchain zip: sorted entries, fixed 2020-01-01 timestamps, exec bits preserved; prints entry count and size. Manual helper (nothing calls it) for publishing `Fast_Godot_Toolchain_*.zip`. |
+| `make_bundle_zip.py` | Deterministic toolchain zip: sorted entries, fixed 2020-01-01 timestamps, exec bits preserved, and an embedded `DISCLAIMER.txt` at the archive root; prints entry count and size. Manual helper (nothing calls it) for publishing `Patch_Stack_Toolchain_*.zip`. |
 
 ### 2.7 Exact commands
 
@@ -194,9 +194,9 @@ same command with `-j10` and the same flags — keep the flag set, because addin
 `lto=none`, `arch=`, `tests=` changes the build signature and forces a full engine rebuild):
 
 ```sh
-"$HOME/fast_godot_toolchain/python/bin/python3" -m SCons \
+"$HOME/patch_stack_toolchain/python/bin/python3" -m SCons \
   platform=macos target=editor -j10 production=yes lto=none \
-  vulkan=yes vulkan_sdk_path="$HOME/fast_godot_toolchain/moltenvk" \
+  vulkan=yes vulkan_sdk_path="$HOME/patch_stack_toolchain/moltenvk" \
   ccflags=-fmodules-cache-path="$PWD/out/clangmods"
 ```
 
@@ -205,7 +205,7 @@ Simplest form (finds tree and toolchain itself):
 ```sh
 ./tools/build-editor.sh                       # editor + macOS staging
 STAGE_EDITOR=0 ./tools/build-editor.sh        # editor only
-./tools/build-editor.sh -Engine /tmp/godot48-tests -Toolchain "$HOME/fast_godot_toolchain"
+./tools/build-editor.sh -Engine /tmp/godot48-tests -Toolchain "$HOME/patch_stack_toolchain"
 ```
 
 HTML5 Fast template build (the flags `grit_build.py` passes for a web export; `threads=no` unless the
@@ -223,7 +223,7 @@ Export commands (the editor builds/refreshes the template itself, then packs the
 executable `stage_editor.sh` prints):
 
 ```sh
-GRIT_JOBS=6 out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --headless \
+GRIT_JOBS=6 out/editor-staging/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /path/to/project --export-release "HTML5 Fast" /path/to/site/index.html
 
 ./tools/export_webgpu_grit.sh release      # test_project -> test_project/build-fast/index.html
@@ -365,7 +365,7 @@ Dependencies: Node.js 20+, Playwright (`package.json` in each harness dir; `npm 
 && npx playwright install chromium firefox`) for every browser test, `glslangValidator` for
 recompiling fixtures, and `tint_convert_cli` (built from this tree by the `webgpu=yes` build via
 `drivers/webgpu/tint_cli/build.sh` → `bin/tint_convert_cli`; cache `GRIT_TINT_CLI_CACHE` or
-`~/.cache/fast-godot/tint-cli`) for the offline validation suites.
+`~/.cache/godot-performance-patches/tint-cli`) for the offline validation suites.
 
 Measured on the pinned tree, 2026-12-05, with a `/tmp` shim restoring the layout the harnesses expect (preprocessing used an older CLI from the build tree; see §8):
 
@@ -405,7 +405,7 @@ links are rewritten on publish.
 | `docs/callable-function.md` | `CFFICallableFunction`: passing a GDScript `Callable` to C, `set_callable` |
 | `docs/stream-peer.md` | `StreamPeerCFFIPointer`: Godot binary readers/writers over C memory |
 | `docs/examples.md` | worked examples (libc strings, math, structs, array allocation, memory helpers, callbacks, pointers to Godot data), all run on a macOS Fast build |
-| `docs/assets/fast-godot-logo.png`, `docs/webgpu_grit_export.png` | the project logo (1535×1024 RGBA) and a Grit `HTML5 Fast` export screenshot (960×540) — branding/evidence images, not referenced from the pages |
+| `docs/webgpu_grit_export.png` | a Grit `HTML5 Fast` export screenshot (960×540) — evidence image, not referenced from the pages |
 
 Deployment: push and enable GitHub Pages from the engine tree's `docs/`; nothing in the build depends on it.
 
@@ -433,7 +433,7 @@ Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.
 | `tools/grit_build.py` | the one build helper: editor + native/HTML5 per-project templates, profile trees, version hash, encryption-key wiring |
 | `tools/build-editor.sh` / `.cmd` | find tree + toolchain, build the editor, stage on macOS (`.cmd`: fixed Windows SCons flags) |
 | `tools/build.sh` | plain three-target SCons loop (`PLATFORM`, `JOBS`), not the toolchain path |
-| `tools/stage_editor.sh` | copy/sign/verify the editor into `out/editor-staging/Fast_Godot.app` |
+| `tools/stage_editor.sh` | copy/sign/verify the editor into `out/editor-staging/Godot_4.8_unofficial.app` |
 | `tools/grit_stage_editor.sh` | staged-copy build verification (class count) before feature tests |
 | `tools/export_webgpu_grit.sh` | export `test_project` through `HTML5 Fast`, with renderer checks |
 | `tools/smoke_webgpu.js` | headless-Chrome smoke test of a served export (FPS, GPU errors) |
@@ -500,7 +500,7 @@ check out with CRLF line endings.
    - build trees live **outside Dropbox** (`/tmp`); only the staged app goes to `out/editor-staging/`
      (`out/` is gitignored);
    - serialise heavy work on the shared lock (`/tmp/fg-verify/bin/flock` shim on macOS):
-     `( /tmp/fg-verify/bin/flock -w 7200 9; <build-or-export> ) 9>/tmp/fast-godot-build.lock`;
+     `( /tmp/fg-verify/bin/flock -w 7200 9; <build-or-export> ) 9>/tmp/godot-performance-patches-build.lock`;
    - **delete the Grit profile tree** when the engine or Tint changes —
      `out/grit-profiles/<hash>-<platform>-<arch>-<target>` is keyed by profile + engine id + user key,
      not by source (a Tint patch change regenerates `drivers/webgpu/wgsl_precompiled.gen.h` through
@@ -520,7 +520,7 @@ current state; the invariants are what to re-check. Implementation and format be
 
 ```sh
 # encrypted export (preset: Encryption on, 64-hex key, encrypt_directory on)
-~/Applications/Fast_Godot_4.8.app/Contents/MacOS/Godot --headless \
+~/Applications/Godot_4.8_unofficial.app/Contents/MacOS/Godot --headless \
   --path /path/to/project --export-release "HTML5 Fast" /tmp/enc/index.html
 
 python3 - <<'PY'
@@ -546,7 +546,7 @@ Recorded results: native macOS Fast pck `268,581,404 B`, **9 `GDE2GMAC` bodies, 
 `WebGPU 1.0 - Forward+`, `BIG-PART open_us=65 read64k_us=615`, `BIG-FULL open_us=20 read_us=2301435`
 (≈111 MiB/s synchronous), seeked read 35,560 µs, 0 errors. The `threads=yes` parallel-decode work
 (2026-12-05) measured Play→level 3.87 s → 2.94 s warm; current-build numbers are in
-`out/editor-staging/Fast_Godot_4.8_BUILD.txt` (build-machine state, outside `patches/`).
+`out/editor-staging/Godot_4.8_BUILD.txt` (build-machine state, outside `patches/`).
 
 Steps **not** re-run at export level then: the second-export-in-one-session check (covered by the
 `EditorExportPreset` unit test) and the export-level byte-tamper check (covered by the unit suites).
@@ -571,7 +571,7 @@ today: current staged editor, same preset settings, check the four invariants ab
 NODE_PATH=/tmp/node-test/node_modules node tools/smoke_webgpu.js   # RESULT: PASS, fps >= 50
 
 # editor sanity (the staged binary should name the stack commit)
-out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --version
+out/editor-staging/Godot_4.8_unofficial.app/Contents/MacOS/Godot --version
 ```
 
 ## 8. Limits and gotchas
@@ -599,8 +599,8 @@ out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --version
   committed (only `screenshots/.gitignore`), so the first run needs `--update-baselines`.
 - **No `SCONS_CACHE` env** is read by the helper; object caching is `cache_path` from
   `build_env.json`/toolchain. `GRIT_PROFILE_WORKDIR`, `GRIT_WEB_MAX_MEMORY`, `GRIT_JOBS`,
-  `GRIT_ENGINE`, `GRIT_TOOLCHAIN`, `GRIT_TINT_CLI_CACHE`, `FG_VERSION_HASH` are the helper's knobs
-  (plus wrapper-only `GRIT_SRC`, `FAST_GODOT_TOOLCHAIN`, `STAGE_EDITOR`, `STAGE_DIR`,
+  `GRIT_ENGINE`, `GRIT_TOOLCHAIN`, `GRIT_TINT_CLI_CACHE`, `PATCH_STACK_HASH` are the helper's knobs
+  (plus wrapper-only `GRIT_SRC`, `PATCH_STACK_TOOLCHAIN`, `STAGE_EDITOR`, `STAGE_DIR`,
   `GRIT_EDITOR_STAGE`, `GRIT_EDITOR_APP_NAME`, `PLATFORM`/`JOBS` for `build.sh`; `GRIT_TEMPLATES_SRC`
   is accepted but unused because templates are per project). `GRIT_WB_KEYSTREAM`, `GRIT_LTO` and
   `GRIT_OPTIMIZE` are *capability markers* the editor greps for in the helper source, not env vars.
@@ -614,15 +614,15 @@ out/editor-staging/Fast_Godot.app/Contents/MacOS/Godot --version
   dates (2026-03…2026-05 notes, with a 2026-11-29 update); `webgpu/UPSTREAM_README.md` links to
   renamed/absent files; `webgpu/tests/README.md` speaks of Godot 4.6/`dlink_enabled` shared templates
   and 18 scenes (config has 19). None of it affects the build.
-- **Staged app naming / staging contract**: `stage_editor.sh` stages `Fast_Godot.app` (older
-  build-machine docs mention the renamed `Fast_Godot_4.8.app` — use what the script prints).
+- **Staged app naming / staging contract**: `stage_editor.sh` stages `Godot_4.8_unofficial.app` (older
+  build-machine docs mention the renamed `Godot_4.8_unofficial.app` — use what the script prints).
   `grit_stage_editor.sh` documents a `run.sh`/`home/`/`VERIFIED` staging layout it does not create;
   it stages the app, ad-hoc signs it, and verifies the class count (~1078).
 
 ## 9. Related layers
 
 - [`0001-modules-grit`](../0001-modules-grit/README.md) — the Grit module and export plugin; its
-  `_build_template`/`_generate_and_build` write `build_env.json`, the key files and `fg_version.txt` and
+  `_build_template`/`_generate_and_build` write `build_env.json`, the key files and `stack_version.txt` and
   spawn `tools/grit_build.py`; it also owns `GRIT_DISABLE` handling.
 - [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md) — the `HTML5 Fast` platform
   that consumes `web_fast.zip` and resolves the per-project template.
