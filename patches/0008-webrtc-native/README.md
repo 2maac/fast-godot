@@ -178,6 +178,15 @@ module reports a detected `*.gdextension` addon at startup (best-effort scan of
   with **exceptions enabled** for those TUs (Godot builds `-fno-exceptions`); warnings are
   disabled for the vendored trees; TLS objects get the engine Mbed TLS config defines.
 - Platform link needs: Windows `ws2_32 iphlpapi bcrypt`, Linux `pthread`; macOS none extra.
+- **Module link dependency (GNU ld, 2026-12-08):** `config.py` declares
+  `env.module_add_dependencies("webrtc_native", ["mbedtls"])`. GNU ld resolves archives in
+  command-line order and does not rescan, so without the dependency `libmodule_mbedtls` is linked
+  before `libmodule_webrtc_native` and `rtc::mbedtls::check()`'s `mbedtls_strerror` stays
+  undefined; macOS ld64 rescans archives, which is why the macOS build linked without it.
+- **MinGW portability (2026-12-08):** the usrsctp sources need `min`/`max` macros on Windows
+  (Godot defines `NOMINMAX` globally and usrsctp's `user_environment.h` only defines its own
+  fallbacks for non-Windows compilers), and the libdatachannel TUs need `JUICE_STATIC` so
+  `<juice.h>` declares static functions instead of `dllimport` ones (`__imp_juice_*` link errors).
 - Fast native templates are built per project, so WebRTC code is part of each native export's
   template; the option/profile flag participates in the build command and must be part of the
   Grit profile-tree identity (see §9).
@@ -188,7 +197,7 @@ module reports a detected `*.gdextension` addon at startup (best-effort scan of
 |---|---|---|
 | macOS Fast (arm64 / universal) | yes | this module |
 | Linux Fast (x86_64 / arm64) | yes | this module |
-| Windows Fast (x86_64 / arm64) | yes | this module |
+| Windows Fast (x86_64 / arm64) | yes | this module (built and exported on Windows 11 / MinGW-w64, 2026-12-08) |
 | HTML5 Fast (web) | **no** | browser `RTCPeerConnection` via `modules/webrtc`'s JS implementation |
 | Android/iOS/visionOS | not wired | GDExtension or platform support only (out of scope, as before) |
 
@@ -298,6 +307,22 @@ module reports a detected `*.gdextension` addon at startup (best-effort scan of
   call `set_local_description()` from the `session_description_created` handler (the native
   adapter sets it internally); the verification script was made portable accordingly and passes
   on both natively and on web.
+
+### 8.2 Cross-platform validation (2026-12-08, Windows 11 + WSL2)
+
+The module was built for the first time on Windows (MinGW-w64 GCC 16.2.0) and on Linux
+(bundled jammy GCC 11 / glibc 2.35 from the toolchain) from the same tree:
+
+- Windows editor: `godot.windows.editor.x86_64.exe` (159,720,960 B, MinGW-w64 GCC 16.2.0) builds,
+  boots headless, registers `WebRTCPeerConnectionNative`, and exports a runnable `Windows Fast`
+  game (`Game.exe` 88,565,216 B + 7,476 B pack, prints `1000`).
+- Linux editor: `godot.linuxbsd.editor.x86_64` (147,749,192 B, bundled jammy GCC 11.2/glibc 2.35)
+  builds and boots headless; the `tests=yes` build passes the engine suites (13/13 cases,
+  492/492 assertions) and exports a runnable `Linux Fast` game (`Game.x86_64` 75,900,048 B +
+  7,476 B pack, prints `1000`).
+- The three build fixes above were required; they are the Linux/MinGW half of the layer (the
+  macOS build never compiled the Windows-only code paths). The GNU-ld link-order defect also hit
+  Windows, so the `config.py` dependency is not Linux-specific.
 
 ## 9. Limits and gotchas
 
