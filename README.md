@@ -5,8 +5,8 @@ An independent, ordered patch stack for [Godot Engine](https://godotengine.org) 
 in full; every binary can be rebuilt from them with the instructions below.
 
 > **Unofficial — not affiliated with or endorsed by the Godot Foundation.** "Godot" and
-> "Godot Engine" are trademarks of the Godot Foundation. This stack modifies no Godot branding
-> assets: builds use stock Godot artwork and identify themselves as `custom_build`.
+> "Godot Engine" are trademarks of the Godot Foundation. Builds identify themselves as
+> `custom_build`.
 
 ## Features
 
@@ -57,8 +57,7 @@ These conventions keep a distributed build clearly unofficial:
 - **Name**: "Performance builds for Godot 4.x — unofficial". Never present the build as "Godot",
   "Godot Engine", an official release, or "the fast version of Godot".
 - **Artifacts**: `*-unofficial.zip` filenames, e.g. `godot-4.8-perf-patches-<stack>-macos-unofficial.zip`.
-- **Identity**: keep the `custom_build [<stack>]` version string; do not rebrand the engine, its
-  icons or its splash — stock Godot artwork, no derivative logo.
+- **Identity**: keep the `custom_build [<stack>]` version string; do not rebrand the engine.
 - **Disclaimer**: [`DISCLAIMER.txt`](DISCLAIMER.txt) is written into the root of every archive the
   build tooling produces — `stage_editor.sh` stages it next to the app bundle, and
   `make_bundle_zip.py` embeds it in bundle zips. Put the same statement on the download page.

@@ -15,15 +15,6 @@ index 18538d363fb..0375aa12172 100644
  opts.Add(BoolVariable("angle", "Enable the ANGLE rendering driver for OpenGL ES 3.0 on supported platforms", True))
  opts.Add(BoolVariable("sdl", "Enable the SDL3 input driver", True))
  opts.Add(
-@@ -295,7 +298,7 @@ opts.Add("build_profile", "Path to a file containing a feature build profile", "
- opts.Add("custom_modules", "A list of comma-separated directory paths containing custom modules to build.", "")
- opts.Add(BoolVariable("custom_modules_recursive", "Detect custom modules recursively for each specified path.", True))
- opts.Add(BoolVariable("modules_enabled_by_default", "If no, disable all modules except ones explicitly enabled", True))
--opts.Add(BoolVariable("no_editor_splash", "Don't use the custom splash screen for the editor", True))
-+opts.Add(BoolVariable("no_editor_splash", "Don't use the custom splash screen for the editor", False))
- opts.Add(
-     "system_certs_path",
-     "Use this path as TLS certificates default for editor and Linux/BSD export templates (for package maintainers)",
 @@ -535,6 +538,13 @@ for tool in custom_tools:
  env.Prepend(CPPPATH=["#"])
  
@@ -4581,15 +4572,6 @@ index a1352e6d670..c426995a21d 100644
  
  	if (rendering_driver.is_empty()) {
  		if (rendering_method == "dummy") {
-@@ -4020,7 +4104,7 @@ void Main::setup_boot_logo() {
- #ifndef NO_DEFAULT_BOOT_LOGO
- 			MAIN_PRINT("Main: Create bootsplash");
- #if defined(TOOLS_ENABLED) && !defined(NO_EDITOR_SPLASH)
--			Ref<Image> splash = (editor || project_manager) ? memnew(Image(boot_splash_editor_png)) : memnew(Image(boot_splash_png));
-+			Ref<Image> splash = (editor || project_manager) ? memnew(Image(boot_splash_editor_png, sizeof(boot_splash_editor_png))) : memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
- #else
- 			Ref<Image> splash = memnew(Image(boot_splash_png, sizeof(boot_splash_png)));
- #endif
 @@ -4969,6 +5053,24 @@ bool Main::iteration() {
  	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
  	iterating++;

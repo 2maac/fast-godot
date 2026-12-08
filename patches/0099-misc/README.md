@@ -7,7 +7,6 @@
 | Order | **10 of 10**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0010`–`0098` without renumbering; keep this layer last and never renumber it |
 | Upstream base | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
 | Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `stack_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `stack_version_hash()`, build tooling |
-| Scope note | **Icons/splash are not in this layer.** Every icon, splash, logo, HTML-shell and macOS-bundle asset lives in `0005-engine-renderer-patches.layer` and is documented there (§8.6); §3 here is only a pointer |
 
 ## 1. Purpose
 
@@ -16,8 +15,8 @@ This is the stack's catch-all "long tail" layer: changes that do not belong to a
 ordered subsystem layers readable and carries the one change that is cross-cutting by nature — the
 `[<stack commit>]` version identity that makes every editor and per-project export template say
 which Godot Engine revision it is. It holds the identity headers and editor display sites (§2), the
-native export cleanups (§4), one engine-side GDScript patch with its test and one macOS display-server
-fix (§5), and the remaining
+native export cleanups (§3), one engine-side GDScript patch with its test and one macOS display-server
+fix (§4), and the remaining
 engine-root files (`GODOT_README.md`, `NOTICE.md`, `.metadata_never_index`, `modules/ALLOWED`, a
 class-reference note, stale Android generated assets). It must not contain repository documentation
 or demo content, build artifacts, or generated files.
@@ -59,7 +58,7 @@ repo's checkout**, not the applied engine tree — staged/untracked changes unde
 it, the applied stack in an engine worktree does not. Build trees are git worktrees of this repo at
 the pinned upstream commit, so `--git-common-dir` resolves to this repo's `.git` and `patches/` is
 found; a standalone Godot clone with the stack applied has no commit touching `patches/` and yields
-`""` (see §9). `%h` length is git's auto-abbreviation (11 characters here); never hardcode it.
+`""` (see §8). `%h` length is git's auto-abbreviation (11 characters here); never hardcode it.
 
 ### 2.4 How the hash is baked into builds
 
@@ -99,13 +98,7 @@ tag/suffix is omitted entirely (`4.8.rc.custom_build`, `Godot Engine v4.8.rc.cus
 clone — point at it, never copy its hashes into docs. A build is trustworthy when `--version` reports
 the same stack commit as the record and the banner's `base <hash>` matches `patches/upstream.lock`.
 
-## 3. Icons and splash (owned by layer `0005`)
-
-No icon, splash, logo, HTML-shell or macOS-bundle asset is in this layer's diff; they are all in
-`../0005-engine-renderer-patches/README.md` §8.6 (branding assets). Do not add them here — this
-layer stays about identity, export-plugin cleanup and engine-root bookkeeping.
-
-## 4. Native export-plugin cleanups
+## 3. Native export-plugin cleanups
 
 The native (LinuxBSD/Windows/macOS) halves of "Fast presets never take a custom template and never
 export debug symbols". The shared base-class half is in `0005` (`editor_export_platform.h`,
@@ -160,7 +153,7 @@ other configuration errors still block and the missing-template error/path lines
 `editor_export_platform_apple_embedded.cpp`); the HTML5 debug-symbol removal is in `0005`.
 Codesigning, notarization, icon export, ANGLE/D3D12 options etc. are untouched here.
 
-## 5. GDScript hook patch and the remaining files
+## 4. GDScript hook patch and the remaining files
 
 ### 5.1 Engine-side native-call hooks (`modules/gdscript/*`)
 
@@ -240,7 +233,7 @@ still drive the dock. Windows keeps its per-window taskbar support because that 
 it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, both print
 `SUBWINDOW_PROGRESS_ATTEMPTED`; the official 4.8-rc1 binary keeps printing the upstream error.
 
-## 6. File map — all 35 paths
+## 5. File map — all 35 paths
 
 | group | path | one-liner |
 |---|---|---|
@@ -280,7 +273,7 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
 | misc | `doc/classes/SoftBody3D.xml` | one Jolt note on `total_mass` (doc-only) |
 | misc | `modules/ALLOWED` | new; hand-maintained module allow-list (no in-tree consumer) |
 
-## 7. How to modify and regenerate
+## 6. How to modify and regenerate
 
 1. **Edit the applied engine tree** (e.g. `/tmp/godot48-rc1`), never the generated `.patch`. Adding or
    removing a file requires updating [`0099-misc.layer`](0099-misc.layer) — layer lists are
@@ -301,7 +294,7 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
 6. **Keep this layer last.** New real layers go in as `0010`–`0098` with their own
    `.layer`/`.patch`/`README.md`; never renumber `0099` (name order is the apply/regenerate order).
 
-## 8. Verification
+## 7. Verification
 
 ```sh
 # version identity and banner of a built editor (path is an example; use your build)
@@ -324,7 +317,7 @@ unzip -p <project>/exports/web_fast.zip godot.wasm > /tmp/fast.wasm
 grep -a -c '<stack commit>' /tmp/fast.wasm                 # 1
 strings -a /tmp/fast.wasm | grep 'Godot Engine v4.8.rc.custom_build'
 
-# macOS sub-window taskbar progress (the §5.5 regression): a project with
+# macOS sub-window taskbar progress (the §4.5 regression): a project with
 # display/window/subwindows/embed_subwindows=false whose script calls
 # Window.set_taskbar_progress_value() on a child window must print no
 # "display_server_macos.mm:… p_window != MAIN_WINDOW_ID" error. The official
@@ -334,7 +327,7 @@ strings -a /tmp/fast.wasm | grep 'Godot Engine v4.8.rc.custom_build'
 These commands need only a built binary. Machine-local paths such as `/tmp/fg-verify/…` and
 `~/Applications/…` are environment-specific; `out/` and `bin/` are gitignored.
 
-## 9. Limits and gotchas
+## 8. Limits and gotchas
 
 - **Build record is state, not source.** `out/editor-staging/Godot_4.8_BUILD.txt` is gitignored
   and exists only on the build machine; never copy its current hashes into docs.
@@ -347,7 +340,7 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
   Comments only: the real tag is the bare `[<stack commit>]`, and the only fallback is plain upstream.
 - **Generated file.** `core/version_hash.gen.cpp` is build output (gitignored); never edit/commit it.
   The banner's `<date>` is the upstream **commit** date, not the build date.
-- **macOS taskbar progress is main-window only.** Sub-window requests are no-ops after the §5.5 fix;
+- **macOS taskbar progress is main-window only.** Sub-window requests are no-ops after the §4.5 fix;
   the dock progress stays app-global. Other platforms keep their per-window behaviour.
 - **Features straddle layers.** The debug-symbol/custom-template cleanup is split between this layer
   and `0005`; the version identity is split between this layer (constant + editor display), `0005`
@@ -356,13 +349,12 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
 - **Inert files.** `modules/ALLOWED` has no build reader; the engine-tree hook patch is applied by
   nothing.
 
-## 10. Related layers
+## 9. Related layers
 
-- [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the hooks in §5.1
+- [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the hooks in §4.1
   (`set_native_call`/`set_native_constants`) and writes `stack_version.txt` for template builds.
 - [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — banner,
-  `--version`, system info, the hash bake, the shared export-platform changes, and the icon/splash
-  files mentioned in §3.
+  `--version`, system info, the hash bake and the shared export-platform changes.
 - [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `grit_build.py`
   (`stack_version_hash()`), build/stage wrappers and the toolchain the rebuild uses; [`../../README.md`](../../README.md)
   holds the repo-level apply/build/verification recipes.

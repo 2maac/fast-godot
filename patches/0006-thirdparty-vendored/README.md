@@ -457,5 +457,5 @@ for p in thirdparty/tint/patches/*.patch; do git apply -R --check "$p" || echo "
 - [`0007-tools-fixtures-docs`](../0007-tools-fixtures-docs/README.md) — `webgpu/tests/shader_corpus/`
   SPIR-V fixtures + harness (used in verification), `webgpu/tests/wgsl_cache/` precompile tests, and
   `webgpu/notes/*` (the migration/upgrade notes this layer references).
-- `0099-misc` — tree hygiene (icons/splash/version identity); no interaction with the vendored
+- `0099-misc` — tree hygiene (version identity); no interaction with the vendored
   sources, but keep its files out of this layer's path list.

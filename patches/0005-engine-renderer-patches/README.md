@@ -43,7 +43,7 @@ build-source changes. It is the layer to read first when modifying engine code.
 | FSR / TAA / shadows / textures | `renderer_rd/effects/{fsr,fsr2,taa,copy_effects}.*`, `storage_rd/{light,material,mesh,texture}_storage.*`, `cluster_builder_rd.*`, `shaders/cluster_render.glsl`, `compressed_texture.cpp`, `shaders/effects/*` | §8.1 |
 | White-box PCK encryption V2 | `core/io/file_access_encrypted.{cpp,h}`, `core/io/file_access_pack.{cpp,h}`, `core/crypto/ghash.{cpp,h}`, `core/os/secure_memory.{cpp,h}`, `core/core_builders.py`, `core/SCsub`, `core/object/script_language.h`, `editor/export/editor_export_preset.cpp`, `editor/export/project_export.cpp` | §7 |
 | WebGPU settings / frame profile / warm-up hooks | `main/main.cpp`, `core/debugger/frame_profile.h`, `servers/rendering/rendering_server_default.{cpp,h}`, `core/config/project_settings.*` | `../0004-webgpu-driver/README.md` §5 |
-| Engine/platform/editor fixes | project settings, logger, secure memory, worker pool, Object/Variant, editor node/dialogs/inspector/project manager, main builders/icons/splash, html shells, mono GodotTools build output, Linux/Windows platform exports | §8 |
+| Engine/platform/editor fixes | project settings, logger, secure memory, worker pool, Object/Variant, editor node/dialogs/inspector/project manager, html shells, mono GodotTools build output, Linux/Windows platform exports | §8 |
 | Build-source changes | `SConstruct`, `methods.py`, `modules/glslang/config.py`, `core/SCsub`, `platform/{linuxbsd,windows}/SCsub`, `platform/*/grit_glibc_compat.c`, shader-container sources | §8 |
 
 ---
@@ -1652,29 +1652,6 @@ feature.
   `core/object/{object.h,worker_thread_pool.cpp}`, `core/variant/variant*.h`,
   `scene/{3d/physics/soft_body_3d.cpp,gui/color_picker.*,gui/file_dialog.*,main/viewport.*,
   resources/compressed_texture.cpp}`, `platform/windows/display_server_windows.cpp`.
-
-### 8.6 Branding assets — deliberately not patched
-
-This layer does **not** rebrand the engine. Every upstream branding asset is left at its upstream
-state, so a build of this stack looks like stock Godot:
-
-- `main/app_icon.png`, `main/splash.png`, `main/splash_editor.png`,
-  `editor/icons/DefaultProjectIcon.svg`, `main/main_builders.py` (splash colours) — upstream,
-  unchanged.
-- `misc/dist/macos/*` (`GodotLG.icns`, `Resource.icns`, `Assets.car`, plist templates) — upstream,
-  unchanged.
-- `misc/logo/*` — upstream, unchanged; **no derivative logo is added**.
-
-The only identity change in the stack is the version string (`[<stack commit>]`, layer `0099`),
-which reports the patch revision and keeps the build marked `custom_build`; it does not change the
-engine's brand.
-
-Rationale: a derivative of the Godot logo, or a Godot-derived product name, would breach the Godot
-Foundation's trademark policy for a commercial fork. Stock artwork, a descriptive distribution
-name and the non-affiliation notice keep the stack inside the policy's descriptive-use allowance.
-
-- `misc/dist/html/full-size.html` / `webgpu-full-size.html` — WebGPU availability detection and an
-  "Initializing WebGPU…" status in the export shells (functional, not branding).
 
 ### 8.5 Interaction with the web loader
 
