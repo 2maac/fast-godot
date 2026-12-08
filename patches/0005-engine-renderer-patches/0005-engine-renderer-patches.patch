@@ -13451,7 +13451,7 @@ index bd1eb7ad824..0ae131aeba3 100644
  			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
  			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
-index 623c24fef56..36a9ad0e72c 100644
+index 623c24fef56..e9fcdc3e71e 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
 @@ -36,19 +36,20 @@
@@ -13477,7 +13477,29 @@ index 623c24fef56..36a9ad0e72c 100644
  	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
  
  	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
-@@ -371,15 +372,57 @@ RendererCompositorRD::RendererCompositorRD() {
+@@ -114,6 +115,13 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
+ 		blit.push_constant.reference_multiplier = reference_multiplier;
+ 		blit.push_constant.output_max_value = output_max_value;
+ 
++#ifdef WEB_ENABLED
++		// WebGPU canvas: Chrome may ignore CompositeAlphaMode_Opaque, and compositing
++		// with alpha<1 produces a transparent canvas. Native surfaces stay untouched.
++		blit.push_constant.pad[0] = 1;
++#else
++		blit.push_constant.pad[0] = 0;
++#endif
+ 		RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+ 		RD::get_singleton()->draw_list_draw(draw_list, true);
+ 	}
+@@ -300,6 +308,7 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
+ 	blit.push_constant.reference_multiplier = reference_multiplier;
+ 	blit.push_constant.output_max_value = output_max_value;
+ 
++	blit.push_constant.pad[0] = 0; // boot splash keeps its alpha over the clear colour
+ 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+ 	RD::get_singleton()->draw_list_draw(draw_list, true);
+ 
+@@ -371,15 +380,57 @@ RendererCompositorRD::RendererCompositorRD() {
  	canvas = memnew(RendererCanvasRenderRD());
  	texture_storage->_tex_blit_shader_initialize();
  
@@ -13754,17 +13776,20 @@ index 2393321008c..33116e685e3 100644
  	static PackedByteArray save_shader_cache_bytes(const LocalVector<int> &p_variants, const Vector<Vector<uint8_t>> &p_variant_data);
  
 diff --git a/servers/rendering/renderer_rd/shaders/blit.glsl b/servers/rendering/renderer_rd/shaders/blit.glsl
-index 78b22eef560..a688ebc79a9 100644
+index 78b22eef560..00d02780022 100644
 --- a/servers/rendering/renderer_rd/shaders/blit.glsl
 +++ b/servers/rendering/renderer_rd/shaders/blit.glsl
-@@ -188,4 +188,8 @@ void main() {
+@@ -188,4 +188,11 @@ void main() {
  			}
  		}
  	}
 +
-+	// WebGPU: force opaque alpha — Chrome may ignore CompositeAlphaMode_Opaque
-+	// and compositing with alpha<1 produces transparent canvas output.
-+	color.a = 1.0;
++	// WebGPU: force opaque alpha on the final screen composite only. Chrome may
++	// ignore CompositeAlphaMode_Opaque, and compositing with alpha<1 produces a
++	// transparent canvas; the boot splash and other blits must keep their alpha.
++	if (data.pad1 != 0) {
++		color.a = 1.0;
++	}
  }
 diff --git a/servers/rendering/renderer_rd/shaders/canvas.glsl b/servers/rendering/renderer_rd/shaders/canvas.glsl
 index 20453071f8a..66f9a3f8d1c 100644
