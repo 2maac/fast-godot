@@ -353283,10 +353283,10 @@ index 00000000000..ea316d5595d
 +}  // namespace tint
 diff --git a/thirdparty/tint/src/tint/utils/file/tmpfile_windows.cc b/thirdparty/tint/src/tint/utils/file/tmpfile_windows.cc
 new file mode 100644
-index 00000000000..4d08bd56e03
+index 00000000000..51eb559f0be
 --- /dev/null
 +++ b/thirdparty/tint/src/tint/utils/file/tmpfile_windows.cc
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,91 @@
 +// Copyright 2021 The Dawn & Tint Authors
 +//
 +// Redistribution and use in source and binary forms, with or without
@@ -353323,7 +353323,9 @@ index 00000000000..4d08bd56e03
 +
 +#include <fcntl.h>
 +#include <io.h>
++#include <share.h>
 +#include <stdio.h>
++#include <sys/stat.h>
 +
 +#include <cstdio>
 +

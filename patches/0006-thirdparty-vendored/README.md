@@ -266,6 +266,10 @@ the place to look for any build change:
   (`*.gen.*` is gitignored) and is regenerated whenever the three dependency inputs change —
   including `thirdparty/tint/patches/*.patch`, so a Tint change can never silently reuse an older
   writer's output. Runtime first checks this table, then falls back to the linked Tint.
+- **MinGW portability (2026-12-08):** `thirdparty/tint/src/tint/utils/file/tmpfile_windows.cc`
+  uses `_SH_DENYNO`, `_S_IREAD` and `_S_IWRITE` but only included `<fcntl.h>`/`<io.h>`/`<stdio.h>`;
+  MSVC gets those CRT names through transitive includes, MinGW does not. The file now includes
+  `<share.h>` and `<sys/stat.h>`, which is what the Windows MinGW editor/template builds need.
 - **Unused vendored sources (compiled by nobody):** `src/tint/lang/core/ir/binary/{decode,encode}.cc`
   (need protobuf; excluded per the SCsub comment), `src/tint/utils/text/styled_text_printer_ansi.cc`
   (the platform `_other`/`_posix`/`_windows` variants are used instead), and
