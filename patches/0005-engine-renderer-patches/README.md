@@ -1688,6 +1688,27 @@ V2 decoder's dedicated decode pool avoid nesting worker tasks (§7.7), and
 `ResourceLoader::_run_load_task()`** — nested decode tasks inside it deadlocked the browser pthread
 pool; the dedicated decode pool exists precisely to avoid touching that function.
 
+### 8.7 Windows/MinGW build fixes (from the 2026-12-08 cross-platform validation)
+
+The Windows build path had never actually been compiled from this stack (only macOS was), and two
+Windows-only defects surfaced:
+
+- **Stale call site after the `RenderingSource` change.** The ANGLE→native fallback in the
+  `DisplayServerWindows` constructor still called the pre-change API
+  (`set_current_rendering_driver_name(rendering_driver)`); it now passes
+  `OS::RENDERING_SOURCE_FALLBACK`, like the other fallback sites. The one-argument form no longer
+  exists after this layer's rendering-source change (§2). File:
+  `platform/windows/display_server_windows.cpp`.
+- **Console-wrapper resources leaked into the GUI program.** `platform/windows/SCsub` appended
+  `common_win_wrap + res_wrap_obj` to the GUI program's source list after `add_program()`; with
+  SCons 4.11.1 those objects still end up in the GUI link, so the executable carried both the GUI
+  and the console wrapper's `RT_MANIFEST` resource, and MinGW ld aborted with
+  `multiple non-default manifests`. The console wrapper is still built separately; the GUI program
+  no longer receives those objects.
+
+With those two fixes the Windows MinGW editor builds and a `Windows Fast` export produces a
+runnable `Game.exe` (evidence in [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) §2.8).
+
 ## 9. Build, regenerate and modify
 
 ```sh

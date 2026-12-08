@@ -83722,7 +83722,7 @@ index 00000000000..a685d99eb6a
 +#endif
 +}
 diff --git a/platform/windows/SCsub b/platform/windows/SCsub
-index 0339d14e94b..1fb537b51c7 100644
+index 0339d14e94b..2de68424470 100644
 --- a/platform/windows/SCsub
 +++ b/platform/windows/SCsub
 @@ -82,6 +82,10 @@ else:
@@ -83745,15 +83745,27 @@ index 0339d14e94b..1fb537b51c7 100644
  
      if env.msvc:
          env_wrap.Append(LINKFLAGS=["/SUBSYSTEM:CONSOLE"])
+@@ -120,7 +126,10 @@ if env["windows_subsystem"] == "gui":
+     prog_wrap = env_wrap.add_program("#bin/godot", common_win_wrap + res_wrap_obj, PROGSUFFIX=env["PROGSUFFIX_WRAP"])
+     arrange_program_clean(prog_wrap)
+     env_wrap.Depends(prog_wrap, prog)
+-    sources += common_win_wrap + res_wrap_obj
++    # Fast Godot: these objects belong to the console wrapper built above. Adding
++    # them to the GUI program's source list also puts the wrapper's RT_MANIFEST
++    # resource into the GUI executable, and MinGW ld refuses to merge two
++    # non-default manifests.
+ 
+ if env["d3d12"]:
+     dxc_target_aliases = {
 diff --git a/platform/windows/display_server_windows.cpp b/platform/windows/display_server_windows.cpp
-index 9a9e564e7e6..63dbcbeb9f9 100644
+index 9a9e564e7e6..eee69a353c2 100644
 --- a/platform/windows/display_server_windows.cpp
 +++ b/platform/windows/display_server_windows.cpp
 @@ -8444,6 +8444,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
  			if (fallback_to_native && gl_supported) {
  				WARN_PRINT("Your video card drivers seem not to support GLES3 / ANGLE, switching to native OpenGL.");
  				rendering_driver = "opengl3";
-+				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver);
++				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
  			} else {
  				r_error = ERR_UNAVAILABLE;
  				ERR_FAIL_MSG("Could not initialize ANGLE OpenGL.");
