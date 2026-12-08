@@ -1,3 +1,19 @@
+diff --git a/.gitattributes b/.gitattributes
+index 943d6b5d7ce..76adaf7d9c9 100644
+--- a/.gitattributes
++++ b/.gitattributes
+@@ -7,6 +7,11 @@ thirdparty/* linguist-vendored
+ * text=auto eol=lf
+ # Except for Windows-only / Visual Studio files
+ *.bat eol=crlf
++# Batch files are stored with literal CRLF bytes (-text disables EOL
++# normalization): tools/apply.sh's `git apply --3way` fallback writes the
++# patch bytes verbatim, and a normalized copy would come out LF and break
++# cmd.exe label parsing.
++*.cmd -text
+ *.sln eol=crlf
+ *.csproj eol=crlf
+ misc/msvs/* eol=crlf
 diff --git a/.gitignore b/.gitignore
 index 1406aa529c1..e10f4e246ea 100644
 --- a/.gitignore
@@ -22052,7 +22068,7 @@ index 00000000000..3c23795045a
 +} // namespace TestEditorExportPresetKey
 diff --git a/tools/build-editor.cmd b/tools/build-editor.cmd
 new file mode 100644
-index 00000000000..8f2a5f5695e
+index 00000000000..504ded6be8c
 --- /dev/null
 +++ b/tools/build-editor.cmd
 @@ -0,0 +1,136 @@
@@ -22356,7 +22372,7 @@ index 00000000000..5607002b10a
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..ff2f5f9d87a
+index 00000000000..620aeb3d308
 --- /dev/null
 +++ b/tools/grit_build.py
 @@ -0,0 +1,1162 @@
@@ -22958,7 +22974,7 @@ index 00000000000..ff2f5f9d87a
 +    if lto_mode == "full" and platform == "linuxbsd" and not bundled_gcc:
 +        fail(
 +            "Grit: this Linux toolchain compiles with Zig, which cannot do LTO. "
-+            "Choose None, or re-download the build tools to get the bundled GCC 9.",
++            "Choose None, or re-download the build tools to get the bundled GCC 11.",
 +            9,
 +        )
 +    extra = [arg for arg in extra if not arg.startswith("lto=")]
@@ -22966,7 +22982,7 @@ index 00000000000..ff2f5f9d87a
 +    print("Grit: template LTO mode: %s" % lto_mode, flush=True)
 +    extra_paths = list(env.get("path_add") or [])
 +    if platform == "linuxbsd":
-+        # A Linux toolchain can carry its own compiler (focal GCC 9, or the older
++        # A Linux toolchain can carry its own compiler (jammy GCC 11, or the older
 +        # Zig): the bundle then needs no distribution -dev packages. Godot vendors
 +        # the X11/ALSA headers and dlopens those libraries, so the compiler is all
 +        # that was missing.
@@ -22977,7 +22993,7 @@ index 00000000000..ff2f5f9d87a
 +                "CXX=" + os.path.join(gcc_bin, "g++"),
 +            ]
 +            extra_paths.insert(0, gcc_bin)
-+            announce("Grit: using the bundled GCC 9 (LTO)")
++            announce("Grit: using the bundled GCC 11 (LTO)")
 +        compiler_dir = os.path.join(toolchain_root, "compiler")
 +        clang = os.path.join(compiler_dir, "clang")
 +        clangxx = os.path.join(compiler_dir, "clang++")
@@ -23764,10 +23780,10 @@ index 00000000000..b32ffb71d04
 +echo "[stage] $VERSION"
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..d7696fab97e
+index 00000000000..7fc31b34e0d
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,154 @@
 +@echo off
 +setlocal EnableExtensions EnableDelayedExpansion
 +rem Downloads a complete Fast_Godot toolchain from the original sources into
@@ -23792,6 +23808,10 @@ index 00000000000..d7696fab97e
 +call :fetch "https://files.pythonhosted.org/packages/42/b9/b7a5c88f348a0c34594d88100872c55fa1cae863ccb222c1c438341b5503/scons-4.11.1.tar.gz" "4210d1a80a62e986029208117991b6347ccaaaab37b67463a3ff31ee065dc487" "%TMP%\scons.tar.gz" "18" "SCons" || goto :fail
 +if not exist "%DEST%\scons\4.11.1" mkdir "%DEST%\scons\4.11.1"
 +tar.exe -xzf "%TMP%\scons.tar.gz" -C "%DEST%\scons\4.11.1" || goto :fail
++rem Godot 4.8's SCons build imports zstandard (gdextension interface dump);
++rem the standalone Python does not ship it, so install it once here.
++call :progress 22 "Python zstandard (SCons dependency)"
++"%DEST%\python\python.exe" -m pip install --no-cache-dir --disable-pip-version-check --quiet "zstandard==0.25.0" >nul || goto :fail
 +
 +call :fetch "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r3.zip" "3c69305081e4a647144339a936244fcf7d3d9e558319e1ad7be2cd2886d4b6a1" "%TMP%\mingw.zip" "28" "MinGW-w64" || goto :fail
 +tar.exe -xf "%TMP%\mingw.zip" -C "%DEST%" || goto :fail
@@ -23920,7 +23940,7 @@ index 00000000000..d7696fab97e
 +exit /b 0
 diff --git a/tools/toolchain/download_toolchain.sh b/tools/toolchain/download_toolchain.sh
 new file mode 100755
-index 00000000000..0d9be6cc649
+index 00000000000..477f4bd04b7
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.sh
 @@ -0,0 +1,204 @@
@@ -24024,7 +24044,7 @@ index 00000000000..0d9be6cc649
 +	[ -f "$dest/libffi/linux-x86_64/include/ffi.h" ] || fail "libffi headers were not found in the package"
 +	cp "$tmp/ffi/usr/lib/x86_64-linux-gnu/libffi.a" "$dest/libffi/linux-x86_64/lib/"
 +
-+	progress 35 "GCC 9, glibc 2.31 sysroot and wayland-scanner"
++	progress 35 "GCC 11, glibc 2.35 sysroot and wayland-scanner"
 +	bash "$here/make_linux_gcc.sh" "$dest"
 +else
 +	progress 35 "MoltenVK"
@@ -24196,30 +24216,36 @@ index 00000000000..d0772ec5356
 +JSON
 diff --git a/tools/toolchain/linux_gcc_packages.txt b/tools/toolchain/linux_gcc_packages.txt
 new file mode 100644
-index 00000000000..9746fa0731d
+index 00000000000..c839c1788ac
 --- /dev/null
 +++ b/tools/toolchain/linux_gcc_packages.txt
-@@ -0,0 +1,20 @@
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/gcc-9_9.3.0-10ubuntu2_amd64.deb 22f0282dc1549a4f5715b94e9c71ed0e96c400d522ec15453e1a8000d45ea8d7
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/g++-9_9.3.0-10ubuntu2_amd64.deb d3a28ee92e65e4f719fec86063bb83961b21fe52b737a967ba00936b32b72c12
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/cpp-9_9.3.0-10ubuntu2_amd64.deb 5fc51c3a1afe2288441d72197ecf385668423121ae0890171aeba4f5f0be1247
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/gcc-9-base_9.3.0-10ubuntu2_amd64.deb 3ba573c01939749cbe8a315fee33f49e7bcf8ff23b024e4230fe6d45f85b2a15
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/libgcc-9-dev_9.3.0-10ubuntu2_amd64.deb d1db4de59b4184e502407a2abfde23ed1a966e590f17b4d206bdb4fbb7df0040
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-9/libstdc++-9-dev_9.3.0-10ubuntu2_amd64.deb 11196f4a1beb5ea0399052227aafe4c341c8de3602698b572333acee15f0088c
-+http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.31-0ubuntu9_amd64.deb adb78f38fb00c76af4384be7a4c5f41da242e05bea6b0483e03b7e0c86738477
-+http://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-libc-dev_5.4.0-26.30_amd64.deb a7d59420134a8307eb11ef79b68e2b35cadc794a60f82c87f4583e37c763fd01
-+http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.31-0ubuntu9_amd64.deb 847a68e5f1ec2cd4e6fc191c5eaf0547445dd5c473c7617c068ba4441f63b292
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-10/libstdc++6_10-20200411-0ubuntu1_amd64.deb c27cf8a12f15308b1ae533f1313ccd6800341f77cc6d3fca34061a5e507946aa
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-10/libgcc-s1_10-20200411-0ubuntu1_amd64.deb fb69f47490d22988ad8a1b3c19d5292e1ccdbd30661eedcd680f9a78b9b55d60
-+http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils_2.34-6ubuntu1_amd64.deb f62b4893a49048d1378ab3ea0c5653af396925319f7695071e6d371dd29147fb
-+http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.34-6ubuntu1_amd64.deb ae3a254fe8073bb581e4fefcdc4d2b9d5a798f9b1f669e1d737d6fdc118f37df
-+http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.34-6ubuntu1_amd64.deb f203d3b9c623185944a151bb4513538c6b08a105d92696d4ef74a533de8a6641
-+http://archive.ubuntu.com/ubuntu/pool/main/m/mpclib3/libmpc3_1.1.0-1_amd64.deb 3c3c45aa50ce1ff753107766c6fea35a82c52ad11afcab0abfd0cd0c76730f87
-+http://archive.ubuntu.com/ubuntu/pool/main/i/isl/libisl22_0.22.1-1_amd64.deb 67cadab06a50a29cde11c1c1d02847afbae6f0465686481c9106577777b88a44
-+http://archive.ubuntu.com/ubuntu/pool/main/g/gmp/libgmp10_6.2.0+dfsg-4_amd64.deb 23096fc84d7f5baebf73e2e401349ac03fe171b6953f1ec23b6359f5447d1aa9
-+http://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu1_amd64.deb dbfea100d99ffe17fcb94f62b396c0b27c15aa46e875556126c4f769dc77f1f1
-+http://archive.ubuntu.com/ubuntu/pool/main/w/wayland/libwayland-bin_1.18.0-1_amd64.deb 0ce75d3abf0386adc24e7b4a134f4c91b902fda386c9e11e3c911de03180ded5
-+http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libbinutils_2.34-6ubuntu1_amd64.deb 7a7da2b3a4c7586fdf11b21ee3144ee1bd3ccb17250644810f1332c9214b29d7
+@@ -0,0 +1,26 @@
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils_2.38-3ubuntu1_amd64.deb 0130c483679210d7dcd1095f6757fed4e499ccb23e243717cdc7c54fc39292e5
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.38-3ubuntu1_amd64.deb 721fcaea1cd4f6748cd3c35b6a16391d164df3882ed55347c5322798ca0d7427
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.38-3ubuntu1_amd64.deb 377418492b8f90a76245200fdede3a72f9e34149cb71028493ed0cb3e298f265
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/cpp-11_11.2.0-19ubuntu1_amd64.deb 4a5f4f03b461f56c765e124677c89dc0bc981035527f3b7c2d3b4a2efad6cff5
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/g++-11_11.2.0-19ubuntu1_amd64.deb 373f35df458c26a7461473409628f88c0787679068e0fc794be6d01ebc8cfb3d
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/gcc-11_11.2.0-19ubuntu1_amd64.deb 0320b98a2d4664b10f6de2ec3f3e2409cb8c3dbec8c32d938a6beaa78e1fed76
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/gcc-11-base_11.2.0-19ubuntu1_amd64.deb db854b9af0f94eded5039830177f57a5b2d529f76e2b5b0de8ec0b26f7aedc83
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libbinutils_2.38-3ubuntu1_amd64.deb c21d6b82049c1d4e435264f03edae57dd9f200b571cd1170613deeb6649e75b9
++http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-dev-bin_2.35-0ubuntu3_amd64.deb cddecdf2fd0c1632295cb44b5031ae5f0d992541c7dc0ff7b62a5eea61dc2a05
++http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.35-0ubuntu3_amd64.deb ea9a27e0ebdd0cfc9c750d94f8074f3a35d1f97dcc77ae04c370fb498a6b6db2
++http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.35-0ubuntu3_amd64.deb cc37cab5c60bcfe4bbf289a8002f369949a41ed46e8b51a0503a001099370c56
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libcc1-0_12-20220319-1ubuntu1_amd64.deb 2f52cdc0aca888bb3995d871a65282107dc7c2a0a4d78f60680f709bdc0875aa
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf-nobfd0_2.38-3ubuntu1_amd64.deb 3f41643a73d2659052c00d1d9c1224a37d4da8660f87efbf5f886ac1b0fa1c04
++http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf0_2.38-3ubuntu1_amd64.deb aacfaef0eb68c2a35e54dc1870a89d66694fdf8664f1b20c5ef3c956cd431659
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/libgcc-11-dev_11.2.0-19ubuntu1_amd64.deb adae5a301c7899c1bce8ae26b5423716a47e516df25c09d6d536607bc34853bc
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgcc-s1_12-20220319-1ubuntu1_amd64.deb c9a93721431be07557c810d7e1b24c3b3c51f398334ded104362a68a415b9e61
++http://archive.ubuntu.com/ubuntu/pool/main/g/gmp/libgmp10_6.2.1+dfsg-3ubuntu1_amd64.deb d199a77e11701d4d620dd4f62e05740e3072dce893856ea3bbaa6ae9fa19fef1
++http://archive.ubuntu.com/ubuntu/pool/main/i/isl/libisl23_0.24-2build1_amd64.deb 4cb0faab32c896165cf4ebe3c3ebce3176bf869453636d7fe8be89dccc2ae5af
++http://archive.ubuntu.com/ubuntu/pool/main/m/mpclib3/libmpc3_1.2.1-2build1_amd64.deb 6cd43b60ac14890737a3402a35350d6696bc1521de8731cdecc9e7ef10041446
++http://archive.ubuntu.com/ubuntu/pool/main/m/mpfr4/libmpfr6_4.1.0-3build3_amd64.deb ffdc36247e5fc96ba3fca5a9448856c9327e93631ce5646acd9fffd286d10de3
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-11/libstdc++-11-dev_11.2.0-19ubuntu1_amd64.deb 9bf057085dbce0f9b06157df34ca55819d8f5c0262cd7de1eac7515b5138a8a2
++http://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libstdc++6_12-20220319-1ubuntu1_amd64.deb 035cfe195ddf3a091abbc0c323285772ccbdbb2fb75279e44a0915748b4e5726
++http://archive.ubuntu.com/ubuntu/pool/main/w/wayland/libwayland-bin_1.20.0-1_amd64.deb 247f2e05f272fe39c3142bef178ebc3020acfeb629f3aedb7cd58704d4e734f3
++http://archive.ubuntu.com/ubuntu/pool/main/libz/libzstd/libzstd1_1.4.8+dfsg-3build1_amd64.deb ae7db00ce8b093e50c994518b90203544e063b4bc574836a048bb142b950b2c9
++http://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-libc-dev_5.15.0-25.25_amd64.deb 1b2a93020593c9e94a25f750ce442da5a6e8ff48a20f52cec92dfc3fa35336d8
++http://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu9_amd64.deb 52449467942cc943d651fd16867014e9339f3657935fc09b75b3347aa5a78066
 diff --git a/tools/toolchain/make_bundle_zip.py b/tools/toolchain/make_bundle_zip.py
 new file mode 100644
 index 00000000000..5d058325293
@@ -24270,19 +24296,19 @@ index 00000000000..5d058325293
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..3652ec93336
+index 00000000000..9c0fd369b8f
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
 @@ -0,0 +1,108 @@
 +#!/usr/bin/env bash
-+# Bundles a real GCC for Linux: Ubuntu 20.04 (focal) GCC 9 with its glibc 2.31
++# Bundles a real GCC for Linux: Ubuntu 22.04 (jammy) GCC 11 with its glibc 2.35
 +# sysroot, binutils with LTO plugin support (gcc-ar/gcc-ranlib), and
 +# wayland-scanner.
 +#
-+# Why focal: the docs recommend building distributable Linux binaries on an old
-+# distribution such as Ubuntu 20.04, and GCC 9 is the oldest compiler Godot 4.8
-+# supports. GCC (unlike the Zig wrapper it replaces) can do LTO, which is what
-+# production=yes wants.
++# Why jammy: Godot 4.8 refuses GCC older than 11, and 22.04 is the oldest still
++# supported Ubuntu that ships GCC 11; building distributable Linux binaries on
++# an old glibc keeps them runnable on older distributions. GCC (unlike the Zig
++# wrapper it replaces) can do LTO, which is what production=yes wants.
 +#
 +# The packages are pinned by URL and SHA-256 in linux_gcc_packages.txt. Godot
 +# vendors the X11/Wayland/ALSA headers and dlopens those libraries at run time
@@ -24348,27 +24374,27 @@ index 00000000000..3652ec93336
 +here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
 +root=\$here/../root
 +export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib"
-+exec "\$root/usr/bin/$target" --sysroot="\$root" -B"\$root/usr/lib/gcc/x86_64-linux-gnu/9/" -B"\$root/usr/bin/" "\$@"
++exec "\$root/usr/bin/$target" --sysroot="\$root" -B"\$root/usr/lib/gcc/x86_64-linux-gnu/11/" -B"\$root/usr/bin/" "\$@"
 +WRAP
 +    chmod +x "$B/gcc/bin/$name"
 +}
 +
-+write_wrapper gcc-9 gcc
-+write_wrapper g++-9 g++
++write_wrapper gcc-11 gcc
++write_wrapper g++-11 g++
 +
 +cat > "$B/gcc/bin/gcc-ar" <<WRAP
 +#!/bin/sh
 +here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
 +root=\$here/../root
 +export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib"
-+exec "\$root/usr/bin/gcc-ar-9" "\$@"
++exec "\$root/usr/bin/gcc-ar-11" "\$@"
 +WRAP
 +cat > "$B/gcc/bin/gcc-ranlib" <<WRAP
 +#!/bin/sh
 +here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
 +root=\$here/../root
 +export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib"
-+exec "\$root/usr/bin/gcc-ranlib-9" "\$@"
++exec "\$root/usr/bin/gcc-ranlib-11" "\$@"
 +WRAP
 +chmod +x "$B/gcc/bin/gcc-ar" "$B/gcc/bin/gcc-ranlib"
 +

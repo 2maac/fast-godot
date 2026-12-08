@@ -1,3 +1,4 @@
+.gitattributes
 .gitignore
 docs/_config.yml
 docs/assets/fast-godot-logo.png

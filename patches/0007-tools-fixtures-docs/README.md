@@ -2,8 +2,8 @@
 
 | field | value |
 |---|---|
-| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), engine-tree `.gitignore` |
-| Files covered | **251 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
+| Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (14), `webgpu/` (198), engine-tree `.gitignore` + `.gitattributes` |
+| Files covered | **252 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
 | Order | **7 of 10** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
 | Upstream base | upstream Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in `../upstream.lock` |
 | Related layers | [`0001-modules-grit`](../0001-modules-grit/README.md) (Grit export plugin: the consumer of `grit_build.py`), [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md), [`0004-webgpu-driver`](../0004-webgpu-driver/README.md), [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md) (PCK-encryption implementation), [root README](../../README.md) |
@@ -26,7 +26,7 @@ part of this repo.)
 2. **Wrapper scripts** — `build-editor.sh/.cmd`, `build.sh`, `stage_editor.sh`,
    `grit_stage_editor.sh`, `export_webgpu_grit.sh`, `smoke_webgpu.js`.
 3. **Toolchain provisioning** — `tools/toolchain/`: portable Python/SCons downloaders, pinned Linux
-   GCC 9 + glibc sysroot builder, deterministic bundle zipper, package pin list.
+   GCC 11 + glibc 2.35 sysroot builder, deterministic bundle zipper, package pin list.
 4. **Engine unit tests and fixtures** — seven test files under `tests/` plus a `tests/SCsub` tweak:
    V2 PCK encryption, GHASH/GMAC known answers, the encryption reader benchmark, the repeated-export
    preset regression, and three test-suite fixes (logger rotation, TCP server, secure memory).
@@ -101,7 +101,7 @@ encryption keys** — encrypted exports must go through the editor path.
    **web** strips host flags (`vulkan`, `use_mingw`, `cffi_libffi_path`, `accesskit`, `d3d12`,
    `winrt`, `angle`) and adds `module_cffi_enabled=no`, `threads=yes|no`, `webgpu=yes opengl3=no`
    (unless the preset overrides), `forward_mobile_renderer=no` and, when threaded,
-   `maximum_memory=<MiB>`. **linuxbsd** uses the bundled GCC 9 (`CC=`, `CXX=`, `gcc/bin` on
+   `maximum_memory=<MiB>`. **linuxbsd** uses the bundled GCC 11 (`CC=`, `CXX=`, `gcc/bin` on
    `PATH`) or bundled clang/Zig (`use_static_cpp=no`), plus `cffi_libffi_path=`, `use_volk=yes`.
    **windows** adds `use_mingw=yes use_volk=yes vulkan=yes accesskit=no`, WinRT flags when the
    bundle ships `winrt/`, `cffi_libffi_path=` (libffi 3.8.0), `angle_libs=`, and bundled Mesa +
@@ -180,11 +180,11 @@ the same hash reaches template builds through `fg_version.txt` next to the gener
 
 | file | what it does |
 |---|---|
-| `download_toolchain.sh` | Bare `sh`/`curl`/`tar` downloader of a complete bundle (default `~/fast_godot_toolchain`, ~11 GB): standalone CPython 3.12.16 + `zstandard==0.25.0`, SCons 4.11.1, Linux libffi 3.3 + focal GCC 9/glibc 2.31 sysroot (`make_linux_gcc.sh`), macOS MoltenVK 1.4.2, Emscripten 6.0.12 via emsdk, and the engine source copied to `<toolchain>/engine/source` (skipping `.git`, `bin`, `out`, `.godot`, SCons state). Every URL is SHA-256 pinned; progress protocol `GRIT_PROGRESS <pct> <label>` / `GRIT_ERROR` / `GRIT_DONE <path>` (the editor reads those lines). Writes `toolchain.json`. |
-| `download_toolchain.cmd` | The same for Windows with `curl.exe`/`tar.exe`/`certutil.exe`: portable Python, SCons, winlibs MinGW-w64 GCC 16.2.0, libffi 3.8.0 (its `dl*` symbols are renamed to `ffi_dl*` with `nm`/`objcopy` to avoid a clash with SDL dlmalloc), emsdk, engine copy. |
+| `download_toolchain.sh` | Bare `sh`/`curl`/`tar` downloader of a complete bundle (default `~/fast_godot_toolchain`, ~11 GB): standalone CPython 3.12.16 + `zstandard==0.25.0`, SCons 4.11.1, Linux libffi 3.3 + jammy GCC 11/glibc 2.35 sysroot (`make_linux_gcc.sh`), macOS MoltenVK 1.4.2, Emscripten 6.0.12 via emsdk, and the engine source copied to `<toolchain>/engine/source` (skipping `.git`, `bin`, `out`, `.godot`, SCons state). Every URL is SHA-256 pinned; progress protocol `GRIT_PROGRESS <pct> <label>` / `GRIT_ERROR` / `GRIT_DONE <path>` (the editor reads those lines). Writes `toolchain.json`. |
+| `download_toolchain.cmd` | The same for Windows with `curl.exe`/`tar.exe`/`certutil.exe`: portable Python + `zstandard==0.25.0`, SCons, winlibs MinGW-w64 GCC 16.2.0, libffi 3.8.0 (its `dl*` symbols are renamed to `ffi_dl*` with `nm`/`objcopy` to avoid a clash with SDL dlmalloc), emsdk, engine copy. |
 | `fetch_linux_toolchain.sh` | Fills an existing Linux bundle directory with portable Python + SCons + `toolchain.json` + the engine-source copy (used to build a bundle around a pre-built Linux compiler tree). |
-| `make_linux_gcc.sh` | Builds `gcc/` from pinned Ubuntu focal packages, fixes absolute symlinks so the sysroot resolves, and writes wrappers (`gcc`, `g++`, `gcc-ar`, `gcc-ranlib`, `wayland-scanner`) that add `--sysroot`/`-B` paths. GCC 9 can do LTO (the Zig wrapper it replaced cannot). |
-| `linux_gcc_packages.txt` | 20 pinned package URLs + SHA-256 (gcc-9/g++-9/cpp-9, libstdc++-9-dev, glibc 2.31 dev/linux-libc-dev, binutils 2.34 with LTO plugin, libmpc/isl/gmp/zlib, wayland-bin). |
+| `make_linux_gcc.sh` | Builds `gcc/` from pinned Ubuntu jammy packages, fixes absolute symlinks so the sysroot resolves, and writes wrappers (`gcc`, `g++`, `gcc-ar`, `gcc-ranlib`, `wayland-scanner`) that add `--sysroot`/`-B` paths. GCC 11 can do LTO (the Zig wrapper it replaced cannot); 4.8 refuses anything older than GCC 11. |
+| `linux_gcc_packages.txt` | 26 pinned package URLs + SHA-256 (gcc-11/g++-11/cpp-11, libstdc++-11-dev, glibc 2.35 dev/linux-libc-dev, binutils 2.38 with LTO plugin, libmpc/isl/gmp/mpfr/zlib/zstd, wayland-bin). |
 | `make_bundle_zip.py` | Deterministic toolchain zip: sorted entries, fixed 2020-01-01 timestamps, exec bits preserved; prints entry count and size. Manual helper (nothing calls it) for publishing `Fast_Godot_Toolchain_*.zip`. |
 
 ### 2.7 Exact commands
@@ -234,6 +234,43 @@ NODE_PATH=/tmp/node-test/node_modules node tools/smoke_webgpu.js   # needs playw
 A threaded preset swaps `threads=no` for `threads=yes maximum_memory=<auto MiB>` (COOP/COEP host
 required); a native Fast export is the same editor invocation with e.g. the "macOS Fast" preset, and
 `GRIT_JOBS` sets export SCons jobs (default CPU count).
+
+### 2.8 Cross-platform validation (2026-12-08, Windows 11 + WSL2 Ubuntu 24.04)
+
+The stack is validated on the LAN Windows box (`orangetek@192.168.2.2`, Windows 11, Ryzen 7
+7800X3D, 32 GB) and its WSL2 Ubuntu 24.04, using the same patched tree that builds on macOS.
+Three of this layer's scripts had to be fixed for that to work:
+
+- **`.cmd` line endings** — the engine `.gitattributes` only declared `*.bat eol=crlf`; the two
+  Windows batch files added by this layer (`tools/toolchain/download_toolchain.cmd`,
+  `tools/build-editor.cmd`) checked out with LF and `cmd.exe` failed with
+  `The system cannot find the batch label specified - fetch`. The batch files are now stored
+  with literal CRLF bytes and marked `*.cmd -text` (EOL normalization would otherwise hand
+  `cmd.exe` LF files, because `tools/apply.sh`'s `git apply --3way` fallback writes the patch
+  bytes verbatim rather than doing a checkout conversion).
+- **Windows downloader missing `zstandard`** — `download_toolchain.cmd` now installs
+  `zstandard==0.25.0` into the bundle Python exactly like `download_toolchain.sh` does; 4.8's
+  SCons needs it for `core/extension/gdextension_interface_dump.gen.h`.
+- **Linux compiler too old** — Godot 4.8 refuses GCC < 11, so the pinned focal GCC 9 toolchain
+  could not build the editor or any export at all. `make_linux_gcc.sh`/`linux_gcc_packages.txt`
+  now provision jammy GCC 11.2 with the glibc 2.35 sysroot.
+
+Results with those fixes (details and raw logs in the repo's ignored
+`out/cross-platform-2026-12-08/` evidence folder):
+
+| step | Windows 11 (MinGW-w64 GCC 16.2.0) | Linux (bundled GCC 11.2 / glibc 2.35) |
+|---|---|---|
+| editor build | `godot.windows.editor.x86_64.exe` **159,720,960 B** (16m49s) | `godot.linuxbsd.editor.x86_64` **147,749,192 B** (8m10s) |
+| `--version` / `--headless --quit` | exit 0 | exit 0 |
+| `test_project` headless run | `WEBGPU_TEST_READY`, exit 0 | `WEBGPU_TEST_READY`, exit 0 |
+| engine unit tests (Linux `tests=yes`, system GCC 13 build) | — | 13/13 cases, 492/492 assertions |
+| native Fast export | `Game.exe` **88,565,216 B** + `Game.pck` 7,476 B | `Game.x86_64` **75,900,048 B** + `Game.pck` 7,476 B (GDPC v4) |
+| exported game | prints `1000`, exit 0 | prints `1000`, exit 0 |
+| exported-binary runtime floor | standalone PE (MinGW template) | max symbol version `GLIBC_2.35` (jammy sysroot) |
+
+The Windows build additionally needed two fixes in `0005` (stale rendering-driver call, console
+manifest) and two in `0008` (GNU-ld link order, MinGW usrsctp/libjuice defines), plus the
+MinGW include fix in `0006` (Tint `tmpfile_windows.cc`); all are documented in their layers.
 
 ## 3. Tests and fixtures
 
@@ -383,11 +420,11 @@ Deployment: push and enable GitHub Pages from the engine tree's `docs/`; nothing
 | `webgpu/notes/stubs/` (9 files) | skeleton/API-mapping versions of the driver files (`rendering_device_driver_webgpu.*`, context driver, shader container, `webgpu_objects.h`, `pixel_formats_webgpu.h`, an `SCsub`) from the early port | **not compiled** (outside `drivers/`); design reference only — never add this directory to a build |
 | `webgpu/site/` (5 files) | public-facing docs set (architecture, technical reference, performance, correctness, FAQ); near-copies of the `review_v3/FINAL_*` documents, staged for a published site | historical; describes the 4.6 Forward-Mobile port |
 
-## 5. File map (251 paths)
+## 5. File map (252 paths)
 
 Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer). Group counts:
 `webgpu/` 198 (tests 137, notes 54, site 5, 2 readmes), `test_project/` 16, `tools/` 14, `docs/` 14,
-`tests/` 8, root files 1 (`.gitignore`).
+`tests/` 8, root files 2 (`.gitignore`, `.gitattributes`).
 
 **`tools/` — engine build/export tooling (14)**
 
@@ -402,7 +439,7 @@ Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.
 | `tools/smoke_webgpu.js` | headless-Chrome smoke test of a served export (FPS, GPU errors) |
 | `tools/toolchain/download_toolchain.sh` / `.cmd` | provision a complete toolchain bundle (pinned downloads) |
 | `tools/toolchain/fetch_linux_toolchain.sh` | add Python/SCons/engine copy/toolchain.json to a Linux bundle |
-| `tools/toolchain/make_linux_gcc.sh` | build the focal GCC 9 + glibc 2.31 sysroot bundle |
+| `tools/toolchain/make_linux_gcc.sh` | build the jammy GCC 11 + glibc 2.35 sysroot bundle |
 | `tools/toolchain/linux_gcc_packages.txt` | pinned Linux package URLs + SHA-256 |
 | `tools/toolchain/make_bundle_zip.py` | deterministic toolchain zip |
 
@@ -437,9 +474,10 @@ Authoritative list: [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.
 scene_smoketest 7, screenshot_comparison 6, resource_lifecycle 5, wgsl_cache 5,
 preprocessing_tests 1, root files 5).
 
-**root files (1)**: `.gitignore` additions (build output, per-project `bin/`/`out/`/`*.app`/
+**root files (2)**: `.gitignore` additions (build output, per-project `bin/`/`out/`/`*.app`/
 `test_project/build-fast/`, `test_project/exports/`, `test_project/.godot/grit/`, handoff notes,
-test `HOME`).
+test `HOME`); `.gitattributes` gains `*.cmd eol=crlf` so the Windows batch files in this layer
+check out with CRLF line endings.
 
 ## 6. Changing or regenerating this layer
 
