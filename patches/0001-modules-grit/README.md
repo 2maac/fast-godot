@@ -68,9 +68,9 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
   factory, clears the runtime property-accessor cache and deletes the registry.
 * `grit_editor_init()` (editor only, runs once via `EditorNode::add_init_callback`):
   registers/migrates provisioner editor settings and purges obsolete `grit/*` ones, installs
-  `GritSettingsPlugin` (inspector plugin for the settings rows), creates the export plugin —
-  deliberately **removing every other export plugin and re-adding it after Grit so "Grit" is
-  first in the export-plugin list** — optionally runs the headless probes (`GRIT_PROBE_NOW`,
+  `GritSettingsPlugin` (inspector plugin for the settings rows), creates the export plugin
+  (no plugin re-ordering: the GDScript export plugin consults Grit's source override instead —
+  see §3.5) — optionally runs the headless probes (`GRIT_PROBE_NOW`,
   `GRIT_DOWNLOAD_NOW`, `GRIT_ENGINE_PROBE`), then prints
   `Grit: Fast export tools active (build <ver>, base <upstream hash>)`.
 
@@ -232,14 +232,16 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
 * `fallback/grit_generated_registry.cpp` — the empty `grit_register_generated_functions()`
   compiled by builds that have no generated code (editor builds). This must never be linked
   together with `grit_registry.gen.cpp` (SCsub picks exactly one).
-* `tests/test_grit.h` — two doctest cases: *"Generate conformance code"* (skipped by default;
-  compiles the GDScript test-suite scripts with a null-script recording and writes them to
-  `GRIT_CONFORMANCE_OUTPUT`, printing per-reason rejection counts) and *"Native coverage"*
-  (prints registry/attached counts). ⚠️ In this stack **no translation unit includes this
-  header** (only its own file references `TestGrit`), so `tests=yes` builds do not compile it;
-  wiring it requires an `#include "tests/test_grit.h"` under `TESTS_ENABLED` in
-  `register_types.cpp` (the pattern `modules/gdscript/register_types.cpp` uses). Treat any
-  conformance run as historical/unevidenced until that is fixed.
+* `tests/` — four doctest cases, compiled only by `tests=yes` builds through Godot's module
+  test mechanism (`modules/SCsub` generates `modules_tests.gen.h` from `modules/*/tests/*.h`,
+  so no translation unit has to include them by hand): `test_grit.h` holds *"Generate
+  conformance code"* (skipped by default; compiles the GDScript test-suite scripts with a
+  null-script recording and writes them to `GRIT_CONFORMANCE_OUTPUT`, printing per-reason
+  rejection counts), *"Native coverage"* (prints registry/attached counts) and a nesting-frame
+  regression test; `test_grit_strip.h` covers stripped enum stubs and
+  `test_grit_extension_accessors.h` covers property accessors on GDExtension objects (both
+  ported from DasDarki/grit #11/#12). `--test --test-case="*Grit*"` on a `tests=yes` build
+  passes all four cases (15 assertions, verified on 4.8-rc3).
 
 ### 2.6 How a compiled function comes to life (end-to-end)
 
@@ -398,11 +400,16 @@ preset.
   `add_file(path, prepared_fingerprint, false)` where the payload is the plain fingerprint plus
   a `stripped` line for stripped releases (`GritRegistry::make_pack_fingerprint`). The same
   value's `hash64()` becomes `_get_customization_configuration_hash()`.
-* Stripped scripts: `_export_file()` intercepts each script whose path is in
-  `stripped_sources` and exports the stripped text in `MODE_SCRIPT_TEXT`, or re-tokenises it to
-  `.gdc` (`GDScriptTokenizerBuffer::parse_code_string`, ZSTD for
-  `MODE_SCRIPT_BINARY_TOKENS_COMPRESSED`, else no compression). Failure to tokenise fails the
-  export.
+* Stripped scripts reach the pack through the engine hook ported from DasDarki/grit #13:
+  `_export_begin()` installs
+  `GDScriptLanguage::set_export_source_override(&GritExportPlugin::override_export_source)`
+  (the engine side is in layer 0099) when `stripped_sources` is not empty; `_export_end()` and
+  the plugin destructor clear it. Godot's own GDScript export plugin then asks the override for
+  every `.gd` file in every script export mode: in `MODE_SCRIPT_TEXT` it exports the stripped
+  text and skips the original file, in the binary-token modes it tokenises the stripped text to
+  `.gdc` (ZSTD for `MODE_SCRIPT_BINARY_TOKENS_COMPRESSED`, else no compression). This replaces
+  the old `_export_file()` interception, which only worked in text mode: Godot sorts export
+  plugins by name ("GDScript" < "Grit") and its plugin already tokenised the script first.
 * Built-in scripts: `_begin_customize_resources()` returns true when any stripped path contains
   `::`; `_customize_resource()` then returns a copy of the built-in `GDScript` with its source
   replaced by the stripped text (`ResourceCache` original is skipped).
@@ -435,7 +442,7 @@ listed in full). Descriptions below are the contract of each file.
 |---|---|
 | `modules/grit/SCsub` | Module build script: include path, inline-catalog generation (editor only), source selection (`*.cpp` + `runtime/*.cpp` always; `compiler/*` + `editor/*` in editor builds; generated `*.gen.cpp` when `grit_generated` is set, else `fallback/*.cpp`), `GRIT_CONFORMANCE` define. |
 | `modules/grit/config.py` | `can_build()` (editor build or `grit_generated`), `gdscript` dependency, SCons options `grit_conformance` (bool) and `grit_generated` (path). |
-| `modules/grit/register_types.cpp` | Module init/deinit at SERVERS level; registry creation/activation; code-generator factory; project settings; editor init callback (settings, inspector plugin, export-plugin ordering, probes, banner). |
+| `modules/grit/register_types.cpp` | Module init/deinit at SERVERS level; registry creation/activation; code-generator factory; project settings; editor init callback (settings, inspector plugin, export plugin, probes, banner). |
 | `modules/grit/register_types.h` | Declares `initialize_grit_module` / `uninitialize_grit_module`. |
 | `modules/grit/fallback/grit_generated_registry.cpp` | Empty `grit_register_generated_functions()` for builds without generated code (editor). |
 | `modules/grit/tests/test_grit.h` | Doctest cases "Generate conformance code" (needs `GRIT_CONFORMANCE_OUTPUT`) and "Native coverage"; **not included by any compiled TU in this stack**. |
@@ -727,9 +734,12 @@ scripts that used to exercise exported Fast builds.
   comment claims the VM template "compiles its fallback (empty) registry", but with
   `grit_generated` unset the module is not built at all — the effect (no Grit code) is right, the
   comment is not.
-* `tests/test_grit.h` is dead code as shipped (no TU includes it) — see §2.5.
-* The `grit_editor_init` plugin re-ordering (remove all export plugins, add Grit, re-add the
-  rest) is intentional: it makes Grit first in the export-plugin list.
+* Grit's tests are not compiled by the shipped editor binary (only `tests=yes` builds include
+  them, see §2.5).
+* Export-plugin ordering is **no longer manipulated**: Grit does not remove/re-add the other
+  export plugins. Stripped scripts reach the pack through the GDScript source override (§3.5),
+  which works in every script export mode; the old re-ordering trick could not, since Godot
+  sorts plugins by name and "GDScript" sorts before "Grit".
 
 ## 8. Related layers
 

@@ -11,9 +11,11 @@ modules/gdscript/gdscript_compiler.h
 modules/gdscript/gdscript_editor.cpp
 modules/gdscript/gdscript_function.h
 modules/gdscript/gdscript_vm.cpp
+modules/gdscript/register_types.cpp
 modules/gdscript/tests/scripts/runtime/features/packed_array_temporary_reuse.gd
 modules/gdscript/tests/scripts/runtime/features/packed_array_temporary_reuse.out
 patches/0001-gdscript-native-call-hooks.patch
+patches/0002-gdscript-export-source-override.patch
 platform/android/java/app/src/instrumented/assets/.godot/global_script_class_cache.cfg
 platform/android/java/app/src/instrumented/assets/.godot/imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.md5
 platform/macos/display_server_macos.mm

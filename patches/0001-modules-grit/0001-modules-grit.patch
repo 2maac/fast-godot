@@ -6176,10 +6176,10 @@ index 00000000000..e87f760a74f
 +    ]
 diff --git a/modules/grit/editor/grit_export_plugin.cpp b/modules/grit/editor/grit_export_plugin.cpp
 new file mode 100644
-index 00000000000..ecf031cd952
+index 00000000000..35e0b5dbd49
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.cpp
-@@ -0,0 +1,1176 @@
+@@ -0,0 +1,1198 @@
 +#include "grit_export_plugin.h"
 +
 +#include "grit_project_compiler.h"
@@ -6187,7 +6187,6 @@ index 00000000000..ecf031cd952
 +#include "grit/runtime/grit_registry.h"
 +
 +#include "modules/gdscript/gdscript.h"
-+#include "modules/gdscript/gdscript_tokenizer_buffer.h"
 +
 +#include "core/config/project_settings.h"
 +#include "core/crypto/crypto_core.h"
@@ -6212,6 +6211,42 @@ index 00000000000..ecf031cd952
 +#include "platform/macos/export/export_plugin_fast.h"
 +#include "editor/file_system/editor_paths.h"
 +#include "editor/settings/editor_settings.h"
++
++// Ported from DasDarki/grit #13: the export plugin whose stripped sources the
++// GDScript export plugin consults, or nullptr. Cleared in _export_end() and in
++// the plugin's destructor so a stale override never outlives an export.
++static const GritExportPlugin *active_export_plugin = nullptr;
++
++bool GritExportPlugin::override_export_source(const String &p_path, String &r_source) {
++	if (!active_export_plugin) {
++		return false;
++	}
++	const String *source = active_export_plugin->stripped_sources.getptr(p_path);
++	if (!source) {
++		return false;
++	}
++	r_source = *source;
++	return true;
++}
++
++void GritExportPlugin::_install_export_source_override() {
++	if (stripped_sources.is_empty()) {
++		return;
++	}
++	active_export_plugin = this;
++	GDScriptLanguage::set_export_source_override(&GritExportPlugin::override_export_source);
++}
++
++void GritExportPlugin::_clear_export_source_override() {
++	if (active_export_plugin == this) {
++		active_export_plugin = nullptr;
++		GDScriptLanguage::set_export_source_override(nullptr);
++	}
++}
++
++GritExportPlugin::~GritExportPlugin() {
++	_clear_export_source_override();
++}
 +
 +static String _safe_project_name() {
 +	String project_name = GLOBAL_GET("application/config/name");
@@ -7104,7 +7139,6 @@ index 00000000000..ecf031cd952
 +}
 +
 +Error GritExportPlugin::_prepare_vm(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
-+	script_mode = p_preset.is_valid() ? p_preset->get_script_export_mode() : EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS_COMPRESSED;
 +	stripped_sources.clear();
 +	prepared_compiled = false;
 +	prepared_vm = true;
@@ -7123,8 +7157,6 @@ index 00000000000..ecf031cd952
 +}
 +
 +Error GritExportPlugin::_prepare_compiled(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
-+	script_mode = p_preset.is_valid() ? p_preset->get_script_export_mode() : EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS_COMPRESSED;
-+
 +	String template_path;
 +	const Error build_error = _generate_and_build(p_debug, template_path);
 +	if (build_error != OK) {
@@ -7241,7 +7273,8 @@ index 00000000000..ecf031cd952
 +}
 +
 +void GritExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) {
-+
++	// A previous export (or a failed one) must not leave a stale override behind.
++	_clear_export_source_override();
 +
 +	const Ref<EditorExportPreset> preset = get_export_preset();
 +	if (!_is_fast_platform(preset.is_valid() ? preset->get_platform() : Ref<EditorExportPlatform>())) {
@@ -7276,6 +7309,7 @@ index 00000000000..ecf031cd952
 +	// template, and the platform is about to pack with it.
 +	if (prepared_compiled && prepared_debug == p_debug) {
 +		add_file(GritRegistry::get_fingerprint_path(), prepared_fingerprint, false);
++		_install_export_source_override();
 +		return;
 +	}
 +
@@ -7294,9 +7328,13 @@ index 00000000000..ecf031cd952
 +		return;
 +	}
 +	add_file(GritRegistry::get_fingerprint_path(), prepared_fingerprint, false);
++	_install_export_source_override();
 +}
 +
 +void GritExportPlugin::_export_end() {
++	// _export_end() also runs when the export fails (ExportNotifier's destructor),
++	// so the GDScript export plugin never keeps a pointer to a finished export.
++	_clear_export_source_override();
 +	// Restore GODOT_SCRIPT_ENCRYPTION_KEY: the data key we injected for this export
 +	// must not leak into the next one (the user's key/preset stays as it was).
 +	if (script_key_env_injected) {
@@ -7313,22 +7351,6 @@ index 00000000000..ecf031cd952
 +	prepared_debug = false;
 +	prepared_fingerprint = PackedByteArray();
 +	stripped_sources.clear();
-+}
-+
-+void GritExportPlugin::_export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) {
-+	const String *source = stripped_sources.getptr(p_path);
-+	if (!source) {
-+		return;
-+	}
-+	if (script_mode == EditorExportPreset::MODE_SCRIPT_TEXT) {
-+		add_file(p_path, source->to_utf8_buffer(), false);
-+		skip();
-+		return;
-+	}
-+	const GDScriptTokenizerBuffer::CompressMode compress_mode = script_mode == EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS_COMPRESSED ? GDScriptTokenizerBuffer::COMPRESS_ZSTD : GDScriptTokenizerBuffer::COMPRESS_NONE;
-+	const Vector<uint8_t> tokens = GDScriptTokenizerBuffer::parse_code_string(*source, compress_mode);
-+	ERR_FAIL_COND_MSG(tokens.is_empty(), vformat("Grit: could not tokenize the stripped \"%s\".", p_path));
-+	add_file(p_path.get_basename() + ".gdc", tokens, true);
 +}
 +
 +bool GritExportPlugin::_begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) {
@@ -7358,10 +7380,10 @@ index 00000000000..ecf031cd952
 +}
 diff --git a/modules/grit/editor/grit_export_plugin.h b/modules/grit/editor/grit_export_plugin.h
 new file mode 100644
-index 00000000000..bb0cbdc5ac7
+index 00000000000..01bcb9e1ee1
 --- /dev/null
 +++ b/modules/grit/editor/grit_export_plugin.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,89 @@
 +#pragma once
 +
 +#include "editor/export/editor_export_plugin.h"
@@ -7370,6 +7392,15 @@ index 00000000000..bb0cbdc5ac7
 +	GDCLASS(GritExportPlugin, EditorExportPlugin);
 +
 +	HashMap<String, String> stripped_sources;
++
++	// Ported from DasDarki/grit #13. Godot sorts export plugins by name
++	// ("GDScript" < "Grit"), and the first plugin that handles a .gd file wins, so
++	// Grit's own _export_file() could never replace a script in the binary-token
++	// modes. Instead the GDScript export plugin asks this override for every script
++	// file, in every script export mode, and exports the stripped source.
++	static bool override_export_source(const String &p_path, String &r_source);
++	void _install_export_source_override();
++	void _clear_export_source_override();
 +
 +	enum ExportMode {
 +		EXPORT_VM_DEBUG,
@@ -7413,12 +7444,10 @@ index 00000000000..bb0cbdc5ac7
 +
 +	Error _build_template(const String &p_generated_dir, bool p_debug, String &r_template_path, bool p_grit = true);
 +	uint64_t customization_hash = 0;
-+	EditorExportPreset::ScriptExportMode script_mode = EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS_COMPRESSED;
 +
 +protected:
 +	virtual Error prepare_export(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path) override;
 +	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) override;
-+	virtual void _export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) override;
 +	virtual void _export_end() override;
 +	virtual bool _begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) override;
 +	virtual Ref<Resource> _customize_resource(const Ref<Resource> &p_resource, const String &p_path) override;
@@ -7442,6 +7471,7 @@ index 00000000000..bb0cbdc5ac7
 +	void _ensure_native_preset();
 +
 +	virtual String get_name() const override { return "Grit"; }
++	virtual ~GritExportPlugin() override;
 +};
 diff --git a/modules/grit/editor/grit_project_compiler.cpp b/modules/grit/editor/grit_project_compiler.cpp
 new file mode 100644
@@ -9062,10 +9092,10 @@ index 00000000000..acdfd9a4f7a
 +}
 diff --git a/modules/grit/register_types.cpp b/modules/grit/register_types.cpp
 new file mode 100644
-index 00000000000..79bf5d9ed0a
+index 00000000000..bdc1fb269fe
 --- /dev/null
 +++ b/modules/grit/register_types.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,102 @@
 +#include "register_types.h"
 +
 +#include "runtime/grit_registry.h"
@@ -9112,12 +9142,11 @@ index 00000000000..79bf5d9ed0a
 +	EditorInspector::add_inspector_plugin(Ref<EditorInspectorPlugin>(memnew(GritSettingsPlugin)));
 +	Ref<GritExportPlugin> export_plugin;
 +	export_plugin.instantiate();
-+	EditorExport *editor_export = EditorExport::get_singleton();
-+	const Vector<Ref<EditorExportPlugin>> other_plugins = editor_export->get_export_plugins();
-+	for (const Ref<EditorExportPlugin> &plugin : other_plugins) {
-+		editor_export->remove_export_plugin(plugin);
-+	}
-+	editor_export->add_export_plugin(export_plugin);
++	// No plugin reordering: Godot sorts export plugins by name, and the GDScript
++	// export plugin consults our source override in every script export mode
++	// (DasDarki/grit #13), so "Grit" no longer depends on running before
++	// "GDScript".
++	EditorExport::get_singleton()->add_export_plugin(export_plugin);
 +	// Debug aid: GRIT_PROBE_NOW=1 runs the provisioning probe at startup so it can be
 +	// exercised headlessly (the normal trigger is opening the export window).
 +	if (!OS::get_singleton()->get_environment("GRIT_PROBE_NOW").is_empty()) {
@@ -9133,9 +9162,6 @@ index 00000000000..79bf5d9ed0a
 +		callable_mp_static(&GritProvisioner::run_engine_probe).call_deferred();
 +	}
 +	print_line(vformat("Grit: Fast export tools active (build %s%s, base %s).", VERSION_FULL_BUILD, patch_stack_version_suffix(), String(GODOT_VERSION_HASH).is_empty() ? String("unknown") : String(GODOT_VERSION_HASH).left(9)));
-+	for (const Ref<EditorExportPlugin> &plugin : other_plugins) {
-+		editor_export->add_export_plugin(plugin);
-+	}
 +}
 +#endif
 +

@@ -171,13 +171,21 @@ the `MAX_CALL_DEPTH` check, so native frames count against the same call-depth l
 `gdscript_editor.cpp` makes `debug_get_stack_level_locals()` return early when the frame has no VM
 stack (`if (!cl->stack)`) — the case for native frames, which otherwise crashed the locals view.
 
-### 5.2 The engine-tree `patches/0001-gdscript-native-call-hooks.patch`
+### 5.2 The engine-tree `patches/` copies of the Grit engine hooks
 
-This layer also creates a file **inside the engine tree** at `<engine>/patches/`. It is not this
-repo's bundle: a 194-line standalone copy of the hook change-set (the same `modules/gdscript`
-friend/factory/`NativeCall`/dispatch edits plus the `core/object/object.h` `GritRuntimeAccess`
-friends). No build file in the applied tree reads it (verified), so it is inert for normal builds —
-a shipped standalone copy of the hook diff, not something `tools/apply.sh` applies.
+This layer also creates files **inside the engine tree** at `<engine>/patches/`. They are not this
+repo's bundle: standalone copies of the upstream hook change-sets, kept for provenance. No build
+file in the applied tree reads them (verified), so they are inert for normal builds — shipped
+standalone copies, not something `tools/apply.sh` applies.
+
+* `0001-gdscript-native-call-hooks.patch` — the 194-line hook change-set (the same
+  `modules/gdscript` friend/factory/`NativeCall`/dispatch edits plus the `core/object/object.h`
+  `GritRuntimeAccess` friends); verbatim from DasDarki/grit's 4.7.2 engine patch.
+* `0002-gdscript-export-source-override.patch` — verbatim from DasDarki/grit #13 (AkibaAT's
+  commit): `GDScriptLanguage::set_export_source_override()` and the GDScript export plugin's use
+  of it. The 4.8 integration of those two edits lives in this layer's `modules/gdscript/gdscript.h`
+  and `modules/gdscript/register_types.cpp` (4.8 renamed the export plugin class to
+  `GDScriptExportPlugin`); the vendored copy targets 4.7.2 and does not apply to 4.8 as-is.
 
 ### 5.3 Regression test `packed_array_temporary_reuse`
 
