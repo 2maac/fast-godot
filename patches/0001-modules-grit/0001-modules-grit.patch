@@ -7744,10 +7744,10 @@ index 00000000000..72e068203e9
 +};
 diff --git a/modules/grit/editor/grit_provisioner.cpp b/modules/grit/editor/grit_provisioner.cpp
 new file mode 100644
-index 00000000000..0389beca80c
+index 00000000000..fe15165b02a
 --- /dev/null
 +++ b/modules/grit/editor/grit_provisioner.cpp
-@@ -0,0 +1,794 @@
+@@ -0,0 +1,822 @@
 +#include "grit_provisioner.h"
 +
 +#include "core/config/project_settings.h"
@@ -8033,6 +8033,41 @@ index 00000000000..0389beca80c
 +	return String();
 +}
 +
++// Collects the bundle's .patch files, recursively: the stack keeps them in
++// per-layer folders (patches/0001-modules-grit/0001-modules-grit.patch since the
++// 2026-12-05 restructure), while older bundles kept them flat in patches/. Files
++// come before subfolders at each level and both are sorted, so a recursive walk
++// applies the layers in 0001 ... 0099 order in both layouts. Paths are returned
++// relative to p_dir.
++static void _collect_patch_files(const String &p_dir, const String &p_prefix, Vector<String> &r_patches) {
++	Ref<DirAccess> dir = DirAccess::open(p_dir);
++	if (dir.is_null()) {
++		return;
++	}
++	Vector<String> files;
++	Vector<String> folders;
++	dir->list_dir_begin();
++	for (String name = dir->get_next(); !name.is_empty(); name = dir->get_next()) {
++		if (name.begins_with(".")) {
++			continue;
++		}
++		if (dir->current_is_dir()) {
++			folders.push_back(name);
++		} else if (name.ends_with(".patch")) {
++			files.push_back(name);
++		}
++	}
++	dir->list_dir_end();
++	files.sort();
++	folders.sort();
++	for (const String &file : files) {
++		r_patches.push_back(p_prefix.is_empty() ? file : p_prefix.path_join(file));
++	}
++	for (const String &folder : folders) {
++		_collect_patch_files(p_dir.path_join(folder), p_prefix.is_empty() ? folder : p_prefix.path_join(folder), r_patches);
++	}
++}
++
 +// Applies the stack's patch layers in order with the system git. The tree is a
 +// plain directory (no .git), which git apply supports; the patches are generated
 +// against exactly the pinned Godot commit, so a straight apply is enough.
@@ -8055,18 +8090,11 @@ index 00000000000..0389beca80c
 +		return false;
 +	}
 +	Vector<String> patches;
-+	dir->list_dir_begin();
-+	for (String name = dir->get_next(); !name.is_empty(); name = dir->get_next()) {
-+		if (!dir->current_is_dir() && name.ends_with(".patch")) {
-+			patches.push_back(name);
-+		}
-+	}
-+	dir->list_dir_end();
++	_collect_patch_files(p_patches_dir, String(), patches);
 +	if (patches.is_empty()) {
 +		r_error = vformat("no .patch files in %s.", p_patches_dir);
 +		return false;
 +	}
-+	patches.sort();
 +
 +	EditorProgress progress("grit_apply_engine_patches", TTR("Preparing the engine source"), patches.size(), true);
 +	for (int i = 0; i < patches.size(); i++) {
@@ -8358,10 +8386,10 @@ index 00000000000..0389beca80c
 +		error = "the downloaded patch stack has no top-level folder.";
 +		return String();
 +	}
-+	// The stack archive keeps a self-contained bundle in patches/ (patch files +
-+	// layers/ + upstream.lock; single-stack layout since 2026-11-26, no version
-+	// subfolder). Builds before that look for patches/<ref>/ and cannot use a
-+	// restructured archive; the two need to be updated together.
++	// The stack archive keeps its bundle in patches/: upstream.lock, the per-layer
++	// folders (0001-modules-grit/0001-modules-grit.patch since the 2026-12-05
++	// restructure) and their READMEs. The apply step finds the .patch files
++	// recursively, so archives from the older flat layout still work too.
 +	const String stack_dir = stack_root.path_join("patches");
 +	const String commit = _read_upstream_commit(stack_dir, &error);
 +	if (commit.is_empty()) {

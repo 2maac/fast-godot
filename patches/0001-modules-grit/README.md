@@ -208,9 +208,10 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
 * `grit_provisioner.*` — per-machine toolchain handling: editor setting
   `grit/settings/toolchain_root_folder_path` (with migration from `grit/settings/toolchain_root`
   and `grit/toolchain/root` and a purge of every other `grit/*` editor setting), completeness
-  probes per platform, `.download` bootstrap (downloads the `4.8-rc1` branch archive of this
+  probes per platform, `.download` bootstrap (downloads the `4.8-rc3` branch archive of this
   repo, reads `patches/upstream.lock`, downloads Godot at that commit, `git apply`s every
-  `patches/*/*.patch`, verifies a 4.8 tree, moves it to `<toolchain>/engine/source`), the
+  `patches/*/*.patch` found recursively in layer order, verifies a 4.8 tree, moves it to
+  `<toolchain>/engine/source`), the
   "Download Build Tools" flow that runs `tools/toolchain/download_toolchain.{sh,cmd}` with a
   progress dialog, `python_for_build()` (bundled toolchain Python, probed, else system
   `python3`/`python`), and `write_build_env()` (writes `<engine>/bin/grit/build_env.json` with
@@ -680,8 +681,9 @@ scripts that used to exercise exported Fast builds.
   `grit_provisioner.h` and `_resolve_engine_root()` that mention one — trust the code. The only
   download is the toolchain bootstrap (`GRIT_DOWNLOAD_NOW` / the dialog's **Download Build
   Tools** button, via `tools/toolchain/download_toolchain.{sh,cmd}`), and the bootstrap needs
-  `curl`, `tar` and a system `git` (it fetches the `4.8-rc1` branch archive of this repo, reads
-  `patches/upstream.lock`, downloads Godot at that commit and applies every `patches/*/*.patch`).
+  `curl`, `tar` and a system `git` (it fetches the `4.8-rc3` branch archive of this repo, reads
+  `patches/upstream.lock`, downloads Godot at that commit and applies every `patches/*/*.patch`
+  found recursively, in layer order).
 * Engine source and toolchain folder must both live **outside the project**; the plugin refuses
   the export otherwise (it would be scanned/compiled/packed). A leftover engine checkout inside
   `res://` (has `SConstruct` + `tools/grit_build.py`) is named explicitly.
