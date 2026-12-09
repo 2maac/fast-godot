@@ -385,10 +385,10 @@ index 00000000000..25075e25fc8
 +
 diff --git a/modules/grit/compiler/grit_cpp_emitter.cpp b/modules/grit/compiler/grit_cpp_emitter.cpp
 new file mode 100644
-index 00000000000..0237e3e8e59
+index 00000000000..72dfe0ce20e
 --- /dev/null
 +++ b/modules/grit/compiler/grit_cpp_emitter.cpp
-@@ -0,0 +1,2734 @@
+@@ -0,0 +1,2774 @@
 +#include "grit_cpp_emitter.h"
 +
 +// Math utilities whose VM implementation is literally `return Math::x(args);`
@@ -396,12 +396,16 @@ index 00000000000..0237e3e8e59
 +// directly drops the indirect PTRUtilityFunction dispatch, the void* argument
 +// array and the intermediate temporary, and lets the compiler inline.
 +// Only functions that take and return plain doubles qualify; floor/ceil/round
-+// take a Variant and are deliberately absent.
++// take a Variant on the VM side, so they are handled separately by
++// write_inline_rounded_utility(), which specializes them when the operand is
++// statically a float or an int.
 +static const char *inline_math(const StringName &p_name, int p_argcount) {
-+	static const char *unary_names[] = { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log", "deg_to_rad", "rad_to_deg" };
-+	static const char *unary_calls[] = { "Math::sin", "Math::cos", "Math::tan", "Math::asin", "Math::acos", "Math::atan", "Math::sinh", "Math::cosh", "Math::tanh", "Math::sqrt", "Math::exp", "Math::log", "Math::deg_to_rad", "Math::rad_to_deg" };
++	static const char *unary_names[] = { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log", "deg_to_rad", "rad_to_deg", "absf" };
++	static const char *unary_calls[] = { "Math::sin", "Math::cos", "Math::tan", "Math::asin", "Math::acos", "Math::atan", "Math::sinh", "Math::cosh", "Math::tanh", "Math::sqrt", "Math::exp", "Math::log", "Math::deg_to_rad", "Math::rad_to_deg", "Math::abs" };
 +	static const char *binary_names[] = { "atan2", "pow", "fmod" };
 +	static const char *binary_calls[] = { "Math::atan2", "Math::pow", "Math::fmod" };
++	static const char *ternary_names[] = { "clampf" };
++	static const char *ternary_calls[] = { "CLAMP" };
 +	if (p_argcount == 1) {
 +		for (int i = 0; i < int(sizeof(unary_names) / sizeof(unary_names[0])); i++) {
 +			if (p_name == unary_names[i]) {
@@ -412,6 +416,12 @@ index 00000000000..0237e3e8e59
 +		for (int i = 0; i < int(sizeof(binary_names) / sizeof(binary_names[0])); i++) {
 +			if (p_name == binary_names[i]) {
 +				return binary_calls[i];
++			}
++		}
++	} else if (p_argcount == 3) {
++		for (int i = 0; i < int(sizeof(ternary_names) / sizeof(ternary_names[0])); i++) {
++			if (p_name == ternary_names[i]) {
++				return ternary_calls[i];
 +			}
 +		}
 +	}
@@ -2229,6 +2239,33 @@ index 00000000000..0237e3e8e59
 +	return true;
 +}
 +
++bool GritCppEmitter::write_inline_rounded_utility(const GritStatement &p_statement, Scope &r_scope, LocalVector<String> &r_core) {
++	if (p_statement.opcode != GritOpcode::CALL_UTILITY || p_statement.operands.size() != 1) {
++		return false;
++	}
++	String math;
++	if (p_statement.name == StringName("round")) {
++		math = "Math::round";
++	} else if (p_statement.name == StringName("floor")) {
++		math = "Math::floor";
++	} else if (p_statement.name == StringName("ceil")) {
++		math = "Math::ceil";
++	} else {
++		return false;
++	}
++	const GritOperand &argument = p_statement.operands[0];
++	const Variant::Type type = static_type_of(argument);
++	if (type == Variant::FLOAT) {
++		assign_value(p_statement.target, math + "(*" + pointer_input(argument, Variant::FLOAT, r_scope) + ")", Variant::FLOAT, r_scope, r_core);
++		return true;
++	}
++	if (type == Variant::INT) {
++		assign_value(p_statement.target, "*" + pointer_input(argument, Variant::INT, r_scope), Variant::INT, r_scope, r_core);
++		return true;
++	}
++	return false;
++}
++
 +void GritCppEmitter::write_call(const GritStatement &p_statement) {
 +	if (write_direct_call(p_statement) || write_type_of(p_statement)) {
 +		return;
@@ -2263,6 +2300,9 @@ index 00000000000..0237e3e8e59
 +			core.push_back(checked("GritRuntime::call_super(" + string_name(p_statement.name) + ", " + arguments + ", " + argument_count + ", " + variant_target(target, scope) + ", frame, " + line + ")"));
 +		} break;
 +		case GritOpcode::CALL_UTILITY: {
++			if (write_inline_rounded_utility(p_statement, scope, core)) {
++				break;
++			}
 +			const String arguments = arguments_array(p_statement, 0, scope);
 +			const String result = variant_target(target, scope);
 +			if (p_statement.validated) {
@@ -3125,10 +3165,10 @@ index 00000000000..0237e3e8e59
 +}
 diff --git a/modules/grit/compiler/grit_cpp_emitter.h b/modules/grit/compiler/grit_cpp_emitter.h
 new file mode 100644
-index 00000000000..bb41f2dc7e7
+index 00000000000..c8219ccad73
 --- /dev/null
 +++ b/modules/grit/compiler/grit_cpp_emitter.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,155 @@
 +#pragma once
 +
 +#include "grit_ir.h"
@@ -3252,6 +3292,7 @@ index 00000000000..bb41f2dc7e7
 +	void write_call(const GritStatement &p_statement);
 +	bool write_direct_call(const GritStatement &p_statement);
 +	bool write_type_of(const GritStatement &p_statement);
++	bool write_inline_rounded_utility(const GritStatement &p_statement, Scope &r_scope, LocalVector<String> &r_core);
 +	void write_generic_call(const GritStatement &p_statement, Scope &r_scope, LocalVector<String> &r_core);
 +	void write_control(const GritStatement &p_statement);
 +	bool write_typed_for_each(const GritStatement &p_statement);
