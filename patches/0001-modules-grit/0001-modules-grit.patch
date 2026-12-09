@@ -5176,10 +5176,10 @@ index 00000000000..058b73ee737
 +};
 diff --git a/modules/grit/compiler/grit_recording_code_generator.cpp b/modules/grit/compiler/grit_recording_code_generator.cpp
 new file mode 100644
-index 00000000000..cc53a684d4a
+index 00000000000..43d19357844
 --- /dev/null
 +++ b/modules/grit/compiler/grit_recording_code_generator.cpp
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,702 @@
 +#include "grit_recording_code_generator.h"
 +
 +#include "grit/runtime/grit_runtime_access.h"
@@ -5212,6 +5212,18 @@ index 00000000000..cc53a684d4a
 +		return root->get_script_path().is_absolute_path();
 +	}
 +	return script == root;
++}
++
++String GritScriptRecording::make_function_id(const String &p_class_path, const StringName &p_name) {
++	return p_class_path + "::" + String(p_name);
++}
++
++void GritScriptRecording::add_untyped_return(const String &p_class_path, const StringName &p_name) {
++	untyped_return_functions.insert(make_function_id(p_class_path, p_name));
++}
++
++bool GritScriptRecording::has_untyped_return(const String &p_class_path, const StringName &p_name) const {
++	return untyped_return_functions.has(make_function_id(p_class_path, p_name));
 +}
 +
 +void GritRecordingCodeGenerator::reject(const String &p_reason) {
@@ -5327,6 +5339,9 @@ index 00000000000..cc53a684d4a
 +	is_recording = recording && recording->should_record(p_script);
 +	class_path = is_recording ? GritRegistry::make_class_path(p_script) : String();
 +	native_base = is_recording ? p_script->get_instance_base_type() : StringName();
++	if (is_recording && recording->has_untyped_return(class_path, p_function_name)) {
++		signature.return_type = GDScriptDataType();
++	}
 +	if (is_recording) {
 +		builder.begin(p_script->get_script_path(), p_function_name, p_return_type);
 +	}
@@ -5869,10 +5884,10 @@ index 00000000000..cc53a684d4a
 +}
 diff --git a/modules/grit/compiler/grit_recording_code_generator.h b/modules/grit/compiler/grit_recording_code_generator.h
 new file mode 100644
-index 00000000000..9d8cc4ecfdc
+index 00000000000..55822aa8bb7
 --- /dev/null
 +++ b/modules/grit/compiler/grit_recording_code_generator.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,145 @@
 +#pragma once
 +
 +#include "grit_function_builder.h"
@@ -5882,10 +5897,15 @@ index 00000000000..9d8cc4ecfdc
 +
 +#include "modules/gdscript/gdscript_byte_codegen.h"
 +
++#include "core/templates/hash_set.h"
++
 +class GritScriptRecording {
 +	static thread_local GritScriptRecording *current;
 +
 +	GritScriptRecording *previous = nullptr;
++	HashSet<String> untyped_return_functions;
++
++	static String make_function_id(const String &p_class_path, const StringName &p_name);
 +
 +public:
 +	const GDScript *script = nullptr;
@@ -5894,6 +5914,8 @@ index 00000000000..9d8cc4ecfdc
 +	static GritScriptRecording *get_current() { return current; }
 +
 +	bool should_record(const GDScript *p_script) const;
++	void add_untyped_return(const String &p_class_path, const StringName &p_name);
++	bool has_untyped_return(const String &p_class_path, const StringName &p_name) const;
 +
 +	explicit GritScriptRecording(const GDScript *p_script);
 +	~GritScriptRecording();
@@ -7475,10 +7497,10 @@ index 00000000000..01bcb9e1ee1
 +};
 diff --git a/modules/grit/editor/grit_project_compiler.cpp b/modules/grit/editor/grit_project_compiler.cpp
 new file mode 100644
-index 00000000000..20e3b252b3e
+index 00000000000..7f6a2cbce51
 --- /dev/null
 +++ b/modules/grit/editor/grit_project_compiler.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,266 @@
 +#include "grit_project_compiler.h"
 +
 +#include "grit_script_stripper.h"
@@ -7488,13 +7510,14 @@ index 00000000000..20e3b252b3e
 +
 +#include "modules/gdscript/gdscript.h"
 +#include "modules/gdscript/gdscript_cache.h"
++#include "modules/gdscript/gdscript_parser.h"
 +
 +#include "core/crypto/crypto_core.h"
 +#include "core/io/dir_access.h"
 +#include "core/io/file_access.h"
 +#include "core/io/resource_loader.h"
 +
-+static constexpr const char *GRIT_FORMAT_VERSION = "grit-format-5";
++static constexpr const char *GRIT_FORMAT_VERSION = "grit-format-6";
 +
 +void GritProjectCompiler::collect_files(const String &p_directory, Vector<String> &r_scripts, Vector<String> &r_resources) {
 +	Ref<DirAccess> directory = DirAccess::open(p_directory);
@@ -7617,6 +7640,22 @@ index 00000000000..20e3b252b3e
 +	return strippable;
 +}
 +
++static void collect_untyped_returns(const GDScriptParser::ClassNode *p_class, const String &p_class_path, GritScriptRecording &r_recording) {
++	for (const GDScriptParser::ClassNode::Member &member : p_class->members) {
++		if (member.type == GDScriptParser::ClassNode::Member::CLASS) {
++			collect_untyped_returns(member.m_class, p_class_path + "::" + String(member.m_class->identifier->name), r_recording);
++			continue;
++		}
++		if (member.type != GDScriptParser::ClassNode::Member::FUNCTION || member.function->return_type != nullptr) {
++			continue;
++		}
++		const StringName &name = member.function->identifier->name;
++		if (name != GDScriptLanguage::get_singleton()->strings._init && name != GDScriptLanguage::get_singleton()->strings._static_init) {
++			r_recording.add_untyped_return(p_class_path, name);
++		}
++	}
++}
++
 +static String normalize_newlines(const String &p_source) {
 +	return p_source.replace("\r\n", "\n").replace("\r", "\n");
 +}
@@ -7637,6 +7676,10 @@ index 00000000000..20e3b252b3e
 +	}
 +
 +	GritScriptRecording recording(script.ptr());
++	GDScriptParser parser;
++	if (parser.parse(p_source.code, p_source.path, false) == OK) {
++		collect_untyped_returns(parser.get_tree(), p_source.path, recording);
++	}
 +	error = script->reload(true);
 +	if (error != OK) {
 +		ERR_PRINT(vformat("Grit: could not compile \"%s\".", p_source.path));
@@ -12374,10 +12417,10 @@ index 00000000000..5b61b17a8d8
 +};
 diff --git a/modules/grit/tests/test_grit.h b/modules/grit/tests/test_grit.h
 new file mode 100644
-index 00000000000..96c6293a53a
+index 00000000000..2fbbaeb2ed4
 --- /dev/null
 +++ b/modules/grit/tests/test_grit.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,123 @@
 +#pragma once
 +
 +#include "tests/test_macros.h"
@@ -12480,6 +12523,22 @@ index 00000000000..96c6293a53a
 +		own_lambdas += p_payload;
 +	});
 +	CHECK_MESSAGE(own_lambdas == 3, "The function keeps exactly its own two lambdas.");
++}
++
++// Port of DasDarki/grit #9: the project compiler marks functions overriding an untyped base
++// function before each script is reloaded, and the recording generator records them as Variant
++// (the bytecode signature would otherwise carry the base's concrete return type and reject the
++// variantly typed returns at attach time).
++TEST_CASE("[Modules][Grit] Untyped override returns are tracked per class path and function") {
++	GritScriptRecording recording(nullptr);
++	CHECK_FALSE(recording.has_untyped_return("res://a.gd", "f"));
++	recording.add_untyped_return("res://a.gd", "f");
++	CHECK(recording.has_untyped_return("res://a.gd", "f"));
++	CHECK_FALSE(recording.has_untyped_return("res://a.gd", "g"));
++	CHECK_FALSE(recording.has_untyped_return("res://b.gd", "f"));
++	recording.add_untyped_return("res://a.gd::Inner", "g");
++	CHECK(recording.has_untyped_return("res://a.gd::Inner", "g"));
++	CHECK_FALSE(recording.has_untyped_return("res://a.gd", "g"));
 +}
 +
 +}

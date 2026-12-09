@@ -183,6 +183,15 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
 * **`grit_signature.*`** — canonical signature strings
   (`(param types) -> ret optional N`, e.g. `Script(MyClass)`, `Array[int]`) used as the
   stale-template guard at attach time.
+* **Untyped override returns** (DasDarki/grit #9). For a function overriding an untyped base
+  function the parser reports no declared return type, while the bytecode signature the
+  recorder sees carries the base's concrete type. Recording that type would make the native
+  signature reject the real (variantly typed) returns at attach time, so the project compiler
+  parses each script once before `reload()` (`collect_untyped_returns()` in
+  `grit_project_compiler.cpp`) and marks such functions in the `GritScriptRecording`; the
+  recording generator then records them with a `Variant` return type. Untyped `_init` /
+  `_static_init` are skipped (the engine handles those). The fingerprint format was bumped for
+  this change, see §2.4.
 * **`grit_function_nesting.h`** — thread-local nesting bookkeeping shared by the recording and
   runtime generators; assigns lambda keys with per-(name,line) ordinals and has
   `mark_newline()`/`mark_assert()` so lambdas created inside `assert()` calls are not registered
@@ -196,7 +205,7 @@ by 0003/0005/0099. Grit originates from the upstream MIT-licensed
   for owned `GDScript` objects. Sources are sorted; each script is `reload(true)`-ed inside a
   `GritScriptRecording` (a script with unsaved edits is refused: *"Save all scripts before
   exporting"*). It computes the fingerprint
-  `SHA-256("grit-format-5"[+"\nstripped"] + for each sorted source: "\n<path>\n<length>\n" + code)`,
+  `SHA-256("grit-format-6"[+"\nstripped"] + for each sorted source: "\n<path>\n<length>\n" + code)`,
   decides which functions may be stripped, optionally runs `GritScriptStripper`, and writes the
   generated sources and fingerprint through `GritSourceWriter`. `Report` carries fingerprint,
   script/function/native/stripped counts and the `stripped_sources` map.
@@ -676,7 +685,8 @@ scripts that used to exercise exported Fast builds.
   regenerate the template whenever scripts change (the export does this anyway).
 * Stripping implies key obfuscation (`sha256(key)[:24]` in the generated file); the registry is
   told `keys_obfuscated(true)` from the generated registry file.
-* Fingerprint format is `"grit-format-5"`; bump it (and delete stale profile trees/templates)
+* Fingerprint format is `"grit-format-6"` (bumped from 5 when untyped override returns became
+  `Variant`, DasDarki/grit #9); bump it (and delete stale profile trees/templates)
   when the generated-code ABI changes. Fingerprint mismatch = VM fallback with a warning;
   mismatch on a **stripped** pack = deliberate crash.
 
