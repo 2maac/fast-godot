@@ -385,7 +385,7 @@ index 00000000000..25075e25fc8
 +
 diff --git a/modules/grit/compiler/grit_cpp_emitter.cpp b/modules/grit/compiler/grit_cpp_emitter.cpp
 new file mode 100644
-index 00000000000..72dfe0ce20e
+index 00000000000..be1de4b5efc
 --- /dev/null
 +++ b/modules/grit/compiler/grit_cpp_emitter.cpp
 @@ -0,0 +1,2774 @@
@@ -400,8 +400,8 @@ index 00000000000..72dfe0ce20e
 +// write_inline_rounded_utility(), which specializes them when the operand is
 +// statically a float or an int.
 +static const char *inline_math(const StringName &p_name, int p_argcount) {
-+	static const char *unary_names[] = { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log", "deg_to_rad", "rad_to_deg", "absf" };
-+	static const char *unary_calls[] = { "Math::sin", "Math::cos", "Math::tan", "Math::asin", "Math::acos", "Math::atan", "Math::sinh", "Math::cosh", "Math::tanh", "Math::sqrt", "Math::exp", "Math::log", "Math::deg_to_rad", "Math::rad_to_deg", "Math::abs" };
++	static const char *unary_names[] = { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log", "deg_to_rad", "rad_to_deg", "absf", "roundf", "floorf", "ceilf" };
++	static const char *unary_calls[] = { "Math::sin", "Math::cos", "Math::tan", "Math::asin", "Math::acos", "Math::atan", "Math::sinh", "Math::cosh", "Math::tanh", "Math::sqrt", "Math::exp", "Math::log", "Math::deg_to_rad", "Math::rad_to_deg", "Math::abs", "Math::round", "Math::floor", "Math::ceil" };
 +	static const char *binary_names[] = { "atan2", "pow", "fmod" };
 +	static const char *binary_calls[] = { "Math::atan2", "Math::pow", "Math::fmod" };
 +	static const char *ternary_names[] = { "clampf" };
