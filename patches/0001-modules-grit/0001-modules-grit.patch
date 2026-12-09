@@ -5176,10 +5176,10 @@ index 00000000000..058b73ee737
 +};
 diff --git a/modules/grit/compiler/grit_recording_code_generator.cpp b/modules/grit/compiler/grit_recording_code_generator.cpp
 new file mode 100644
-index 00000000000..82b50f6585a
+index 00000000000..cc53a684d4a
 --- /dev/null
 +++ b/modules/grit/compiler/grit_recording_code_generator.cpp
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,687 @@
 +#include "grit_recording_code_generator.h"
 +
 +#include "grit/runtime/grit_runtime_access.h"
@@ -5334,6 +5334,7 @@ index 00000000000..82b50f6585a
 +
 +GDScriptFunction *GritRecordingCodeGenerator::write_end() {
 +	GDScriptFunction *function = bytecode.write_end();
++	nesting.leave();
 +	String root_key;
 +	if (is_recording) {
 +		GritFunction recorded = builder.finish(initial_line, signature.describe());
@@ -8650,10 +8651,10 @@ index 00000000000..efa6d680f6d
 +};
 diff --git a/modules/grit/editor/grit_script_stripper.cpp b/modules/grit/editor/grit_script_stripper.cpp
 new file mode 100644
-index 00000000000..2819691157f
+index 00000000000..a9d49454b9e
 --- /dev/null
 +++ b/modules/grit/editor/grit_script_stripper.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,132 @@
 +#include "grit_script_stripper.h"
 +
 +#include "modules/gdscript/gdscript_analyzer.h"
@@ -8667,15 +8668,7 @@ index 00000000000..2819691157f
 +	lines.write[p_line - 1] = original.ends_with("\r") ? p_text + "\r" : p_text;
 +}
 +
-+String GritScriptStripper::node_text(const GDScriptParser::Node *p_node) const {
-+	if (!p_node || p_node->start_line != p_node->end_line || p_node->start_line < 1 || p_node->start_line > lines.size()) {
-+		return String();
-+	}
-+	const String &line = lines[p_node->start_line - 1];
-+	return line.substr(p_node->start_column - 1, p_node->end_column - p_node->start_column).strip_edges();
-+}
-+
-+String GritScriptStripper::stub(const GDScriptParser::DataType &p_type, const GDScriptParser::Node *p_type_node) const {
++String GritScriptStripper::stub(const GDScriptParser::DataType &p_type, const GDScriptParser::TypeNode *p_type_node) const {
 +	switch (p_type.kind) {
 +		case GDScriptParser::DataType::BUILTIN:
 +			switch (p_type.builtin_type) {
@@ -8689,7 +8682,16 @@ index 00000000000..2819691157f
 +					return "return " + Variant::get_type_name(p_type.builtin_type) + "()";
 +			}
 +		case GDScriptParser::DataType::ENUM: {
-+			const String type_text = node_text(p_type_node);
++			if (!p_type_node) {
++				return String();
++			}
++			String type_text;
++			for (int i = 0; i < p_type_node->type_chain.size(); i++) {
++				if (i > 0) {
++					type_text += ".";
++				}
++				type_text += String(p_type_node->type_chain[i]->name);
++			}
 +			return type_text.is_empty() ? String() : "return 0 as " + type_text;
 +		}
 +		case GDScriptParser::DataType::NATIVE:
@@ -8777,14 +8779,20 @@ index 00000000000..2819691157f
 +
 +	strip_class(parser.get_tree(), p_path);
 +	r_stripped = String("\n").join(lines);
++	GDScriptParser verify_parser;
++	Error verify_error = verify_parser.parse(r_stripped, p_path, false);
++	if (verify_error != OK) {
++		ERR_PRINT(vformat("Grit: stripped script \"%s\" failed to parse.", p_path));
++		return verify_error;
++	}
 +	return OK;
 +}
 diff --git a/modules/grit/editor/grit_script_stripper.h b/modules/grit/editor/grit_script_stripper.h
 new file mode 100644
-index 00000000000..802a339a549
+index 00000000000..637eb511b7b
 --- /dev/null
 +++ b/modules/grit/editor/grit_script_stripper.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,24 @@
 +#pragma once
 +
 +#include "modules/gdscript/gdscript_parser.h"
@@ -8800,8 +8808,7 @@ index 00000000000..802a339a549
 +	void strip_class(const GDScriptParser::ClassNode *p_class, const String &p_class_path);
 +	void strip_function(const GDScriptParser::FunctionNode *p_function, const String &p_id, const String &p_stub);
 +	void strip_accessor(const GDScriptParser::FunctionNode *p_accessor, const String &p_class_path, const String &p_stub);
-+	String node_text(const GDScriptParser::Node *p_node) const;
-+	String stub(const GDScriptParser::DataType &p_type, const GDScriptParser::Node *p_type_node) const;
++	String stub(const GDScriptParser::DataType &p_type, const GDScriptParser::TypeNode *p_type_node) const;
 +	void set_line(int p_line, const String &p_text);
 +
 +public:
@@ -9179,10 +9186,10 @@ index 00000000000..08aff52d979
 +void uninitialize_grit_module(ModuleInitializationLevel p_level);
 diff --git a/modules/grit/runtime/grit_function_nesting.h b/modules/grit/runtime/grit_function_nesting.h
 new file mode 100644
-index 00000000000..cbe82cae95d
+index 00000000000..08edb2d9b65
 --- /dev/null
 +++ b/modules/grit/runtime/grit_function_nesting.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,86 @@
 +#pragma once
 +
 +#include "grit_registry.h"
@@ -9203,10 +9210,19 @@ index 00000000000..cbe82cae95d
 +
 +	GritFunctionNesting *parent = nullptr;
 +	GritFunctionNesting *root = this;
++	bool active = true;
 +	LocalVector<Entry> entries;
 +	uint32_t debug_mark = 0;
 +
 +public:
++	void leave() {
++		if (!active) {
++			return;
++		}
++		active = false;
++		current = parent;
++	}
++
 +	bool is_nested() const { return parent != nullptr; }
 +
 +	void add(const StringName &p_name, int p_line, Payload &&p_payload) {
@@ -9254,7 +9270,7 @@ index 00000000000..cbe82cae95d
 +	}
 +
 +	~GritFunctionNesting() {
-+		current = parent;
++		leave();
 +	}
 +
 +	GritFunctionNesting(const GritFunctionNesting &) = delete;
@@ -11237,10 +11253,10 @@ index 00000000000..a45b0dc5388
 +}
 diff --git a/modules/grit/runtime/grit_runtime.h b/modules/grit/runtime/grit_runtime.h
 new file mode 100644
-index 00000000000..c0870a6351a
+index 00000000000..ea5fb69205c
 --- /dev/null
 +++ b/modules/grit/runtime/grit_runtime.h
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,782 @@
 +#pragma once
 +
 +#include "grit_runtime_access.h"
@@ -11790,14 +11806,28 @@ index 00000000000..c0870a6351a
 +	return &p_accessor;
 +}
 +
-+_FORCE_INLINE_ const PropertyAccessor *member_getter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
++_FORCE_INLINE_ const PropertyAccessor *resolve_member_getter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
 +	const PropertyAccessors *accessors = property_accessors(p_object, r_cache, p_name);
 +	return accessors ? usable_accessor(accessors->getter, p_object, p_type) : nullptr;
 +}
 +
-+_FORCE_INLINE_ const PropertyAccessor *member_setter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
++_FORCE_INLINE_ const PropertyAccessor *resolve_member_setter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
 +	const PropertyAccessors *accessors = property_accessors(p_object, r_cache, p_name);
 +	return accessors ? usable_accessor(accessors->setter, p_object, p_type) : nullptr;
++}
++
++_FORCE_INLINE_ const PropertyAccessor *member_getter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
++	if (unlikely(!p_object) || GritRuntimeAccess::has_extension(p_object)) {
++		return nullptr;
++	}
++	return resolve_member_getter(p_object, r_cache, p_name, p_type);
++}
++
++_FORCE_INLINE_ const PropertyAccessor *member_setter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
++	if (unlikely(!p_object) || GritRuntimeAccess::has_extension(p_object)) {
++		return nullptr;
++	}
++	return resolve_member_setter(p_object, r_cache, p_name, p_type);
 +}
 +
 +_FORCE_INLINE_ const PropertyAccessor *named_getter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
@@ -11808,7 +11838,7 @@ index 00000000000..c0870a6351a
 +	if (instance && script_intercepts_get(instance, p_name)) {
 +		return nullptr;
 +	}
-+	return member_getter(p_object, r_cache, p_name, p_type);
++	return resolve_member_getter(p_object, r_cache, p_name, p_type);
 +}
 +
 +_FORCE_INLINE_ const PropertyAccessor *named_setter(Object *p_object, PropertyCache &r_cache, const StringName &p_name, Variant::Type p_type) {
@@ -11819,7 +11849,7 @@ index 00000000000..c0870a6351a
 +	if (instance && script_intercepts_set(instance, p_name)) {
 +		return nullptr;
 +	}
-+	return member_setter(p_object, r_cache, p_name, p_type);
++	return resolve_member_setter(p_object, r_cache, p_name, p_type);
 +}
 +
 +Variant read_object_property(const PropertyAccessor &p_getter, Object *p_object);
@@ -12124,10 +12154,10 @@ index 00000000000..77028e9ce29
 +};
 diff --git a/modules/grit/runtime/grit_runtime_code_generator.cpp b/modules/grit/runtime/grit_runtime_code_generator.cpp
 new file mode 100644
-index 00000000000..b1dc74490d4
+index 00000000000..1a39e63996d
 --- /dev/null
 +++ b/modules/grit/runtime/grit_runtime_code_generator.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,81 @@
 +#include "grit_runtime_code_generator.h"
 +
 +#include "grit_registry.h"
@@ -12188,6 +12218,8 @@ index 00000000000..b1dc74490d4
 +	const String class_path = script ? GritRegistry::make_class_path(script) : String();
 +	const bool is_native_candidate = compiled_function && !class_path.is_empty();
 +	const String key = is_native_candidate ? GritRegistry::make_key(class_path, function_name, initial_line) : String();
++
++	nesting.leave();
 +
 +	if (nesting.is_nested()) {
 +		if (is_native_candidate) {
@@ -12316,10 +12348,10 @@ index 00000000000..5b61b17a8d8
 +};
 diff --git a/modules/grit/tests/test_grit.h b/modules/grit/tests/test_grit.h
 new file mode 100644
-index 00000000000..eb57e4076ca
+index 00000000000..96c6293a53a
 --- /dev/null
 +++ b/modules/grit/tests/test_grit.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,107 @@
 +#pragma once
 +
 +#include "tests/test_macros.h"
@@ -12328,6 +12360,7 @@ index 00000000000..eb57e4076ca
 +
 +#include "modules/grit/compiler/grit_recording_code_generator.h"
 +#include "modules/grit/compiler/grit_source_writer.h"
++#include "modules/grit/runtime/grit_function_nesting.h"
 +#include "modules/grit/runtime/grit_registry.h"
 +
 +#include "modules/gdscript/tests/gdscript_test_runner.h"
@@ -12375,6 +12408,180 @@ index 00000000000..eb57e4076ca
 +	const GritRegistry *registry = GritRegistry::get_singleton();
 +	REQUIRE(registry != nullptr);
 +	print_line(vformat("Grit coverage: %d native functions registered, %d attached.", registry->get_function_count(), registry->get_attached_count()));
++}
++
++// Port of DasDarki/grit #10 (AkibaAT's commit, regression test by newTomas): a function's frame is open while its
++// code is generated, and its lambdas are compiled in that time. Attaching the function afterwards builds its
++// constants, which may load and compile a script that no declaration names (a stripped export keeps no function
++// bodies): that script's functions are top-level, with lambdas of their own. Leaving the frame at the end of code
++// generation keeps them from being taken as lambdas of the attaching function.
++TEST_CASE("[Modules][Grit] A function that left its nesting frame takes no later function as a lambda") {
++	GritFunctionNesting<int> function;
++	{
++		GritFunctionNesting<int> lambda;
++		CHECK(lambda.is_nested());
++		lambda.add(StringName("first"), 2, 1);
++		lambda.leave();
++	}
++	{
++		GritFunctionNesting<int> lambda;
++		CHECK_MESSAGE(lambda.is_nested(), "A lambda that left its frame leaves the function's frame open.");
++		lambda.add(StringName("second"), 4, 2);
++		lambda.leave();
++	}
++	function.leave();
++
++	int other_lambdas = 0;
++	{
++		GritFunctionNesting<int> other_script_function;
++		CHECK_FALSE(other_script_function.is_nested());
++		{
++			GritFunctionNesting<int> its_lambda;
++			CHECK(its_lambda.is_nested());
++			its_lambda.add(StringName("lambda"), 3, 4);
++			its_lambda.leave();
++		}
++		other_script_function.leave();
++		other_script_function.resolve("res://other.gd::f:1", [&other_lambdas](const String &p_key, int &p_payload) {
++			CHECK(p_key == "res://other.gd::f:1>lambda:3#0");
++			other_lambdas += p_payload;
++		});
++	}
++	CHECK(other_lambdas == 4);
++
++	int own_lambdas = 0;
++	function.resolve("res://first.gd::g:1", [&own_lambdas](const String &, int &p_payload) {
++		own_lambdas += p_payload;
++	});
++	CHECK_MESSAGE(own_lambdas == 3, "The function keeps exactly its own two lambdas.");
++}
++
++}
++
++#endif
+diff --git a/modules/grit/tests/test_grit_extension_accessors.h b/modules/grit/tests/test_grit_extension_accessors.h
+new file mode 100644
+index 00000000000..4806372119d
+--- /dev/null
++++ b/modules/grit/tests/test_grit_extension_accessors.h
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include "tests/test_macros.h"
++
++#include "grit/runtime/grit_runtime.h"
++
++#include "core/object/class_db.h"
++#include "core/object/method_bind.h"
++
++namespace TestGritExtensionAccessors {
++
++// A method of a GDExtension class as an export template binds it: GDExtensionMethodBind generates its argument types
++// only under DEBUG_ENABLED (core/extension/gdextension.cpp), so in a release template get_argument_type() reads a null
++// array. Here the array is never generated, in any build.
++class ReleaseExtensionMethod : public MethodBind {
++protected:
++	Variant::Type _gen_argument_type(int p_arg) const override { return Variant::INT; }
++	PropertyInfo _gen_argument_type_info(int p_arg) const override { return PropertyInfo(Variant::INT, ""); }
++
++public:
++#ifdef DEBUG_ENABLED
++	GodotTypeInfo::Metadata get_argument_meta(int p_arg) const override { return GodotTypeInfo::METADATA_NONE; }
++#endif
++	Variant call(Object *p_object, const Variant **p_args, int p_arg_count, Callable::CallError &r_error) const override {
++		r_error.error = Callable::CallError::CALL_OK;
++		return Variant();
++	}
++	void validated_call(Object *p_object, const Variant **p_args, Variant *r_ret) const override {}
++	void ptrcall(Object *p_object, const void **p_args, void *r_ret) const override {}
++
++	ReleaseExtensionMethod(const StringName &p_name, int p_argument_count, bool p_returns) {
++		set_name(p_name);
++		set_argument_count(p_argument_count);
++		_set_returns(p_returns);
++	}
++};
++
++TEST_CASE("[Modules][Grit] A GDExtension object's own properties get no direct accessors") {
++	const StringName class_name = "GritReleaseExtension";
++	const StringName property = "extension_value";
++	ObjectGDExtension extension = {};
++	extension.parent_class_name = "Object";
++	extension.class_name = class_name;
++	// Godot 4.8 creates the class's GDType inside ClassDB::register_extension_class();
++	// Godot 4.7 needed ObjectGDExtension::create_gdtype() here.
++	ClassDB::register_extension_class(&extension);
++	ClassDB::bind_method_custom(class_name, memnew(ReleaseExtensionMethod("get_extension_value", 0, true)));
++	ClassDB::bind_method_custom(class_name, memnew(ReleaseExtensionMethod("set_extension_value", 1, false)));
++	ClassDB::add_property(class_name, PropertyInfo(Variant::INT, property), "set_extension_value", "get_extension_value");
++
++	Object *object = memnew(Object);
++	int instance = 0;
++	ClassDB::set_object_extension_instance(object, class_name, &instance);
++
++	// As `extension_value` and `extension_value = 1` in a script attached to it: the object goes through Object::get and
++	// Object::set, which ask the extension first, and its method binds are never read.
++	GritRuntime::PropertyCache cache;
++	CHECK(GritRuntime::member_getter(object, cache, property, Variant::INT) == nullptr);
++	CHECK(GritRuntime::member_setter(object, cache, property, Variant::INT) == nullptr);
++
++	memdelete(object);
++	ClassDB::unregister_extension_class(class_name);
++}
++
++} // namespace TestGritExtensionAccessors
+diff --git a/modules/grit/tests/test_grit_strip.h b/modules/grit/tests/test_grit_strip.h
+new file mode 100644
+index 00000000000..f36839614b8
+--- /dev/null
++++ b/modules/grit/tests/test_grit_strip.h
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include "tests/test_macros.h"
++
++#ifdef TOOLS_ENABLED
++
++#include "grit/editor/grit_script_stripper.h"
++
++#include "modules/gdscript/gdscript_parser.h"
++
++namespace TestGritStrip {
++
++// A return type's node starts at the token before it ("->" of a function, ":" of a property), so its source text is
++// not a type name. The stub of a stripped enum function must name the enum alone, also through an inner class.
++// No body names `Inner` as a value: the analyzer would load the script from disk to fold it, and there is no file.
++static const String ENUM_CODE = String("extends Node\n") +
++		"\n" +
++		"enum Mode { A, B }\n" +
++		"\n" +
++		"var current: Mode:\n" +
++		"\tget:\n" +
++		"\t\treturn Mode.B\n" +
++		"\n" +
++		"func mode() -> Mode:\n" +
++		"\treturn Mode.B\n" +
++		"\n" +
++		"func inner_kind() -> Inner.Kind:\n" +
++		"\treturn 1 as Inner.Kind\n" +
++		"\n" +
++		"class Inner:\n" +
++		"\tenum Kind { X, Y }\n";
++
++TEST_CASE("[Modules][Grit][Strip] A stripped function returning an enum gets a stub that parses") {
++	HashSet<String> strippable;
++	strippable.insert("res://enums.gd::mode");
++	strippable.insert("res://enums.gd::inner_kind");
++	strippable.insert("res://enums.gd::@current_getter");
++	GritScriptStripper stripper;
++	String stripped;
++	REQUIRE(stripper.strip("res://enums.gd", ENUM_CODE, strippable, stripped) == OK);
++
++	CHECK(stripper.get_stripped().size() == 3);
++	CHECK_MESSAGE(stripped.count("return 0 as Mode\n") == 2, stripped);
++	CHECK_MESSAGE(stripped.count("return 0 as Inner.Kind\n") == 1, stripped);
++	GDScriptParser parser;
++	CHECK_MESSAGE(parser.parse(stripped, "res://enums.gd", false) == OK, stripped);
 +}
 +
 +}

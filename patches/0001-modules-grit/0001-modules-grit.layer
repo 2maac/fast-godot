@@ -37,3 +37,5 @@ modules/grit/runtime/grit_runtime_code_generator.h
 modules/grit/runtime/grit_signature.cpp
 modules/grit/runtime/grit_signature.h
 modules/grit/tests/test_grit.h
+modules/grit/tests/test_grit_extension_accessors.h
+modules/grit/tests/test_grit_strip.h
