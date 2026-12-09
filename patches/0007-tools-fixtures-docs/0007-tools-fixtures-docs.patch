@@ -15,7 +15,7 @@ index 943d6b5d7ce..76adaf7d9c9 100644
  *.csproj eol=crlf
  misc/msvs/* eol=crlf
 diff --git a/.gitignore b/.gitignore
-index 1406aa529c1..e10f4e246ea 100644
+index 1406aa529c1..b68710482d9 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -396,3 +396,32 @@ $RECYCLE.BIN/
@@ -305,7 +305,7 @@ index 00000000000..f1f9526d01a
 +character APIs. On Windows `wchar_t` is 16 bits, on Linux and macOS it is 32.
 diff --git a/docs/examples.md b/docs/examples.md
 new file mode 100644
-index 00000000000..7d845878493
+index 00000000000..3d7613528b3
 --- /dev/null
 +++ b/docs/examples.md
 @@ -0,0 +1,189 @@
@@ -3659,7 +3659,7 @@ index 00000000000..4790b6f12c1
 +animation_groups_folded=[]
 diff --git a/test_project/.godot/editor/project_metadata.cfg b/test_project/.godot/editor/project_metadata.cfg
 new file mode 100644
-index 00000000000..a14d9dedc52
+index 00000000000..739eee0fc12
 --- /dev/null
 +++ b/test_project/.godot/editor/project_metadata.cfg
 @@ -0,0 +1,16 @@
@@ -3758,7 +3758,7 @@ index 00000000000..6440bb21018
 +grit/optimize="Speed"
 diff --git a/test_project/main.gd b/test_project/main.gd
 new file mode 100644
-index 00000000000..d9e418aa9ef
+index 00000000000..de022e8062c
 --- /dev/null
 +++ b/test_project/main.gd
 @@ -0,0 +1,203 @@
@@ -3974,7 +3974,7 @@ index 00000000000..7b196986229
 +uid://b3nvd4qc5xcgi
 diff --git a/test_project/main.tscn b/test_project/main.tscn
 new file mode 100644
-index 00000000000..823a75fc774
+index 00000000000..76fd660c39f
 --- /dev/null
 +++ b/test_project/main.tscn
 @@ -0,0 +1,114 @@
@@ -4094,7 +4094,7 @@ index 00000000000..823a75fc774
 +text = "Godot Engine + WebGPU smoke test"
 diff --git a/test_project/project.godot b/test_project/project.godot
 new file mode 100644
-index 00000000000..e22773a1804
+index 00000000000..3c411905632
 --- /dev/null
 +++ b/test_project/project.godot
 @@ -0,0 +1,29 @@
@@ -5687,7 +5687,7 @@ index 00000000000..3c23795045a
 +} // namespace TestEditorExportPresetKey
 diff --git a/tools/build-editor.cmd b/tools/build-editor.cmd
 new file mode 100644
-index 00000000000..504ded6be8c
+index 00000000000..ec39df48bb6
 --- /dev/null
 +++ b/tools/build-editor.cmd
 @@ -0,0 +1,136 @@
@@ -5829,7 +5829,7 @@ index 00000000000..504ded6be8c
 +goto :eof
 diff --git a/tools/build-editor.sh b/tools/build-editor.sh
 new file mode 100755
-index 00000000000..bb9a03a41f5
+index 00000000000..8855d5af3f9
 --- /dev/null
 +++ b/tools/build-editor.sh
 @@ -0,0 +1,60 @@
@@ -5917,7 +5917,7 @@ index 00000000000..0f0c11b9d9d
 +scons platform="$PLATFORM" target=template_release -j"$JOBS" "$@"
 diff --git a/tools/export_webgpu_grit.sh b/tools/export_webgpu_grit.sh
 new file mode 100755
-index 00000000000..5607002b10a
+index 00000000000..6f165f7b40f
 --- /dev/null
 +++ b/tools/export_webgpu_grit.sh
 @@ -0,0 +1,68 @@
@@ -5991,7 +5991,7 @@ index 00000000000..5607002b10a
 +echo "[export] serve it with: cd \"$OUT_DIR\" && python3 -m http.server 8125 --bind 127.0.0.1"
 diff --git a/tools/grit_build.py b/tools/grit_build.py
 new file mode 100755
-index 00000000000..620aeb3d308
+index 00000000000..0282c5118d1
 --- /dev/null
 +++ b/tools/grit_build.py
 @@ -0,0 +1,1162 @@
@@ -7159,7 +7159,7 @@ index 00000000000..620aeb3d308
 +        sys.exit(1)
 diff --git a/tools/grit_stage_editor.sh b/tools/grit_stage_editor.sh
 new file mode 100755
-index 00000000000..c5f7f4fda04
+index 00000000000..b6a78abe766
 --- /dev/null
 +++ b/tools/grit_stage_editor.sh
 @@ -0,0 +1,80 @@
@@ -7346,7 +7346,7 @@ index 00000000000..bb77e2c3fbb
 +});
 diff --git a/tools/stage_editor.sh b/tools/stage_editor.sh
 new file mode 100755
-index 00000000000..b32ffb71d04
+index 00000000000..d84eeabffc5
 --- /dev/null
 +++ b/tools/stage_editor.sh
 @@ -0,0 +1,62 @@
@@ -7414,7 +7414,7 @@ index 00000000000..b32ffb71d04
 +EOF
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..7fc31b34e0d
+index 00000000000..edcab6c3242
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
 @@ -0,0 +1,154 @@
@@ -7574,7 +7574,7 @@ index 00000000000..7fc31b34e0d
 +exit /b 0
 diff --git a/tools/toolchain/download_toolchain.sh b/tools/toolchain/download_toolchain.sh
 new file mode 100755
-index 00000000000..477f4bd04b7
+index 00000000000..4d46f77da3c
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.sh
 @@ -0,0 +1,204 @@
@@ -7784,7 +7784,7 @@ index 00000000000..477f4bd04b7
 +fi
 diff --git a/tools/toolchain/fetch_linux_toolchain.sh b/tools/toolchain/fetch_linux_toolchain.sh
 new file mode 100755
-index 00000000000..d0772ec5356
+index 00000000000..c6f8e57bbf6
 --- /dev/null
 +++ b/tools/toolchain/fetch_linux_toolchain.sh
 @@ -0,0 +1,60 @@
@@ -7882,7 +7882,7 @@ index 00000000000..c839c1788ac
 +http://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu9_amd64.deb 52449467942cc943d651fd16867014e9339f3657935fc09b75b3347aa5a78066
 diff --git a/tools/toolchain/make_bundle_zip.py b/tools/toolchain/make_bundle_zip.py
 new file mode 100644
-index 00000000000..5d058325293
+index 00000000000..5d54b6371fe
 --- /dev/null
 +++ b/tools/toolchain/make_bundle_zip.py
 @@ -0,0 +1,52 @@

@@ -2052,7 +2052,7 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..b66ed34641c
+index 00000000000..8a8708e9c6c
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 @@ -0,0 +1,11830 @@
@@ -19318,7 +19318,7 @@ index 00000000000..5f3d2b1a798
 +fuzz/corpus/
 diff --git a/drivers/webgpu/tint_cli/build.sh b/drivers/webgpu/tint_cli/build.sh
 new file mode 100644
-index 00000000000..d6b6895b19f
+index 00000000000..e188537b75c
 --- /dev/null
 +++ b/drivers/webgpu/tint_cli/build.sh
 @@ -0,0 +1,330 @@

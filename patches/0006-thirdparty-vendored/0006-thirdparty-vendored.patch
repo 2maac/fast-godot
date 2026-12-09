@@ -1,5 +1,5 @@
 diff --git a/thirdparty/README.md b/thirdparty/README.md
-index 3d4764db9f7..1bc78c06f7e 100644
+index 602e0075b5e..94268b060d1 100644
 --- a/thirdparty/README.md
 +++ b/thirdparty/README.md
 @@ -683,6 +683,23 @@ Patches:
@@ -26,7 +26,7 @@ index 3d4764db9f7..1bc78c06f7e 100644
  ## manifold
  
  - Upstream: https://github.com/elalish/manifold
-@@ -1114,13 +1131,38 @@ to generate Metal source from Vulkan SPIR-V.
+@@ -1116,13 +1133,38 @@ to generate Metal source from Vulkan SPIR-V.
  ## spirv-headers
  
  - Upstream: https://github.com/KhronosGroup/SPIRV-Headers
@@ -68,7 +68,7 @@ index 3d4764db9f7..1bc78c06f7e 100644
  
  
  ## spirv-reflect
-@@ -1144,6 +1186,25 @@ Patches:
+@@ -1146,6 +1188,25 @@ Patches:
  - `0003-findnode-id-lookup-table.patch` ([GH-121835](https://github.com/godotengine/godot/pull/121835))
  
  
@@ -94,7 +94,7 @@ index 3d4764db9f7..1bc78c06f7e 100644
  ## swappy-frame-pacing
  
  - Upstream: https://android.googlesource.com/platform/frameworks/opt/gamesdk/ via https://github.com/godotengine/godot-swappy
-@@ -1157,6 +1218,33 @@ Files extracted from upstream source:
+@@ -1159,6 +1220,33 @@ Files extracted from upstream source:
  - `LICENSE`
  
  

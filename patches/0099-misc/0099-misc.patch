@@ -114,7 +114,7 @@ index 00000000000..8aaeacf4756
 +instead of a vendored build).
 diff --git a/core/patch_stack_version.h b/core/patch_stack_version.h
 new file mode 100644
-index 00000000000..cd2587ef34d
+index 00000000000..e973e968811
 --- /dev/null
 +++ b/core/patch_stack_version.h
 @@ -0,0 +1,54 @@
@@ -173,7 +173,7 @@ index 00000000000..cd2587ef34d
 +	return tag.is_empty() ? String() : " " + tag;
 +}
 diff --git a/core/version.h b/core/version.h
-index e34870d1f12..91d70e0ab1f 100644
+index e34870d1f12..244531f7b06 100644
 --- a/core/version.h
 +++ b/core/version.h
 @@ -81,6 +81,13 @@
@@ -203,7 +203,7 @@ index 148eb5c63e6..ba152e6e3fd 100644
  	</members>
  	<constants>
 diff --git a/editor/editor_log.cpp b/editor/editor_log.cpp
-index 63934c70b7b..dd16228b244 100644
+index 63934c70b7b..63dbedfb083 100644
 --- a/editor/editor_log.cpp
 +++ b/editor/editor_log.cpp
 @@ -37,6 +37,7 @@
@@ -269,7 +269,7 @@ index 9fd3528aaa0..61ed976d8fd 100644
 -	}
  };
 diff --git a/editor/gui/editor_version_button.cpp b/editor/gui/editor_version_button.cpp
-index 1e72106ebb4..827b7278b74 100644
+index 1e72106ebb4..d72d104359f 100644
 --- a/editor/gui/editor_version_button.cpp
 +++ b/editor/gui/editor_version_button.cpp
 @@ -32,14 +32,29 @@
@@ -280,7 +280,7 @@ index 1e72106ebb4..827b7278b74 100644
  #include "editor/gui/editor_toaster.h"
  #include "servers/display/display_server.h"
  
-+// The upstream commit the patch stack is applied to: "7c97c2977, 2026-11-26 23:52:05 UTC".
++// The upstream commit the patch stack is applied to: "3977c58c2, 2026-12-08 03:37:55 UTC".
 +// The version label itself names our patch revision (patch_stack_version_tag()), so this
 +// only appears in the tooltip.
 +String _get_upstream_base_string() {
@@ -1144,10 +1144,10 @@ index e91532939c5..0861c3e9798 100644
  	virtual bool is_executable(const String &p_path) const override;
  
 diff --git a/platform/macos/display_server_macos.mm b/platform/macos/display_server_macos.mm
-index 53a3b8b4a03..a80c96df3c5 100644
+index 107904b1241..ce22240f4e6 100644
 --- a/platform/macos/display_server_macos.mm
 +++ b/platform/macos/display_server_macos.mm
-@@ -2769,7 +2769,12 @@
+@@ -2770,7 +2770,12 @@
  }
  
  void DisplayServerMacOS::window_set_taskbar_progress_value(float p_value, DisplayServerEnums::WindowID p_window) {
@@ -1161,7 +1161,7 @@ index 53a3b8b4a03..a80c96df3c5 100644
  
  	if (!dock_progress) {
  		dock_progress = [[GodotProgressView alloc] init];
-@@ -2780,7 +2785,10 @@
+@@ -2781,7 +2786,10 @@
  }
  
  void DisplayServerMacOS::window_set_taskbar_progress_state(DisplayServerEnums::ProgressState p_state, DisplayServerEnums::WindowID p_window) {

@@ -1,5 +1,5 @@
 diff --git a/modules/webrtc/webrtc_peer_connection.cpp b/modules/webrtc/webrtc_peer_connection.cpp
-index 9b857d305fe..9d7dd586cd7 100644
+index 9b857d305fe..f257462bdf3 100644
 --- a/modules/webrtc/webrtc_peer_connection.cpp
 +++ b/modules/webrtc/webrtc_peer_connection.cpp
 @@ -41,6 +41,10 @@
@@ -440,7 +440,7 @@ index 00000000000..b491a9e4ac7
 +    pass
 diff --git a/modules/webrtc_native/register_types.cpp b/modules/webrtc_native/register_types.cpp
 new file mode 100644
-index 00000000000..2cdf4fbc685
+index 00000000000..c3f2db81d38
 --- /dev/null
 +++ b/modules/webrtc_native/register_types.cpp
 @@ -0,0 +1,124 @@
@@ -2124,7 +2124,7 @@ index 00000000000..a9f3af9e817
 +
 diff --git a/thirdparty/libdatachannel/VENDORING.md b/thirdparty/libdatachannel/VENDORING.md
 new file mode 100644
-index 00000000000..070b0dce152
+index 00000000000..4b0eaf4c3c5
 --- /dev/null
 +++ b/thirdparty/libdatachannel/VENDORING.md
 @@ -0,0 +1,23 @@

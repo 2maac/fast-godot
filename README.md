@@ -1,6 +1,6 @@
 # Godot 4.8 performance patch stack — unofficial builds
 
-An independent, ordered patch stack for [Godot Engine](https://godotengine.org) 4.8-rc1, plus
+An independent, ordered patch stack for [Godot Engine](https://godotengine.org) 4.8-rc3, plus
 **unofficial prebuilt binaries** distributed as a convenience. The patches are free and published
 in full; every binary can be rebuilt from them with the instructions below.
 
@@ -10,7 +10,7 @@ in full; every binary can be rebuilt from them with the instructions below.
 
 ## Features
 
-- **Godot 4.8 Engine Patches** — the stack carries our changes as ordered patches on upstream Godot 4.8-rc1 (`7c97c297793`, [`patches/upstream.lock`](patches/upstream.lock)); each layer is a folder with its diff, path list and technical README in [`patches/`](patches/).
+- **Godot 4.8 Engine Patches** — the stack carries our changes as ordered patches on upstream Godot 4.8-rc3 (`3977c58c202`, [`patches/upstream.lock`](patches/upstream.lock)); each layer is a folder with its diff, path list and technical README in [`patches/`](patches/).
 - **CFFI Module** — native FFI from GDScript (14 classes, one engine singleton) for editor and native templates; not built into web templates, and the HTML5 exporter refuses projects whose scripts reference it ([0002-modules-cffi](patches/0002-modules-cffi/README.md)).
 - **Grit GDScript Compiler** — AOT GDScript→C++ compiler, editor plugin and export wiring used by every Fast export template ([0001-modules-grit](patches/0001-modules-grit/README.md)).
 - **WebGPU Forward+** — the web backend runs Godot's Forward+ renderer on WebGPU only, with no WebGL 2 / Forward Mobile web path ([0003-web-html5-fast-export](patches/0003-web-html5-fast-export/README.md), [0004-webgpu-driver](patches/0004-webgpu-driver/README.md)).

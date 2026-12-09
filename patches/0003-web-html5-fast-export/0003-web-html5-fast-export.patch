@@ -1,5 +1,5 @@
 diff --git a/platform/web/detect.py b/platform/web/detect.py
-index 36aae28ee67..27e164574fe 100644
+index 36aae28ee67..39c19c8bb87 100644
 --- a/platform/web/detect.py
 +++ b/platform/web/detect.py
 @@ -40,6 +40,10 @@ def get_opts():
@@ -1048,7 +1048,7 @@ index d78f1e61fc4..844fbbe0fd4 100644
  			'debugPort': this.debugPort,
  			'onExecute': this.onExecute,
 diff --git a/platform/web/js/engine/engine.js b/platform/web/js/engine/engine.js
-index 592a97f9e90..9abd8a8cc53 100644
+index 592a97f9e90..08e6c4847b5 100644
 --- a/platform/web/js/engine/engine.js
 +++ b/platform/web/js/engine/engine.js
 @@ -11,6 +11,107 @@
@@ -1604,7 +1604,7 @@ index fb3dce49b80..f1f28321cfa 100644
  					} else {
  						GodotRuntime.error(event.data);
 diff --git a/platform/web/js/libs/library_godot_display.js b/platform/web/js/libs/library_godot_display.js
-index 81172591155..422eb9022fe 100644
+index 81172591155..f17989e2a50 100644
 --- a/platform/web/js/libs/library_godot_display.js
 +++ b/platform/web/js/libs/library_godot_display.js
 @@ -477,6 +477,20 @@ const GodotDisplay = {

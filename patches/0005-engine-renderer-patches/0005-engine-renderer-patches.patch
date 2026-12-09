@@ -1,5 +1,5 @@
 diff --git a/SConstruct b/SConstruct
-index 18538d363fb..0375aa12172 100644
+index 18538d363fb..df647bae42d 100644
 --- a/SConstruct
 +++ b/SConstruct
 @@ -207,8 +207,11 @@ opts.Add(BoolVariable("vulkan", "Enable the Vulkan rendering driver", True))
@@ -184,7 +184,7 @@ index ded6337d1da..c69d08f840a 100644
  
  	enum SystemDir {
 diff --git a/core/core_builders.py b/core/core_builders.py
-index b596aa3deb8..f46da3afe64 100644
+index b596aa3deb8..dfe4b32ef88 100644
 --- a/core/core_builders.py
 +++ b/core/core_builders.py
 @@ -3,6 +3,10 @@
@@ -3203,7 +3203,7 @@ index b1f3d05da03..bcca91c072e 100644
  
  	ID start(Thread::Callback p_callback, void *p_user, const Settings &p_settings = Settings());
 diff --git a/editor/editor_node.cpp b/editor/editor_node.cpp
-index 2fb7e6c4ca8..d1edc3bb6d4 100644
+index 1b5471573d3..190ae66856d 100644
 --- a/editor/editor_node.cpp
 +++ b/editor/editor_node.cpp
 @@ -49,6 +49,7 @@
@@ -3234,7 +3234,7 @@ index 2fb7e6c4ca8..d1edc3bb6d4 100644
  						err = platform->export_project(export_preset, export_defer.debug, export_path);
  					}
  				}
-@@ -6204,7 +6211,8 @@ String EditorNode::_get_system_info() const {
+@@ -6202,7 +6209,8 @@ String EditorNode::_get_system_info() const {
  	}
  	const String distribution_version = OS::get_singleton()->get_version_alias();
  
@@ -4294,7 +4294,7 @@ index 2c2d70e0bb3..1772e28039f 100644
  		for (const KeyValue<String, Variant> &extra_setting : extra_settings) {
  			// Merge with other initial settings defined above.
 diff --git a/main/main.cpp b/main/main.cpp
-index a1352e6d670..c426995a21d 100644
+index a1352e6d670..780c4b3312f 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -35,6 +35,7 @@
@@ -4343,7 +4343,7 @@ index a1352e6d670..c426995a21d 100644
 +	return String(GODOT_VERSION_FULL_BUILD) + patch_stack_version_suffix();
 +}
 +
-+// "base 7c97c2977, 2026-11-26 23:52:05 UTC": the upstream commit the patch stack is
++// "base 3977c58c2, 2026-12-08 03:37:55 UTC": the upstream commit the patch stack is
 +// applied to. Timestamp 0 means the build did not know its revision (e.g. a Grit
 +// profile tree with only the hash pinned).
 +static String get_version_base_string() {
@@ -4690,7 +4690,7 @@ index a1352e6d670..c426995a21d 100644
  	if (EngineDebugger::is_active()) {
  		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);
 diff --git a/methods.py b/methods.py
-index 3dca5ad6145..b40288057aa 100644
+index 3dca5ad6145..2ceece9a41f 100644
 --- a/methods.py
 +++ b/methods.py
 @@ -167,6 +167,21 @@ def get_version_info(module_version_string="", silent=False):
@@ -7206,7 +7206,7 @@ index 00000000000..dc1ff571bba
 +};
 diff --git a/platform/linuxbsd/grit_glibc_compat.c b/platform/linuxbsd/grit_glibc_compat.c
 new file mode 100644
-index 00000000000..a685d99eb6a
+index 00000000000..69d3d5b1b97
 --- /dev/null
 +++ b/platform/linuxbsd/grit_glibc_compat.c
 @@ -0,0 +1,26 @@
@@ -7237,7 +7237,7 @@ index 00000000000..a685d99eb6a
 +#endif
 +}
 diff --git a/platform/windows/SCsub b/platform/windows/SCsub
-index 0339d14e94b..2de68424470 100644
+index 0339d14e94b..9239aa754cf 100644
 --- a/platform/windows/SCsub
 +++ b/platform/windows/SCsub
 @@ -82,6 +82,10 @@ else:
@@ -7273,10 +7273,10 @@ index 0339d14e94b..2de68424470 100644
  if env["d3d12"]:
      dxc_target_aliases = {
 diff --git a/platform/windows/display_server_windows.cpp b/platform/windows/display_server_windows.cpp
-index 9a9e564e7e6..eee69a353c2 100644
+index 6a7522b8beb..06164eeffef 100644
 --- a/platform/windows/display_server_windows.cpp
 +++ b/platform/windows/display_server_windows.cpp
-@@ -8444,6 +8444,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
+@@ -8447,6 +8447,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
  			if (fallback_to_native && gl_supported) {
  				WARN_PRINT("Your video card drivers seem not to support GLES3 / ANGLE, switching to native OpenGL.");
  				rendering_driver = "opengl3";
@@ -11127,7 +11127,7 @@ index d55f5c4085a..1084a3c2827 100644
  		{
  			RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.cpp b/servers/rendering/renderer_rd/environment/gi.cpp
-index 3130c766486..1ddc1bba848 100644
+index 3130c766486..99050816726 100644
 --- a/servers/rendering/renderer_rd/environment/gi.cpp
 +++ b/servers/rendering/renderer_rd/environment/gi.cpp
 @@ -40,10 +40,710 @@
@@ -12534,7 +12534,7 @@ index 3130c766486..1ddc1bba848 100644
  			{
  				RD::Uniform u;
 diff --git a/servers/rendering/renderer_rd/environment/gi.h b/servers/rendering/renderer_rd/environment/gi.h
-index 496e7ac3594..b4c668c2a26 100644
+index 496e7ac3594..df825d4d8ea 100644
 --- a/servers/rendering/renderer_rd/environment/gi.h
 +++ b/servers/rendering/renderer_rd/environment/gi.h
 @@ -467,6 +467,12 @@ public:
@@ -13563,7 +13563,7 @@ index 623c24fef56..e9fcdc3e71e 100644
  	} else {
  		if (rendering_method != "forward_plus") {
 diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.h b/servers/rendering/renderer_rd/renderer_compositor_rd.h
-index 506190968ab..4fa4514405d 100644
+index 506190968ab..95e23544da1 100644
 --- a/servers/rendering/renderer_rd/renderer_compositor_rd.h
 +++ b/servers/rendering/renderer_rd/renderer_compositor_rd.h
 @@ -146,7 +146,20 @@ public:
@@ -13725,10 +13725,10 @@ index 5c13984313f..ed7208868e8 100644
  
  	void _debug_sdfgi_probes(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_framebuffer, uint32_t p_view_count, const Projection *p_camera_with_transforms);
 diff --git a/servers/rendering/renderer_rd/shader_rd.cpp b/servers/rendering/renderer_rd/shader_rd.cpp
-index b4e30f68485..5fb3f45f85c 100644
+index 26ad9fc1d63..fa6d688ac02 100644
 --- a/servers/rendering/renderer_rd/shader_rd.cpp
 +++ b/servers/rendering/renderer_rd/shader_rd.cpp
-@@ -738,9 +738,20 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
+@@ -747,9 +747,20 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
  	compile_data.version = p_version;
  	compile_data.group = p_group;
  
@@ -13749,7 +13749,7 @@ index b4e30f68485..5fb3f45f85c 100644
  }
  
  void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
-@@ -748,7 +759,13 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ -757,7 +768,13 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
  		return;
  	}
  	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
@@ -16260,7 +16260,7 @@ index 3afde4eb4e1..3d779707d3f 100644
  
  	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) = 0;
 diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
-index 60374910e21..49cc6c08a78 100644
+index 088edc830d2..9207416f7b3 100644
 --- a/servers/rendering/renderer_viewport.cpp
 +++ b/servers/rendering/renderer_viewport.cpp
 @@ -156,18 +156,40 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
@@ -16324,7 +16324,7 @@ index 60374910e21..49cc6c08a78 100644
  					target_width = p_viewport->size.width;
  					target_height = p_viewport->size.height;
  					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
-@@ -1059,6 +1082,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
+@@ -1060,6 +1083,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
  			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
  			return;
  		}
@@ -18180,7 +18180,7 @@ index 3c0215f14ea..a587552186e 100644
  	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
  	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
-index 319e83c72b3..c4d0383bf8a 100644
+index 9883103dfdb..92adcc58fd8 100644
 --- a/servers/rendering/rendering_server.cpp
 +++ b/servers/rendering/rendering_server.cpp
 @@ -2934,6 +2934,7 @@ void RenderingServer::_bind_methods() {
@@ -18191,7 +18191,7 @@ index 319e83c72b3..c4d0383bf8a 100644
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
  
  	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
-@@ -3675,7 +3676,13 @@ void RenderingServer::init() {
+@@ -3673,7 +3674,13 @@ void RenderingServer::init() {
  	// import the texture formats that the host platform needs.
  	// See `const bool can_s3tc_bptc` in the resource importer.
  	GLOBAL_DEF_RST("rendering/textures/vram_compression/import_s3tc_bptc", false);
@@ -18205,7 +18205,7 @@ index 319e83c72b3..c4d0383bf8a 100644
  	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
  	GLOBAL_DEF("rendering/textures/vram_compression/cache_gpu_compressor", true);
  
-@@ -3778,11 +3785,11 @@ void RenderingServer::init() {
+@@ -3776,11 +3783,11 @@ void RenderingServer::init() {
  		String mode_hints;
  		String mode_hints_metal;
  		{
@@ -18221,10 +18221,10 @@ index 319e83c72b3..c4d0383bf8a 100644
  		}
  
 diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
-index 07791137f1b..6585bb29ebc 100644
+index d2491d2ceaf..073b77ab2d2 100644
 --- a/servers/rendering/rendering_server.h
 +++ b/servers/rendering/rendering_server.h
-@@ -178,6 +178,15 @@ public:
+@@ -176,6 +176,15 @@ public:
  
  	virtual RenderingServerTypes::ShaderNativeSourceCode shader_get_native_source_code(RID p_shader) const = 0;
  
@@ -18241,7 +18241,7 @@ index 07791137f1b..6585bb29ebc 100644
  
  	virtual RID material_create() = 0;
 diff --git a/servers/rendering/rendering_server_default.cpp b/servers/rendering/rendering_server_default.cpp
-index 82eebf5e8db..aef3b2e3b77 100644
+index 2d83384940a..50e2eb5e935 100644
 --- a/servers/rendering/rendering_server_default.cpp
 +++ b/servers/rendering/rendering_server_default.cpp
 @@ -30,6 +30,8 @@
@@ -18297,7 +18297,7 @@ index 82eebf5e8db..aef3b2e3b77 100644
  
  #ifndef XR_DISABLED
  	if (xr_server != nullptr) {
-@@ -477,3 +492,41 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
+@@ -475,3 +490,41 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
  
  RenderingServerDefault::~RenderingServerDefault() {
  }
@@ -18340,7 +18340,7 @@ index 82eebf5e8db..aef3b2e3b77 100644
 +#endif
 +}
 diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
-index 811858e47e9..c9d48c56797 100644
+index 5f3e947b02c..64ed2fb1565 100644
 --- a/servers/rendering/rendering_server_default.h
 +++ b/servers/rendering/rendering_server_default.h
 @@ -320,6 +320,14 @@ public:
