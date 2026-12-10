@@ -35,3 +35,6 @@ platform/macos/export/export_plugin.h
 platform/windows/doc_classes/EditorExportPlatformWindows.xml
 platform/windows/export/export_plugin.cpp
 platform/windows/export/export_plugin.h
+platform/web/js/engine/features.js
+misc/dist/html/full-size.html
+misc/dist/html/webgpu-full-size.html

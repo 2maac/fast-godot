@@ -19,3 +19,6 @@ platform/web/web_main.cpp
 platform/web/doc_classes/EditorExportPlatformWeb.xml
 platform/web/export/grit_warmup.js
 platform/web/export/grit_warmup.js.gen.h
+platform/web/js/engine/features.js
+misc/dist/html/full-size.html
+misc/dist/html/webgpu-full-size.html

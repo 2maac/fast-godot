@@ -4724,7 +4724,7 @@ index 3dca5ad6145..2ceece9a41f 100644
  
  
 diff --git a/misc/dist/html/full-size.html b/misc/dist/html/full-size.html
-index 92b2b82ee7e..d7bfbcdb0a5 100644
+index 92b2b82ee7e..f46c5f984b1 100644
 --- a/misc/dist/html/full-size.html
 +++ b/misc/dist/html/full-size.html
 @@ -111,6 +111,7 @@ body {
@@ -4735,8 +4735,11 @@ index 92b2b82ee7e..d7bfbcdb0a5 100644
  const engine = new Engine(GODOT_CONFIG);
  
  (function () {
-@@ -164,6 +165,10 @@ const engine = new Engine(GODOT_CONFIG);
+@@ -162,8 +163,13 @@ const engine = new Engine(GODOT_CONFIG);
+ 
+ 	const missing = Engine.getMissingFeatures({
  		threads: GODOT_THREADS_ENABLED,
++		webgpu: GODOT_RENDERING_DRIVER === 'webgpu',
  	});
  
 +	if (GODOT_RENDERING_DRIVER === 'webgpu' && (typeof navigator === 'undefined' || !navigator.gpu)) {
@@ -4746,7 +4749,7 @@ index 92b2b82ee7e..d7bfbcdb0a5 100644
  	if (missing.length !== 0) {
  		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
  			let serviceWorkerRegistrationPromise;
-@@ -197,8 +202,14 @@ const engine = new Engine(GODOT_CONFIG);
+@@ -197,8 +203,14 @@ const engine = new Engine(GODOT_CONFIG);
  		}
  	} else {
  		setStatusMode('progress');
@@ -4763,10 +4766,10 @@ index 92b2b82ee7e..d7bfbcdb0a5 100644
  					statusProgress.max = total;
 diff --git a/misc/dist/html/webgpu-full-size.html b/misc/dist/html/webgpu-full-size.html
 new file mode 100644
-index 00000000000..05b5d756577
+index 00000000000..d6efa541ef3
 --- /dev/null
 +++ b/misc/dist/html/webgpu-full-size.html
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,337 @@
 +<!DOCTYPE html>
 +<html lang="en">
 +	<head>
@@ -5038,6 +5041,7 @@ index 00000000000..05b5d756577
 +
 +	const missing = Engine.getMissingFeatures({
 +		threads: GODOT_THREADS_ENABLED,
++		webgpu: GODOT_RENDERING_DRIVER === 'webgpu',
 +	});
 +
 +	if (missing.length !== 0) {
