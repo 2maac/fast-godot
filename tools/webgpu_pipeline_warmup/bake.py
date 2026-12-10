@@ -21,6 +21,7 @@ RECORD_JS = open(os.path.join(ROOT, "record.js")).read()
 INSTRUMENT_JS = r"""() => {
   console.log('[BAKE] instrument injected');
   document.addEventListener('DOMContentLoaded', function(){
+    if (!document.getElementById('canvas')) return;
     try {
       var obs = new MutationObserver(function(){
         if (!document.getElementById('status')) { console.log('[BAKE] status_removed'); obs.disconnect(); }
