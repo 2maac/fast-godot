@@ -120,3 +120,22 @@ longer settle time should close most of that.
   observed parallelism saturates at ~6-7x, which is the browser's pool, not a
   constant in this code. Engine-side worker pools already size themselves from
   `navigator.hardwareConcurrency` via the pthread settings.
+
+## Persistence across page loads / browser restarts
+
+WebGPU has no persistent pipeline-cache API: compiled pipelines live only in
+the GPU process's per-device caches, so **every page load (reload, new tab, or
+browser restart) recompiles them**. Measured on the deployed TPS site: a repeat
+load in the *same* fresh browser process with `?warmup=0` took the same
+Play->playable time as a cold load (~232 s on Windows), even though a
+second `GPUDevice` inside one page can reuse the GPU-process pipeline cache
+(a microbenchmark shows 0 ms re-creation). The cache does not survive a new
+page/device context.
+
+`shell_warmup.js` (the drop-in loader deployed next to the export) therefore
+defaults to **background** warm-up: the page loads and the menu appears
+immediately, while the manifest compiles behind it; `?warmup=block` blocks
+device creation (fastest Play, slowest page load), `?warmup=0` disables the
+warm-up. Real persistence would need either fewer/smaller pipelines (web
+variant stripping, a lean manifest), a future browser pipeline-cache API, or a
+native build whose Vulkan pipeline cache can be written to disk.
