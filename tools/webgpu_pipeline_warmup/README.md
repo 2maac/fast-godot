@@ -1,0 +1,122 @@
+# WebGPU pipeline-manifest warm-up (web export, Chromium)
+
+Prototype/measurement tooling for eliminating the per-load WebGPU pipeline
+compilation stalls on Windows (Dawn -> D3D12: WGSL->HLSL -> DXC -> DXIL -> PSO),
+where `createRenderPipeline` can cost ~100x more than Metal.
+
+## What it does
+
+1. `record.js` is injected **before any page script** (CDP
+   `Page.addScriptToEvaluateOnNewDocument`, or a `<script>` in the export shell).
+   It wraps `GPUDevice.prototype.createShaderModule`, `createBindGroupLayout`,
+   `createPipelineLayout`, `createRenderPipeline[Async]` and
+   `createComputePipeline[Async]`, recording every descriptor the engine issues
+   (shader WGSL source, layouts and full pipeline state) into
+   `window.__grit_manifest`.
+2. Bake that manifest on each **target platform** (descriptors are
+   device-feature dependent; a macOS-baked manifest does not hit the Windows
+   pipeline cache and vice versa - see results below).
+3. `replay.js` is injected before the engine starts. On device creation it
+   fetches the manifest and:
+   - creates all shader modules (deduplicated by WGSL source) and
+     bind-group/pipeline layouts,
+   - pre-creates **all render and compute pipelines concurrently** with
+     `createRenderPipelineAsync` / `createComputePipelineAsync` (no fixed batch
+     size: all requests are submitted at once and the browser's GPU-process
+     thread pool decides parallelism; measured ~6-7x parallel speedup on a
+     16-thread Ryzen),
+   - stores every created pipeline in a map keyed by a canonical, object-free
+     descriptor hash, and wraps the engine's later `createRenderPipeline[Async]`
+     / compute calls to serve them out of that map. This matters because Dawn's
+     own pipeline cache is not consistently keyed by descriptor content on
+     D3D12 - the map guarantees reuse on both Windows and macOS.
+   - In `warmup_block=1` mode device creation is delayed until the warm-up
+     completes (simplest way to guarantee the engine never compiles a
+     manifest pipeline); otherwise the warm-up runs in the background while the
+     engine boots.
+
+## Files
+
+- `record.js` - recorder injected before the page runs.
+- `replay.js` - replayer injected before the page runs; `?warmup_block=1` to
+  block engine start until done, otherwise background.
+- `serve.py` - serves an export directory with COOP/COEP, gzip manifest and a
+  `POST /manifest` bake endpoint.
+- `bake_manifest.py` - CDP harness: inject `record.js`, load the export, wait a
+  fixed time for the menu, press Play/Enter, wait for a completion marker,
+  then `POST` the manifest to `serve.py`.
+- `measure.py` - CDP harness: inject `record.js`/`replay.js`, load the export,
+  press Play and log the `[TPS-WARMUP]` phase timings plus replay logs.
+  `CDP_BASE` selects the browser (`http://127.0.0.1:9222` etc.).
+
+## Bake workflow (per platform)
+
+```bash
+# 1. serve an export (this repo's diag build used /tmp/tps-diag-site)
+python3 tools/webgpu_pipeline_warmup/serve.py --dir /path/to/export --port 8125
+
+# 2. start a browser with remote debugging
+#    Windows: msedge --headless=new --remote-debugging-port=9222 --remote-allow-origins=*
+#    macOS:   Google Chrome --headless=new --remote-debugging-port=9333 --remote-allow-origins=*
+
+# 3. bake (per platform; completes the menu + one full level load, then dumps)
+CDP_BASE=http://127.0.0.1:9222 python3 tools/webgpu_pipeline_warmup/bake_manifest.py \
+  http://<host>:8125/index.html tools/webgpu_pipeline_warmup/record.js 660 \
+  http://<host>:8125/manifest
+cp /tmp/grit_manifest.json warmup/windows.json   # serve.py writes here
+# repeat on macOS -> warmup/macos.json
+```
+
+## Measure
+
+```bash
+# baseline
+CDP_BASE=http://127.0.0.1:9333 python3 tools/webgpu_pipeline_warmup/measure.py \
+  http://127.0.0.1:8125/index.html baseline 650
+# with warm-up (blocking)
+CDP_BASE=http://127.0.0.1:9333 python3 tools/webgpu_pipeline_warmup/measure.py \
+  'http://127.0.0.1:8125/index.html?warmup_block=1' warm 650 \
+  tools/webgpu_pipeline_warmup/replay.js
+```
+
+## Measured results (Godot TPS demo web build, Dec 2026)
+
+Same build (`772af0bebb8`, threaded, encrypted 597 MB PCK), diagnostic
+`webgpu/debug/*` build with phase counters, headless Chromium 158, cold profile,
+fresh page per run. Windows: Edge 158 / RTX 5060 Ti. macOS: Chrome 158 / M5.
+
+| metric | Windows baseline | Windows warm-up | macOS baseline | macOS warm-up |
+|---|---:|---:|---:|---:|
+| page -> menu ready | 44.1 s | 74.2 s* | 11.4 s | 8.8 s |
+| Play -> level resources loaded | 124.2 s | 25.3 s | 19.4 s | 3.5 s |
+| level add -> next frame | 89.1 s | 12.2 s | 9.8 s | 0.6 s |
+| 16-step visual warm-up | 113.8 s | 31.0 s | 23.8 s | 1.7 s |
+| **Play -> playable** | **235.1 s** | **56.5 s (4.2x)** | **43.3 s** | **5.25 s (8.2x)** |
+| page -> playable (incl. bake pass) | 285.2 s | 138.5 s (2.1x) | 63.4 s | 22.7 s (2.8x) |
+
+`*` includes ~54 s of blocking manifest replay on Windows (650 pipelines,
+async-concurrent). With a progress UI or background replay this moves behind the
+loading screen instead of disappearing.
+
+Remaining Windows gap: ~160 render pipelines created during the 16-step warm-up
+still miss the manifest (device-feature-dependent descriptors not captured in
+that run), plus ~22 s of engine-side shader-module compilation that the manifest
+cannot pre-empt. A second bake pass that plays through the warm-up phase with
+longer settle time should close most of that.
+
+## Integration notes
+
+- The replay must run before the engine creates its pipelines; inject the
+  script in the export shell before `engine.startGame()` and deliver the
+  per-platform manifest next to the export (`<export>/warmup/<platform>.json`).
+- v1 can block device creation (`warmup_block=1`) and show a shell progress
+  indicator; v2 should run in the background with priority ordering (menu
+  pipelines first) and gate only on pipelines not yet cached.
+- Manifests are large (44 MB JSON, ~7 MB gzip for the TPS demo); serve with
+  gzip/brotli and long cache headers and bake per platform in CI.
+- "Use all physical cores": WebGPU gives no control over the GPU-process
+  compile thread pool, and browsers expose only `navigator.hardwareConcurrency`
+  (logical). The replay submits every pipeline at once (no fixed batch/limit);
+  observed parallelism saturates at ~6-7x, which is the browser's pool, not a
+  constant in this code. Engine-side worker pools already size themselves from
+  `navigator.hardwareConcurrency` via the pthread settings.
