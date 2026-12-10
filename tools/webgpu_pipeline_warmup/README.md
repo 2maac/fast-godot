@@ -301,7 +301,7 @@ windows during the bake so the recorded window is not occlusion-suspended —
 Firefox can otherwise kill its GPU process (`Killing GPU process due to IPC
 reply timeout`) and the bake loses its device mid-play-through.
 
-### Known Windows Firefox pipeline failures (unresolved)
+### Known Windows Firefox pipeline failures (D3D12; Vulkan backend avoids them)
 
 With WebGPU forced on, Windows Firefox 162 still logs 9 WebGPU `GPUInternalError`
 failures during a play-through, on both the old `9ff6fe7b9af` build and the
@@ -312,4 +312,38 @@ Firefox's WGSL→HLSL path (naga + DXC) is the suspect: Chromium/Dawn creates th
 same pipelines with zero errors. The demo still boots and loads the level;
 impact on shadows/specular is unverified. Warm-up manifests are unaffected —
 they only replay the descriptors the engine successfully issued.
+
+#### Vulkan backend workaround (measured Dec 2026)
+
+Firefox's shipped wgpu on Windows also includes the Vulkan backend, selectable
+per profile with a second pref:
+
+```js
+user_pref("gfx.webgpu.ignore-blocklist", true);
+user_pref("dom.webgpu.wgpu-backend", "vulkan"); // "vulkan" or "vk"
+```
+
+Measured on Firefox 162 / Windows 11 26300 / RTX 5060 Ti, same build
+`cfe220f7000`, same `grit_manifest_firefox-win.json.gz`, served over LAN:
+
+| metric | D3D12 | Vulkan |
+|---|---:|---:|
+| warm-up replay (445 pipelines) | 112.5 s (420 cached, 25 rejected) | **0.33 s (445 cached)** |
+| menu ready | 15.0 s | 15.0 s |
+| Play -> level added | 20.1 s | **12.0 s** |
+
+The adapter exposes the Vulkan-only `clip-distances` feature, and all 9 D3D12
+shader failures disappear. The Vulkan path hands SPIR-V to the driver, which
+defers/parallelises pipeline compilation, instead of the D3D12 path's
+synchronous naga HLSL → DXC → DXIL compile (DXC is also what rejects those 9
+variants). The blocklist override is still required: with Vulkan but without
+`gfx.webgpu.ignore-blocklist`, `requestAdapter()` still resolves `null` (the gfx
+blocklist disables WebGPU before the backend is chosen).
+
+Caveats: `dom.webgpu.wgpu-backend` is a per-profile pref (about:config or an
+enterprise policy) — the page cannot set it — and Mozilla only tests the
+platform's main backend (D3D12 on Windows); their bug tracker even discusses
+removing the pref. Treat Vulkan as a user-side experiment/workaround, not a
+site fix, and validate stability over longer sessions before recommending it.
+
 
