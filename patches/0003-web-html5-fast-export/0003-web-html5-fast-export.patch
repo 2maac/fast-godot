@@ -1371,10 +1371,10 @@ index 00000000000..b2725010989
 +};
 diff --git a/platform/web/export/grit_warmup.js b/platform/web/export/grit_warmup.js
 new file mode 100644
-index 00000000000..f7dc189e215
+index 00000000000..e0d03f2e13f
 --- /dev/null
 +++ b/platform/web/export/grit_warmup.js
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,262 @@
 +/*
 + * Grit pipeline warm-up for Godot web exports.
 + *
@@ -1487,17 +1487,35 @@ index 00000000000..f7dc189e215
 +        try {
 +          const r = await fetch(u, { cache: 'no-store' });
 +          if (!r.ok) continue;
++          var parsed;
 +          if (u.endsWith('.gz') && typeof DecompressionStream !== 'undefined') {
 +            const text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
 +            console.log('[GRIT-WARMUP] manifest ' + u + ' (' + text.length + ' bytes)');
-+            return JSON.parse(text);
++            parsed = JSON.parse(text);
++          } else {
++            parsed = await r.json();
 +          }
-+          return await r.json();
++          validateManifest(parsed, u);
++          return parsed;
 +        } catch (e) { console.log('[GRIT-WARMUP] manifest ' + u + ' failed: ' + e); }
 +      }
 +      throw new Error('no manifest found');
 +    })();
 +    return manifestPromise;
++  }
++
++  function validateManifest(m, url) {
++    var expected = platformTag();
++    var meta = m.meta;
++    if (meta && meta.tag && meta.tag !== expected) {
++      throw new Error('manifest ' + url + ' was baked for ' + meta.tag + ', running on ' + expected);
++    }
++    if (meta && meta.engine && meta.engine !== 'unknown') {
++      var m2 = /Godot Engine v([^ ]+)/.exec(meta.engine);
++      if (m2) {
++        console.log('[GRIT-WARMUP] manifest engine ' + m2[1]);
++      }
++    }
 +  }
 +
 +  function resolveRefs(rec, ctx) {
@@ -1621,10 +1639,10 @@ index 00000000000..f7dc189e215
 +})();
 diff --git a/platform/web/export/grit_warmup.js.gen.h b/platform/web/export/grit_warmup.js.gen.h
 new file mode 100644
-index 00000000000..55519ac7259
+index 00000000000..73d5ba4bd01
 --- /dev/null
 +++ b/platform/web/export/grit_warmup.js.gen.h
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,274 @@
 +/**************************************************************************/
 +/*  grit_warmup.js.gen.h                                                  */
 +/**************************************************************************/
@@ -1745,17 +1763,35 @@ index 00000000000..55519ac7259
 +        try {
 +          const r = await fetch(u, { cache: 'no-store' });
 +          if (!r.ok) continue;
++          var parsed;
 +          if (u.endsWith('.gz') && typeof DecompressionStream !== 'undefined') {
 +            const text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
 +            console.log('[GRIT-WARMUP] manifest ' + u + ' (' + text.length + ' bytes)');
-+            return JSON.parse(text);
++            parsed = JSON.parse(text);
++          } else {
++            parsed = await r.json();
 +          }
-+          return await r.json();
++          validateManifest(parsed, u);
++          return parsed;
 +        } catch (e) { console.log('[GRIT-WARMUP] manifest ' + u + ' failed: ' + e); }
 +      }
 +      throw new Error('no manifest found');
 +    })();
 +    return manifestPromise;
++  }
++
++  function validateManifest(m, url) {
++    var expected = platformTag();
++    var meta = m.meta;
++    if (meta && meta.tag && meta.tag !== expected) {
++      throw new Error('manifest ' + url + ' was baked for ' + meta.tag + ', running on ' + expected);
++    }
++    if (meta && meta.engine && meta.engine !== 'unknown') {
++      var m2 = /Godot Engine v([^ ]+)/.exec(meta.engine);
++      if (m2) {
++        console.log('[GRIT-WARMUP] manifest engine ' + m2[1]);
++      }
++    }
 +  }
 +
 +  function resolveRefs(rec, ctx) {

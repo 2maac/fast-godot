@@ -201,3 +201,34 @@ GI type / SSAO) cannot be forced generically by the exporter - `lean_profile`
 covers engine project settings; games that own their quality settings should
 apply a web preset in their own settings code (TPS demo does this, see
 `menu/settings.gd`).
+
+## One-command baking (CI)
+
+`bake.py` packages the whole bake flow: it starts a COOP/COEP server for the
+export, launches (or connects to) the browser, injects the recorder, plays
+through the menu, records until the configured marker, and writes a gzipped
+manifest whose metadata (browser/platform tag, engine build string) is validated
+by the loader at runtime.
+
+```bash
+# Chromium, launches a headless browser and serves the export:
+python3 tools/webgpu_pipeline_warmup/bake.py --browser chromium \
+  --serve-dir build/web --out res://warmup/grit_manifest_chromium-mac.json.gz \
+  --done-marker '[TPS-LOAD] level added'
+
+# Firefox (macOS needs dom.webgpu.enabled=true; bake.py writes a temp profile):
+python3 tools/webgpu_pipeline_warmup/bake.py --browser firefox \
+  --serve-dir build/web --out res://warmup/grit_manifest_firefox-mac.json.gz \
+  --done-marker '[TPS-LOAD] level added'
+
+# Remote browser already running with --remote-debugging-port (e.g. Windows CI):
+python3 tools/webgpu_pipeline_warmup/bake.py --browser chromium --no-launch \
+  --browser-port 9222 --port 8126 --url http://ci-host:8126/index.html \
+  --serve-dir build/web --out res://warmup/grit_manifest_chromium-win.json.gz \
+  --done-marker '[TPS-LOAD] level added'
+```
+
+`--done-marker` is the project's "first level frame is on screen" console line;
+without it the tool records `--settle` seconds after the play key. Manifests are
+tagged `chromium|firefox|safari` + `win|mac|linux`; the loader refuses a manifest
+baked for a different tag and logs the engine build it was baked with.

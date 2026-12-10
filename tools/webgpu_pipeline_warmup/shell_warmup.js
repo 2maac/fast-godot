@@ -18,10 +18,14 @@
   const CFG = window.__GRIT_WARMUP_CONFIG || {};
   function platformTag(){
     const ua = navigator.userAgent || '';
-    if (ua.indexOf('Windows') >= 0) return 'win';
-    if (ua.indexOf('Mac') >= 0) return 'mac';
-    if (ua.indexOf('Linux') >= 0 || ua.indexOf('CrOS') >= 0) return 'linux';
-    return 'mac';
+    var os = 'mac';
+    if (ua.indexOf('Windows') >= 0) os = 'win';
+    else if (ua.indexOf('Mac') >= 0) os = 'mac';
+    else if (ua.indexOf('Linux') >= 0 || ua.indexOf('CrOS') >= 0) os = 'linux';
+    var br = 'chromium';
+    if (ua.indexOf('Firefox') >= 0) br = 'firefox';
+    else if (ua.indexOf('Safari') >= 0 && ua.indexOf('Chrome') < 0 && ua.indexOf('Chromium') < 0) br = 'safari';
+    return br + '-' + os;
   }
   function mode(){
     const m = query('warmup');
@@ -88,22 +92,53 @@
   async function loadManifest() {
     if (manifestPromise) return manifestPromise;
     manifestPromise = (async function(){
-      const candidates = [MANIFEST_URL, MANIFEST_URL.replace(/\.gz$/, ''), 'grit_manifest.json.gz', 'grit_manifest.json'];
+      const candidates = [MANIFEST_URL, MANIFEST_URL.replace(/\.gz$/, '')];
+      var tag = platformTag();
+      var osTag = tag.split('-')[1];
+      var brTag = tag.split('-')[0];
+      var base = CFG.manifest || '';
+      if (brTag === 'chromium') {
+        // Chromium-baked manifests are the long-standing format; keep the legacy
+        // platform-only fallbacks for Chromium-based browsers.
+        if (base && base.endsWith('/')) {
+          candidates.push(base + 'grit_manifest_' + osTag + '.json.gz');
+          candidates.push(base + 'grit_manifest_' + brTag + '.json.gz');
+        }
+        candidates.push('grit_manifest_' + osTag + '.json.gz', 'grit_manifest.json.gz', 'grit_manifest.json');
+      }
       for (const u of candidates) {
         try {
           const r = await fetch(u, { cache: 'no-store' });
           if (!r.ok) continue;
+          var parsed;
           if (u.endsWith('.gz') && typeof DecompressionStream !== 'undefined') {
             const text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
             console.log('[GRIT-WARMUP] manifest ' + u + ' (' + text.length + ' bytes)');
-            return JSON.parse(text);
+            parsed = JSON.parse(text);
+          } else {
+            parsed = await r.json();
           }
-          return await r.json();
+          validateManifest(parsed, u);
+          return parsed;
         } catch (e) { console.log('[GRIT-WARMUP] manifest ' + u + ' failed: ' + e); }
       }
       throw new Error('no manifest found');
     })();
     return manifestPromise;
+  }
+
+  function validateManifest(m, url) {
+    var expected = platformTag();
+    var meta = m.meta;
+    if (meta && meta.tag && meta.tag !== expected) {
+      throw new Error('manifest ' + url + ' was baked for ' + meta.tag + ', running on ' + expected);
+    }
+    if (meta && meta.engine && meta.engine !== 'unknown') {
+      var m2 = /Godot Engine v([^ ]+)/.exec(meta.engine);
+      if (m2) {
+        console.log('[GRIT-WARMUP] manifest engine ' + m2[1]);
+      }
+    }
   }
 
   function resolveRefs(rec, ctx) {
@@ -197,8 +232,8 @@
       if (done % 100 === 0) console.log('[GRIT-WARMUP] pipelines ' + done + '/' + total + ' at ' + (performance.now() - t0).toFixed(0) + 'ms');
     }
     const jobs = [];
-    for (const r of m.render) { const d = resolveRefs(r, ctx); jobs.push(ORIG.rpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
-    for (const c of m.compute) { const d = resolveRefs(c, ctx); jobs.push(ORIG.cpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
+    for (const r of m.render) { const d = resolveRefs(r, ctx); jobs.push(ORIG.rpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); }).catch(function(e){ console.log('[GRIT-WARMUP] render pipeline rejected: ' + e); })); }
+    for (const c of m.compute) { const d = resolveRefs(c, ctx); jobs.push(ORIG.cpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); }).catch(function(e){ console.log('[GRIT-WARMUP] compute pipeline rejected: ' + e); })); }
     try { await Promise.all(jobs); } catch (e) { console.log('[GRIT-WARMUP] pipeline error: ' + e); }
     window.__grit_warmup_ms = performance.now() - t0;
     console.log('[GRIT-WARMUP] DONE ' + total + ' pipelines in ' + (performance.now() - t0).toFixed(0) + 'ms; cache=' + pipelineCache.size);
