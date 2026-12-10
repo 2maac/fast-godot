@@ -15,19 +15,36 @@
   window.__grit_replay_installed = true;
 
   function query(name){ try { return new URLSearchParams(location.search).get(name); } catch (e) { return null; } }
+  const CFG = window.__GRIT_WARMUP_CONFIG || {};
+  function platformTag(){
+    const ua = navigator.userAgent || '';
+    if (ua.indexOf('Windows') >= 0) return 'win';
+    if (ua.indexOf('Mac') >= 0) return 'mac';
+    if (ua.indexOf('Linux') >= 0 || ua.indexOf('CrOS') >= 0) return 'linux';
+    return 'mac';
+  }
   function mode(){
-    if (window.__GRIT_WARMUP_MODE) return window.__GRIT_WARMUP_MODE;
     const m = query('warmup');
     if (m === '0' || m === 'off' || m === 'false') return 'off';
     if (m === 'block' || m === 'force') return 'block';
+    if (m === 'background') return 'background';
+    if (CFG.mode === 'off' || CFG.mode === 'block' || CFG.mode === 'background') return CFG.mode;
+    if (CFG.mode === 'Disabled' || CFG.mode === 0) return 'off';
+    if (CFG.mode === 'Blocking' || CFG.mode === 2) return 'block';
+    if (window.__GRIT_WARMUP_MODE) return window.__GRIT_WARMUP_MODE;
     return 'background';
   }
   function defaultManifest(){
     const override = window.__GRIT_WARMUP_MANIFEST || query('warmup_manifest');
     if (override) return override;
-    const ua = navigator.userAgent || '';
-    if (ua.indexOf('Windows') >= 0) return 'grit_manifest_win.json.gz';
-    return 'grit_manifest_mac.json.gz';
+    const tag = platformTag();
+    const base = CFG.manifest || '';
+    if (base) {
+      if (base.endsWith('/')) return base + 'grit_manifest_' + tag + '.json.gz';
+      if (base.indexOf('%platform%') >= 0) return base.replace('%platform%', tag);
+      return base;
+    }
+    return 'grit_manifest_' + tag + '.json.gz';
   }
   function setStatus(text){
     try {

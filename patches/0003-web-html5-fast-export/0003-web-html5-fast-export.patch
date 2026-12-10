@@ -330,10 +330,16 @@ index fa17b6c7c21..a4ac9c140da 100644
  	EditorExport::get_singleton()->add_export_platform(platform);
  }
 diff --git a/platform/web/export/export_plugin.cpp b/platform/web/export/export_plugin.cpp
-index 7b130205a65..4099e3c6b10 100644
+index 7b130205a65..3d62b01d63d 100644
 --- a/platform/web/export/export_plugin.cpp
 +++ b/platform/web/export/export_plugin.cpp
-@@ -37,6 +37,7 @@
+@@ -32,11 +32,13 @@
+ 
+ #include "logo_svg.gen.h"
+ #include "run_icon_svg.gen.h"
++#include "grit_warmup.js.gen.h"
+ 
+ #include "core/config/project_settings.h"
  #include "core/io/dir_access.h"
  #include "core/io/zip_io.h"
  #include "core/os/os.h"
@@ -341,7 +347,7 @@ index 7b130205a65..4099e3c6b10 100644
  #include "editor/editor_string_names.h"
  #include "editor/export/editor_export.h"
  #include "editor/file_system/editor_paths.h"
-@@ -153,8 +154,18 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
+@@ -153,8 +155,18 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
  	config["fileSizes"] = p_file_sizes;
  	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
  
@@ -362,7 +368,18 @@ index 7b130205a65..4099e3c6b10 100644
  
  	String head_include;
  	if (p_preset->get("html/export_icon")) {
-@@ -368,8 +379,6 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
+@@ -169,6 +181,10 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
+ 	// Replaces HTML string
+ 	const String str_config = Variant(config).to_json_string();
+ 	const String custom_head_include = p_preset->get("html/head_include");
++	if ((int)p_preset->get("webgpu/warmup_mode") != 0) {
++		head_include += "<script src=\"grit_warmup_config.js\"></script>\n";
++		head_include += "<script src=\"grit_warmup.js\"></script>\n";
++	}
+ 	HashMap<String, String> replaces;
+ 	replaces["$GODOT_URL"] = p_name + ".js";
+ 	replaces["$GODOT_PROJECT_NAME"] = get_project_setting(p_preset, "application/config/name");
+@@ -368,8 +384,6 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset>
  }
  
  void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) const {
@@ -371,22 +388,28 @@ index 7b130205a65..4099e3c6b10 100644
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
  	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
-@@ -391,26 +400,237 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
- 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_180x180", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
+@@ -392,25 +406,243 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options)
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "progressive_web_app/icon_512x512", PROPERTY_HINT_FILE, "*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::COLOR, "progressive_web_app/background_color", PROPERTY_HINT_COLOR_NO_ALPHA), Color()));
-+}
  
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/emscripten_pool_size"), 8));
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "threads/godot_pool_size"), 4));
-+String EditorExportPlatformWeb::get_name() const {
-+	return "Web";
++	// WebGPU pipeline warm-up: a baked manifest of the project's render/compute
++	// pipelines is replayed through create*PipelineAsync before the engine starts,
++	// so the first frames do not block on D3D12/Metal pipeline compilation.
++	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "webgpu/warmup_mode", PROPERTY_HINT_ENUM, "Disabled,Background,Blocking"), 1));
++	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "webgpu/warmup_manifest", PROPERTY_HINT_DIR, ""), "res://warmup"));
++	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "webgpu/quality_lean_profile"), false));
  }
  
 -bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
 -	bool advanced_options_enabled = p_preset->are_advanced_options_enabled();
 -	if (p_option == "custom_template/debug" || p_option == "custom_template/release") {
 -		return advanced_options_enabled;
++String EditorExportPlatformWeb::get_name() const {
++	return "Web";
++}
++
 +String EditorExportPlatformWeb::_get_web_target_renderer(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
@@ -408,11 +431,11 @@ index 7b130205a65..4099e3c6b10 100644
 +String EditorExportPlatformWeb::_get_web_rendering_method_error(const EditorExportPreset *p_preset) const {
 +	if (p_preset == nullptr) {
 +		return String();
-+	}
+ 	}
 +	const String target_renderer = _get_web_target_renderer(p_preset);
 +	if (target_renderer == "forward_plus") {
 +		return String();
- 	}
++	}
 +	return vformat(TTR("Unsupported Web rendering method \"%s\". Set rendering/renderer/rendering_method.web to \"forward_plus\" (WebGPU)."), target_renderer);
 +}
  
@@ -620,7 +643,7 @@ index 7b130205a65..4099e3c6b10 100644
  }
  
  String EditorExportPlatformWeb::get_os_name() const {
-@@ -429,28 +649,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
+@@ -429,28 +661,23 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
  	return false;
  #else
  
@@ -658,7 +681,7 @@ index 7b130205a65..4099e3c6b10 100644
  	valid = dvalid || rvalid;
  	r_missing_templates = !valid;
  
-@@ -468,6 +683,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
+@@ -468,6 +695,15 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
  
  	// Validate the project configuration.
  
@@ -674,7 +697,57 @@ index 7b130205a65..4099e3c6b10 100644
  	if (p_preset->get("vram_texture_compression/for_mobile")) {
  		if (!ResourceImporterTextureSettings::should_import_etc2_astc()) {
  			if (EditorNode::is_cmdline_mode()) {
-@@ -493,8 +717,27 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+@@ -490,11 +726,77 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
+ 	return list;
+ }
+ 
++namespace {
++
++Error _write_export_text_file(const String &p_path, const String &p_text) {
++	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
++	if (f.is_null()) {
++		return ERR_FILE_CANT_WRITE;
++	}
++	f->store_buffer((const uint8_t *)p_text.utf8().get_data(), p_text.utf8().length());
++	return OK;
++}
++
++Error _copy_warmup_manifest_files(const String &p_source, const String &p_target_dir) {
++	if (p_source.is_empty()) {
++		return OK;
++	}
++	const String abs = ProjectSettings::get_singleton()->globalize_path(p_source);
++	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
++	if (da.is_null()) {
++		return ERR_CANT_CREATE;
++	}
++	if (da->dir_exists(abs)) {
++		Ref<DirAccess> src = DirAccess::open(abs);
++		if (src.is_null()) {
++			return ERR_CANT_OPEN;
++		}
++		src->list_dir_begin();
++		String name = src->get_next();
++		while (!name.is_empty()) {
++			if (!src->current_is_dir()) {
++				const Error err = da->copy(abs.path_join(name), p_target_dir.path_join(name));
++				if (err != OK) {
++					return err;
++				}
++			}
++			name = src->get_next();
++		}
++		src->list_dir_end();
++		return OK;
++	}
++	if (da->file_exists(abs)) {
++		return da->copy(abs, p_target_dir.path_join(abs.get_file()));
++	}
++	return OK;
++}
++
++} // namespace
++
  Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
  	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
  
@@ -704,7 +777,7 @@ index 7b130205a65..4099e3c6b10 100644
  	const String custom_html = p_preset->get("html/custom_html_shell");
  	const bool export_icon = p_preset->get("html/export_icon");
  	const bool pwa = p_preset->get("progressive_web_app/enabled");
-@@ -509,13 +752,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+@@ -509,13 +811,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
  	}
  
  	// Find the correct template
@@ -721,6 +794,78 @@ index 7b130205a65..4099e3c6b10 100644
  
  	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
  		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), template_path));
+@@ -525,7 +823,35 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+ 	// Export pck and shared objects
+ 	Vector<SharedObject> shared_objects;
+ 	String pck_path = base_path + ".pck";
++	const bool lean_profile = (bool)p_preset->get("webgpu/quality_lean_profile");
++	Vector<String> lean_keys;
++	Vector<Variant> lean_old_values;
++	if (lean_profile) {
++		lean_keys.push_back("rendering/anti_aliasing/quality/msaa_3d");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/anti_aliasing/quality/msaa_3d"));
++		ProjectSettings::get_singleton()->set_setting("rendering/anti_aliasing/quality/msaa_3d", 0);
++		lean_keys.push_back("rendering/anti_aliasing/quality/use_taa");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/anti_aliasing/quality/use_taa"));
++		ProjectSettings::get_singleton()->set_setting("rendering/anti_aliasing/quality/use_taa", false);
++		lean_keys.push_back("rendering/anti_aliasing/quality/screen_space_aa");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/anti_aliasing/quality/screen_space_aa"));
++		ProjectSettings::get_singleton()->set_setting("rendering/anti_aliasing/quality/screen_space_aa", 0);
++		lean_keys.push_back("rendering/scaling_3d/mode");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/scaling_3d/mode"));
++		ProjectSettings::get_singleton()->set_setting("rendering/scaling_3d/mode", 0);
++		lean_keys.push_back("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"));
++		ProjectSettings::get_singleton()->set_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", 0);
++		lean_keys.push_back("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality");
++		lean_old_values.push_back(ProjectSettings::get_singleton()->get_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality"));
++		ProjectSettings::get_singleton()->set_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", 0);
++	}
+ 	Error error = save_pack(p_preset, p_debug, pck_path, &shared_objects);
++	if (lean_profile) {
++		for (int i = 0; i < lean_keys.size(); i++) {
++			ProjectSettings::get_singleton()->set_setting(lean_keys[i], lean_old_values[i]);
++		}
++	}
+ 	if (error != OK) {
+ 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), pck_path));
+ 		return error;
+@@ -550,6 +876,35 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
+ 		return error;
+ 	}
+ 
++	// WebGPU pipeline warm-up: ship the replay script, its config and any baked
++	// per-platform manifests next to the export. The loader picks the manifest by
++	// platform and the mode from the export preset.
++	const int warmup_mode = (int)p_preset->get("webgpu/warmup_mode");
++	if (warmup_mode != 0) {
++		const String warmup_script = base_dir.path_join("grit_warmup.js");
++		const String warmup_config = base_dir.path_join("grit_warmup_config.js");
++		error = _write_export_text_file(warmup_script, GRIT_WARMUP_JS);
++		if (error != OK) {
++			add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), warmup_script));
++			return error;
++		}
++		const String mode_name = warmup_mode == 2 ? "block" : "background";
++		error = _write_export_text_file(warmup_config, vformat("window.__GRIT_WARMUP_CONFIG = {mode: \"%s\", manifest: \"warmup/\"};\n", mode_name));
++		if (error != OK) {
++			add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), warmup_config));
++			return error;
++		}
++		const String warmup_dir = base_dir.path_join("warmup");
++		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
++		da->make_dir_recursive(warmup_dir);
++		const String manifest_source = p_preset->get("webgpu/warmup_manifest");
++		error = _copy_warmup_manifest_files(manifest_source, warmup_dir);
++		if (error != OK) {
++			add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not copy WebGPU warm-up manifest from \"%s\"."), manifest_source));
++			return error;
++		}
++	}
++
+ 	// Parse generated file sizes (pck and wasm, to help show a meaningful loading bar).
+ 	Dictionary file_sizes;
+ 	Ref<FileAccess> f = FileAccess::open(pck_path, FileAccess::READ);
 diff --git a/platform/web/export/export_plugin.h b/platform/web/export/export_plugin.h
 index 11782c6d0be..a274dc63e7b 100644
 --- a/platform/web/export/export_plugin.h
@@ -840,6 +985,484 @@ index 00000000000..b2725010989
 +		return r_error.is_empty();
 +	}
 +};
+diff --git a/platform/web/export/grit_warmup.js b/platform/web/export/grit_warmup.js
+new file mode 100644
+index 00000000000..b5f5f8db1d5
+--- /dev/null
++++ b/platform/web/export/grit_warmup.js
+@@ -0,0 +1,227 @@
++/*
++ * Grit pipeline warm-up for Godot web exports.
++ *
++ * Bakes:  python3 tools/webgpu_pipeline_warmup/bake_manifest.py ...  (per platform)
++ * Ships:  grit_manifest_<win|mac>.json.gz next to index.html
++ *
++ * URL switches:
++ *   ?warmup=0            disable warm-up (baseline)
++ *   ?warmup=background   compile in the background while the engine boots
++ *   (default)            block device creation until all pipelines are compiled
++ *   ?warmup_manifest=X  override the manifest file
++ */
++(function(){
++  if (window.__grit_replay_installed) return;
++  window.__grit_replay_installed = true;
++
++  function query(name){ try { return new URLSearchParams(location.search).get(name); } catch (e) { return null; } }
++  const CFG = window.__GRIT_WARMUP_CONFIG || {};
++  function platformTag(){
++    const ua = navigator.userAgent || '';
++    if (ua.indexOf('Windows') >= 0) return 'win';
++    if (ua.indexOf('Mac') >= 0) return 'mac';
++    if (ua.indexOf('Linux') >= 0 || ua.indexOf('CrOS') >= 0) return 'linux';
++    return 'mac';
++  }
++  function mode(){
++    const m = query('warmup');
++    if (m === '0' || m === 'off' || m === 'false') return 'off';
++    if (m === 'block' || m === 'force') return 'block';
++    if (m === 'background') return 'background';
++    if (CFG.mode === 'off' || CFG.mode === 'block' || CFG.mode === 'background') return CFG.mode;
++    if (CFG.mode === 'Disabled' || CFG.mode === 0) return 'off';
++    if (CFG.mode === 'Blocking' || CFG.mode === 2) return 'block';
++    if (window.__GRIT_WARMUP_MODE) return window.__GRIT_WARMUP_MODE;
++    return 'background';
++  }
++  function defaultManifest(){
++    const override = window.__GRIT_WARMUP_MANIFEST || query('warmup_manifest');
++    if (override) return override;
++    const tag = platformTag();
++    const base = CFG.manifest || '';
++    if (base) {
++      if (base.endsWith('/')) return base + 'grit_manifest_' + tag + '.json.gz';
++      if (base.indexOf('%platform%') >= 0) return base.replace('%platform%', tag);
++      return base;
++    }
++    return 'grit_manifest_' + tag + '.json.gz';
++  }
++  function setStatus(text){
++    try {
++      const notice = document.getElementById('status-notice');
++      if (notice) { notice.textContent = text; }
++      const status = document.getElementById('status');
++      if (status) { status.style.visibility = 'visible'; }
++    } catch (e) {}
++    try { document.title = 'TPS - ' + text; } catch (e) {}
++  }
++
++  const ORIG = {};
++  const codeMap = new WeakMap();
++  const moduleCache = new Map();
++  const bglMap = new WeakMap();
++  const layoutMap = new WeakMap();
++  const pipelineCache = new Map();
++  let manifestPromise = null;
++  let started = false;
++  const MANIFEST_URL = defaultManifest();
++
++  function stable(v) {
++    if (v === null || typeof v !== 'object') return v;
++    if (Array.isArray(v)) return v.map(stable);
++    const o = {};
++    for (const k of Object.keys(v).sort()) o[k] = stable(v[k]);
++    return o;
++  }
++  function canon(v) {
++    if (v === null || typeof v !== 'object') return v;
++    if (Array.isArray(v)) return v.map(canon);
++    if (codeMap.has(v)) return { __code: codeMap.get(v) };
++    if (layoutMap.has(v)) return { __layout: layoutMap.get(v) };
++    if (bglMap.has(v)) return { __bgl: bglMap.get(v) };
++    const o = {};
++    for (const k of Object.keys(v)) o[k] = canon(v[k]);
++    return o;
++  }
++  function key(desc) { return JSON.stringify(stable(canon(desc))); }
++
++  async function loadManifest() {
++    if (manifestPromise) return manifestPromise;
++    manifestPromise = (async function(){
++      const candidates = [MANIFEST_URL, MANIFEST_URL.replace(/\.gz$/, ''), 'grit_manifest.json.gz', 'grit_manifest.json'];
++      for (const u of candidates) {
++        try {
++          const r = await fetch(u, { cache: 'no-store' });
++          if (!r.ok) continue;
++          if (u.endsWith('.gz') && typeof DecompressionStream !== 'undefined') {
++            const text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
++            console.log('[GRIT-WARMUP] manifest ' + u + ' (' + text.length + ' bytes)');
++            return JSON.parse(text);
++          }
++          return await r.json();
++        } catch (e) { console.log('[GRIT-WARMUP] manifest ' + u + ' failed: ' + e); }
++      }
++      throw new Error('no manifest found');
++    })();
++    return manifestPromise;
++  }
++
++  function resolveRefs(rec, ctx) {
++    if (rec === null || typeof rec !== 'object') return rec;
++    if (Array.isArray(rec)) return rec.map(function(x){ return resolveRefs(x, ctx); });
++    if ('__s' in rec) return ctx.shaders[rec.__s];
++    if ('__b' in rec) return ctx.bgls[rec.__b];
++    if ('__l' in rec) return ctx.layouts[rec.__l];
++    const o = {};
++    for (const k of Object.keys(rec)) o[k] = resolveRefs(rec[k], ctx);
++    return o;
++  }
++
++  function installDevicePatches() {
++    if (typeof GPUDevice === 'undefined' || !GPUDevice.prototype) { setTimeout(installDevicePatches, 10); return; }
++    if (ORIG.rp) return;
++    const P = GPUDevice.prototype;
++    ORIG.sm = P.createShaderModule;
++    P.createShaderModule = function(desc) {
++      const code = desc && desc.code !== undefined ? String(desc.code) : '';
++      if (moduleCache.has(code)) { const m = moduleCache.get(code); codeMap.set(m, code); return m; }
++      const mod = ORIG.sm.call(this, desc);
++      codeMap.set(mod, code);
++      moduleCache.set(code, mod);
++      return mod;
++    };
++    ORIG.bgl = P.createBindGroupLayout;
++    P.createBindGroupLayout = function(desc) {
++      const bgl = ORIG.bgl.call(this, desc);
++      bglMap.set(bgl, stable(canon(desc)));
++      return bgl;
++    };
++    ORIG.pl = P.createPipelineLayout;
++    P.createPipelineLayout = function(desc) {
++      const content = stable(desc.bindGroupLayouts.map(function(x){ return x === null || x === undefined ? null : canon(x); }));
++      const pl = ORIG.pl.call(this, desc);
++      layoutMap.set(pl, content);
++      return pl;
++    };
++    ORIG.rp = P.createRenderPipeline;
++    ORIG.rpa = P.createRenderPipelineAsync;
++    ORIG.cp = P.createComputePipeline;
++    ORIG.cpa = P.createComputePipelineAsync;
++    P.createRenderPipeline = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return pipelineCache.get(k);
++      const p = ORIG.rp.call(this, desc);
++      pipelineCache.set(k, p);
++      return p;
++    };
++    P.createRenderPipelineAsync = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return Promise.resolve(pipelineCache.get(k));
++      return ORIG.rpa.call(this, desc).then(function(p){ const kk = key(desc); if (!pipelineCache.has(kk)) pipelineCache.set(kk, p); return p; });
++    };
++    P.createComputePipeline = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return pipelineCache.get(k);
++      const p = ORIG.cp.call(this, desc);
++      pipelineCache.set(k, p);
++      return p;
++    };
++    P.createComputePipelineAsync = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return Promise.resolve(pipelineCache.get(k));
++      return ORIG.cpa.call(this, desc).then(function(p){ const kk = key(desc); if (!pipelineCache.has(kk)) pipelineCache.set(kk, p); return p; });
++    };
++    console.log('[GRIT-WARMUP] device patches installed');
++    installAdapter();
++  }
++
++  async function replay(device) {
++    if (started) return;
++    started = true;
++    const t0 = performance.now();
++    let m;
++    try { m = await loadManifest(); } catch (e) { console.log('[GRIT-WARMUP] warm-up skipped: ' + e); return; }
++    const total = m.render.length + m.compute.length;
++    console.log('[GRIT-WARMUP] ' + m.shaders.length + ' shaders, ' + total + ' pipelines (' + m.render.length + ' render, ' + m.compute.length + ' compute)');
++    setStatus('Compiling shaders (warm-up) 0/' + total + '...');
++    const ctx = { shaders: [], bgls: [], layouts: [] };
++    for (const s of m.shaders) ctx.shaders.push(device.createShaderModule({ code: s.code }));
++    for (const b of m.bgls) ctx.bgls.push(device.createBindGroupLayout(b));
++    for (const l of m.layouts) ctx.layouts.push(device.createPipelineLayout({ bindGroupLayouts: l.bindGroupLayouts.map(function(i){ return i === null ? null : ctx.bgls[i]; }) }));
++    console.log('[GRIT-WARMUP] modules+layouts created at ' + (performance.now() - t0).toFixed(0) + 'ms');
++    const keep = [];
++    let done = 0;
++    function track(p) {
++      keep.push(p); done++;
++      if (done % 50 === 0) { setStatus('Compiling shaders (warm-up) ' + done + '/' + total + '...'); }
++      if (done % 100 === 0) console.log('[GRIT-WARMUP] pipelines ' + done + '/' + total + ' at ' + (performance.now() - t0).toFixed(0) + 'ms');
++    }
++    const jobs = [];
++    for (const r of m.render) { const d = resolveRefs(r, ctx); jobs.push(ORIG.rpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
++    for (const c of m.compute) { const d = resolveRefs(c, ctx); jobs.push(ORIG.cpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
++    try { await Promise.all(jobs); } catch (e) { console.log('[GRIT-WARMUP] pipeline error: ' + e); }
++    window.__grit_warmup_ms = performance.now() - t0;
++    console.log('[GRIT-WARMUP] DONE ' + total + ' pipelines in ' + (performance.now() - t0).toFixed(0) + 'ms; cache=' + pipelineCache.size);
++    setStatus('Starting engine...');
++  }
++
++  function installAdapter() {
++    if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) { setTimeout(installAdapter, 10); return; }
++    if (GPUAdapter.prototype.__grit_wrapped) return;
++    const orig = GPUAdapter.prototype.requestDevice;
++    GPUAdapter.prototype.requestDevice = function() {
++      const m = mode();
++      if (m === 'off') return orig.apply(this, arguments);
++      const p = orig.apply(this, arguments);
++      if (m === 'background') {
++        p.then(function(dev){ replay(dev).catch(function(e){ console.log('[GRIT-WARMUP] replay error: ' + e); }); });
++        return p;
++      }
++      console.log('[GRIT-WARMUP] ' + m + ' mode: delaying engine start until warm-up completes');
++      return p.then(function(dev){ return replay(dev).then(function(){ return dev; }, function(err){ console.log('[GRIT-WARMUP] replay failed: ' + err); return dev; }); });
++    };
++    GPUAdapter.prototype.__grit_wrapped = true;
++    console.log('[GRIT-WARMUP] adapter patch installed (mode=' + mode() + ', manifest=' + MANIFEST_URL + ')');
++  }
++  installDevicePatches();
++})();
+diff --git a/platform/web/export/grit_warmup.js.gen.h b/platform/web/export/grit_warmup.js.gen.h
+new file mode 100644
+index 00000000000..abca8c66649
+--- /dev/null
++++ b/platform/web/export/grit_warmup.js.gen.h
+@@ -0,0 +1,239 @@
++/**************************************************************************/
++/*  grit_warmup.js.gen.h                                                  */
++/**************************************************************************/
++/* Generated from platform/web/export/grit_warmup.js — do not edit by hand. */
++#ifndef GRIT_WARMUP_JS_GEN_H
++#define GRIT_WARMUP_JS_GEN_H
++
++static const char *const GRIT_WARMUP_JS = R"GRITWARMUP(
++/*
++ * Grit pipeline warm-up for Godot web exports.
++ *
++ * Bakes:  python3 tools/webgpu_pipeline_warmup/bake_manifest.py ...  (per platform)
++ * Ships:  grit_manifest_<win|mac>.json.gz next to index.html
++ *
++ * URL switches:
++ *   ?warmup=0            disable warm-up (baseline)
++ *   ?warmup=background   compile in the background while the engine boots
++ *   (default)            block device creation until all pipelines are compiled
++ *   ?warmup_manifest=X  override the manifest file
++ */
++(function(){
++  if (window.__grit_replay_installed) return;
++  window.__grit_replay_installed = true;
++
++  function query(name){ try { return new URLSearchParams(location.search).get(name); } catch (e) { return null; } }
++  const CFG = window.__GRIT_WARMUP_CONFIG || {};
++  function platformTag(){
++    const ua = navigator.userAgent || '';
++    if (ua.indexOf('Windows') >= 0) return 'win';
++    if (ua.indexOf('Mac') >= 0) return 'mac';
++    if (ua.indexOf('Linux') >= 0 || ua.indexOf('CrOS') >= 0) return 'linux';
++    return 'mac';
++  }
++  function mode(){
++    const m = query('warmup');
++    if (m === '0' || m === 'off' || m === 'false') return 'off';
++    if (m === 'block' || m === 'force') return 'block';
++    if (m === 'background') return 'background';
++    if (CFG.mode === 'off' || CFG.mode === 'block' || CFG.mode === 'background') return CFG.mode;
++    if (CFG.mode === 'Disabled' || CFG.mode === 0) return 'off';
++    if (CFG.mode === 'Blocking' || CFG.mode === 2) return 'block';
++    if (window.__GRIT_WARMUP_MODE) return window.__GRIT_WARMUP_MODE;
++    return 'background';
++  }
++  function defaultManifest(){
++    const override = window.__GRIT_WARMUP_MANIFEST || query('warmup_manifest');
++    if (override) return override;
++    const tag = platformTag();
++    const base = CFG.manifest || '';
++    if (base) {
++      if (base.endsWith('/')) return base + 'grit_manifest_' + tag + '.json.gz';
++      if (base.indexOf('%platform%') >= 0) return base.replace('%platform%', tag);
++      return base;
++    }
++    return 'grit_manifest_' + tag + '.json.gz';
++  }
++  function setStatus(text){
++    try {
++      const notice = document.getElementById('status-notice');
++      if (notice) { notice.textContent = text; }
++      const status = document.getElementById('status');
++      if (status) { status.style.visibility = 'visible'; }
++    } catch (e) {}
++    try { document.title = 'TPS - ' + text; } catch (e) {}
++  }
++
++  const ORIG = {};
++  const codeMap = new WeakMap();
++  const moduleCache = new Map();
++  const bglMap = new WeakMap();
++  const layoutMap = new WeakMap();
++  const pipelineCache = new Map();
++  let manifestPromise = null;
++  let started = false;
++  const MANIFEST_URL = defaultManifest();
++
++  function stable(v) {
++    if (v === null || typeof v !== 'object') return v;
++    if (Array.isArray(v)) return v.map(stable);
++    const o = {};
++    for (const k of Object.keys(v).sort()) o[k] = stable(v[k]);
++    return o;
++  }
++  function canon(v) {
++    if (v === null || typeof v !== 'object') return v;
++    if (Array.isArray(v)) return v.map(canon);
++    if (codeMap.has(v)) return { __code: codeMap.get(v) };
++    if (layoutMap.has(v)) return { __layout: layoutMap.get(v) };
++    if (bglMap.has(v)) return { __bgl: bglMap.get(v) };
++    const o = {};
++    for (const k of Object.keys(v)) o[k] = canon(v[k]);
++    return o;
++  }
++  function key(desc) { return JSON.stringify(stable(canon(desc))); }
++
++  async function loadManifest() {
++    if (manifestPromise) return manifestPromise;
++    manifestPromise = (async function(){
++      const candidates = [MANIFEST_URL, MANIFEST_URL.replace(/\.gz$/, ''), 'grit_manifest.json.gz', 'grit_manifest.json'];
++      for (const u of candidates) {
++        try {
++          const r = await fetch(u, { cache: 'no-store' });
++          if (!r.ok) continue;
++          if (u.endsWith('.gz') && typeof DecompressionStream !== 'undefined') {
++            const text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
++            console.log('[GRIT-WARMUP] manifest ' + u + ' (' + text.length + ' bytes)');
++            return JSON.parse(text);
++          }
++          return await r.json();
++        } catch (e) { console.log('[GRIT-WARMUP] manifest ' + u + ' failed: ' + e); }
++      }
++      throw new Error('no manifest found');
++    })();
++    return manifestPromise;
++  }
++
++  function resolveRefs(rec, ctx) {
++    if (rec === null || typeof rec !== 'object') return rec;
++    if (Array.isArray(rec)) return rec.map(function(x){ return resolveRefs(x, ctx); });
++    if ('__s' in rec) return ctx.shaders[rec.__s];
++    if ('__b' in rec) return ctx.bgls[rec.__b];
++    if ('__l' in rec) return ctx.layouts[rec.__l];
++    const o = {};
++    for (const k of Object.keys(rec)) o[k] = resolveRefs(rec[k], ctx);
++    return o;
++  }
++
++  function installDevicePatches() {
++    if (typeof GPUDevice === 'undefined' || !GPUDevice.prototype) { setTimeout(installDevicePatches, 10); return; }
++    if (ORIG.rp) return;
++    const P = GPUDevice.prototype;
++    ORIG.sm = P.createShaderModule;
++    P.createShaderModule = function(desc) {
++      const code = desc && desc.code !== undefined ? String(desc.code) : '';
++      if (moduleCache.has(code)) { const m = moduleCache.get(code); codeMap.set(m, code); return m; }
++      const mod = ORIG.sm.call(this, desc);
++      codeMap.set(mod, code);
++      moduleCache.set(code, mod);
++      return mod;
++    };
++    ORIG.bgl = P.createBindGroupLayout;
++    P.createBindGroupLayout = function(desc) {
++      const bgl = ORIG.bgl.call(this, desc);
++      bglMap.set(bgl, stable(canon(desc)));
++      return bgl;
++    };
++    ORIG.pl = P.createPipelineLayout;
++    P.createPipelineLayout = function(desc) {
++      const content = stable(desc.bindGroupLayouts.map(function(x){ return x === null || x === undefined ? null : canon(x); }));
++      const pl = ORIG.pl.call(this, desc);
++      layoutMap.set(pl, content);
++      return pl;
++    };
++    ORIG.rp = P.createRenderPipeline;
++    ORIG.rpa = P.createRenderPipelineAsync;
++    ORIG.cp = P.createComputePipeline;
++    ORIG.cpa = P.createComputePipelineAsync;
++    P.createRenderPipeline = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return pipelineCache.get(k);
++      const p = ORIG.rp.call(this, desc);
++      pipelineCache.set(k, p);
++      return p;
++    };
++    P.createRenderPipelineAsync = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return Promise.resolve(pipelineCache.get(k));
++      return ORIG.rpa.call(this, desc).then(function(p){ const kk = key(desc); if (!pipelineCache.has(kk)) pipelineCache.set(kk, p); return p; });
++    };
++    P.createComputePipeline = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return pipelineCache.get(k);
++      const p = ORIG.cp.call(this, desc);
++      pipelineCache.set(k, p);
++      return p;
++    };
++    P.createComputePipelineAsync = function(desc) {
++      const k = key(desc);
++      if (pipelineCache.has(k)) return Promise.resolve(pipelineCache.get(k));
++      return ORIG.cpa.call(this, desc).then(function(p){ const kk = key(desc); if (!pipelineCache.has(kk)) pipelineCache.set(kk, p); return p; });
++    };
++    console.log('[GRIT-WARMUP] device patches installed');
++    installAdapter();
++  }
++
++  async function replay(device) {
++    if (started) return;
++    started = true;
++    const t0 = performance.now();
++    let m;
++    try { m = await loadManifest(); } catch (e) { console.log('[GRIT-WARMUP] warm-up skipped: ' + e); return; }
++    const total = m.render.length + m.compute.length;
++    console.log('[GRIT-WARMUP] ' + m.shaders.length + ' shaders, ' + total + ' pipelines (' + m.render.length + ' render, ' + m.compute.length + ' compute)');
++    setStatus('Compiling shaders (warm-up) 0/' + total + '...');
++    const ctx = { shaders: [], bgls: [], layouts: [] };
++    for (const s of m.shaders) ctx.shaders.push(device.createShaderModule({ code: s.code }));
++    for (const b of m.bgls) ctx.bgls.push(device.createBindGroupLayout(b));
++    for (const l of m.layouts) ctx.layouts.push(device.createPipelineLayout({ bindGroupLayouts: l.bindGroupLayouts.map(function(i){ return i === null ? null : ctx.bgls[i]; }) }));
++    console.log('[GRIT-WARMUP] modules+layouts created at ' + (performance.now() - t0).toFixed(0) + 'ms');
++    const keep = [];
++    let done = 0;
++    function track(p) {
++      keep.push(p); done++;
++      if (done % 50 === 0) { setStatus('Compiling shaders (warm-up) ' + done + '/' + total + '...'); }
++      if (done % 100 === 0) console.log('[GRIT-WARMUP] pipelines ' + done + '/' + total + ' at ' + (performance.now() - t0).toFixed(0) + 'ms');
++    }
++    const jobs = [];
++    for (const r of m.render) { const d = resolveRefs(r, ctx); jobs.push(ORIG.rpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
++    for (const c of m.compute) { const d = resolveRefs(c, ctx); jobs.push(ORIG.cpa.call(device, d).then(function(p){ pipelineCache.set(key(d), p); track(p); })); }
++    try { await Promise.all(jobs); } catch (e) { console.log('[GRIT-WARMUP] pipeline error: ' + e); }
++    window.__grit_warmup_ms = performance.now() - t0;
++    console.log('[GRIT-WARMUP] DONE ' + total + ' pipelines in ' + (performance.now() - t0).toFixed(0) + 'ms; cache=' + pipelineCache.size);
++    setStatus('Starting engine...');
++  }
++
++  function installAdapter() {
++    if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) { setTimeout(installAdapter, 10); return; }
++    if (GPUAdapter.prototype.__grit_wrapped) return;
++    const orig = GPUAdapter.prototype.requestDevice;
++    GPUAdapter.prototype.requestDevice = function() {
++      const m = mode();
++      if (m === 'off') return orig.apply(this, arguments);
++      const p = orig.apply(this, arguments);
++      if (m === 'background') {
++        p.then(function(dev){ replay(dev).catch(function(e){ console.log('[GRIT-WARMUP] replay error: ' + e); }); });
++        return p;
++      }
++      console.log('[GRIT-WARMUP] ' + m + ' mode: delaying engine start until warm-up completes');
++      return p.then(function(dev){ return replay(dev).then(function(){ return dev; }, function(err){ console.log('[GRIT-WARMUP] replay failed: ' + err); return dev; }); });
++    };
++    GPUAdapter.prototype.__grit_wrapped = true;
++    console.log('[GRIT-WARMUP] adapter patch installed (mode=' + mode() + ', manifest=' + MANIFEST_URL + ')');
++  }
++  installDevicePatches();
++})();
++
++)GRITWARMUP";
++
++#endif // GRIT_WARMUP_JS_GEN_H
 diff --git a/platform/web/godot_js.h b/platform/web/godot_js.h
 index 30cc1df979f..1d748a437c6 100644
 --- a/platform/web/godot_js.h

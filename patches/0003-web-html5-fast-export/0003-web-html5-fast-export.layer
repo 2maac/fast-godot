@@ -17,3 +17,5 @@ platform/web/os_web.cpp
 platform/web/os_web.h
 platform/web/web_main.cpp
 platform/web/doc_classes/EditorExportPlatformWeb.xml
+platform/web/export/grit_warmup.js
+platform/web/export/grit_warmup.js.gen.h

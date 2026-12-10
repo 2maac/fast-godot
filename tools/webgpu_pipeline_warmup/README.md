@@ -174,3 +174,30 @@ The default loader mode is `background` (page/menu load normally, compilation
 continues behind the menu; `?warmup=block` blocks for the fastest Play,
 `?warmup=0` disables). Note the compile is still paid once per page load: WebGPU
 provides no persistent pipeline cache.
+
+## Export panel integration (any WebGPU web project)
+
+The warm-up is now driven by the **HTML5 export preset**, not by project scripts
+or by hand-editing `index.html`. The Web export panel gains a "WebGPU" section:
+
+| preset option | values | meaning |
+|---|---|---|
+| `webgpu/warmup_mode` | `Disabled` / `Background` / `Blocking` (default `Background`) | background = engine boots while pipelines compile; blocking = delay engine start until all manifest pipelines are compiled; disabled = baseline |
+| `webgpu/warmup_manifest` | directory path, default `res://warmup` | files in it (e.g. `grit_manifest_win.json.gz`, `grit_manifest_mac.json.gz`) are copied to `<export>/warmup/`; the loader picks one by platform |
+| `webgpu/quality_lean_profile` | bool | for exports using project settings for quality: overrides MSAA/TAA/FXAA/scaling-mode/directional+positional soft-shadow quality to lean values while packing the PCK (restored immediately after) |
+
+On export the plugin writes `<export>/grit_warmup.js`,
+`<export>/grit_warmup_config.js`, copies the manifest directory, and injects
+both scripts into the HTML `<head>` before the engine starts. URL switches still
+win over the preset: `?warmup=block`, `?warmup=background`, `?warmup=0`,
+`?warmup_manifest=<file>`.
+
+Bake per platform into the project's `res://warmup/` folder with the CDP tooling
+above (or add a `warmup/` step to CI). The engine changes live in the web export
+plugin (`platform/web/export/export_plugin.cpp`) plus the generated loader header.
+
+Note that game-runtime feature toggles (e.g. a demo's Settings screen choosing
+GI type / SSAO) cannot be forced generically by the exporter - `lean_profile`
+covers engine project settings; games that own their quality settings should
+apply a web preset in their own settings code (TPS demo does this, see
+`menu/settings.gd`).
