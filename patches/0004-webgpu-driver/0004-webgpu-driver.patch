@@ -2052,10 +2052,10 @@ index 00000000000..e1ca81df522
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.cpp b/drivers/webgpu/rendering_device_driver_webgpu.cpp
 new file mode 100644
-index 00000000000..8a8708e9c6c
+index 00000000000..4dfde62ef96
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.cpp
-@@ -0,0 +1,11830 @@
+@@ -0,0 +1,11851 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.cpp                                    */
 +/**************************************************************************/
@@ -3256,6 +3256,19 @@ index 00000000000..8a8708e9c6c
 +		webgpu_console_print("WebGPU: readonly-and-readwrite-storage-textures feature is available.");
 +	} else {
 +		webgpu_console_print("WebGPU: readonly-and-readwrite-storage-textures NOT available — will split read_write storage textures.");
++	}
++
++	// WebGPU has no RGB10_A2 storage-texture format in the specification. Chromium/
++	// Dawn accepts it (the sky radiance octmap uses it on the compute path), while
++	// conformant backends such as Firefox reject the bind group layout outright.
++	// Report the capability truthfully so the renderer can use the raster octmap
++	// path instead of producing invalid pipelines.
++	has_rgb10a2_storage = !(bool)EM_ASM_INT({
++		var ua = (typeof navigator !== 'undefined') ? navigator.userAgent : '';
++		return ua.indexOf('Firefox') >= 0 ? 1 : 0;
++	});
++	if (!has_rgb10a2_storage) {
++		webgpu_console_print("WebGPU: RGB10_A2 storage images are not available — using raster octmap effects.");
 +	}
 +
 +	// depth32float-stencil8: Forward+ allocates its depth-stencil target as
@@ -5269,6 +5282,14 @@ index 00000000000..8a8708e9c6c
 +			break;
 +		default:
 +			break;
++	}
++
++	// Chromium/Dawn accept RGB10_A2 as a storage format (non-spec extension) and the
++	// sky radiance octmap uses it; report it so the renderer can keep the compute
++	// octmap path there. Backends that follow the spec get no STORAGE bit and fall
++	// back to the raster octmap path.
++	if (has_rgb10a2_storage && p_format == DATA_FORMAT_A2B10G10R10_UNORM_PACK32) {
++		flags.set_flag(TEXTURE_USAGE_STORAGE_BIT);
 +	}
 +
 +	return flags;
@@ -13888,10 +13909,10 @@ index 00000000000..8a8708e9c6c
 +#endif // WEBGPU_ENABLED
 diff --git a/drivers/webgpu/rendering_device_driver_webgpu.h b/drivers/webgpu/rendering_device_driver_webgpu.h
 new file mode 100644
-index 00000000000..737d315c68e
+index 00000000000..ce64a0914d7
 --- /dev/null
 +++ b/drivers/webgpu/rendering_device_driver_webgpu.h
-@@ -0,0 +1,955 @@
+@@ -0,0 +1,956 @@
 +/**************************************************************************/
 +/*  rendering_device_driver_webgpu.h                                      */
 +/**************************************************************************/
@@ -14050,6 +14071,7 @@ index 00000000000..737d315c68e
 +	bool has_texture_formats_tier1 = false;
 +	bool has_texture_formats_tier2 = false;
 +	bool has_rw_storage_textures = false; // WGSL language feature readonly_and_readwrite_storage_textures
++	bool has_rgb10a2_storage = false; // Chromium accepts RGB10_A2 as a storage format; conformant backends do not.
 +	bool has_depth32float_stencil8 = false; // device feature depth32float-stencil8
 +
 +	struct RWShadowCopyTarget {

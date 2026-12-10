@@ -247,6 +247,10 @@ def main():
     raw = args.out + ".raw"
     srv = start_server(args.serve_dir, raw, port)
     url = args.url or ("http://127.0.0.1:%d/index.html" % port)
+    # Never let a bake record the warm-up replay itself: load the page with the
+    # warm-up disabled so only the engine's own pipeline creations are captured.
+    if "warmup=" not in url:
+        url += ("&" if "?" in url else "?") + "warmup=0"
     from urllib.parse import urlparse
     _u = urlparse(url)
     post_url = "%s://%s/__manifest" % (_u.scheme, _u.netloc)

@@ -232,3 +232,24 @@ python3 tools/webgpu_pipeline_warmup/bake.py --browser chromium --no-launch \
 without it the tool records `--settle` seconds after the play key. Manifests are
 tagged `chromium|firefox|safari` + `win|mac|linux`; the loader refuses a manifest
 baked for a different tag and logs the engine build it was baked with.
+
+## Firefox status (M2, Dec 2026)
+
+The WebGPU spec has no RGB10_A2 storage-texture format. Chromium/Dawn accepts it;
+conformant backends (Firefox) reject the bind group layouts, which made Firefox log
+"WriteOnly access to storage textures with format Rgb10a2Unorm is not supported"
+and drop the sky-radiance octmap compute pipelines. Fixed at the source:
+
+- the WebGPU driver now reports RGB10_A2 storage images as unsupported on
+  browsers that follow the spec (Firefox), and
+- `RendererSceneRenderRD` checks octmap storage support for both the preferred
+  color format and the eagerly-compiled RGB10_A2 variants, selecting the existing
+  raster octmap path when either cannot be a storage image. Chromium keeps the
+  compute path.
+
+Result on macOS Firefox (WebGPU enabled via `dom.webgpu.enabled=true`):
+**0 WebGPU validation errors**, 455-pipeline Firefox manifest replay in ~1.5 s,
+page->level ~22 s, Play->playable ~11 s. Windows Firefox gets past the WebGL2
+gate now; WebGPU support itself still depends on Firefox's D3D12 availability.
+Manifests remain per browser+platform (`bake.py` records with warm-up disabled so
+a bake never records its own replay).

@@ -13593,7 +13593,7 @@ index 506190968ab..95e23544da1 100644
  	virtual bool is_xr_enabled() const override { return RendererCompositor::is_xr_enabled(); }
  
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
-index 38540f43961..ca8a9e4287d 100644
+index 38540f43961..4e69b7abfb3 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 +++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
 @@ -442,9 +442,20 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
@@ -13694,6 +13694,44 @@ index 38540f43961..ca8a9e4287d 100644
  	return true;
  }
  
+@@ -1860,18 +1912,26 @@ void RendererSceneRenderRD::init() {
+ 	if (!can_use_storage) {
+ 		raster_effects.set_flag(RendererRD::CopyEffects::RASTER_EFFECT_COPY);
+ 		raster_effects.set_flag(RendererRD::CopyEffects::RASTER_EFFECT_GAUSSIAN_BLUR);
++	}
+ 
+-		// This path can be used to redirect certain devices to use the raster version of the effect, either due to performance, lack of capabilities, or driver errors.
+-		bool use_raster_for_octmaps = false;
+-
+-		// Some devices may not support the A2B10G10R10 format as a storage image on the Mobile renderer.
+-		if (!RD::get_singleton()->texture_is_format_supported_for_usage(_render_buffers_get_preferred_color_format(), RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT)) {
+-			use_raster_for_octmaps = true;
+-		}
+-
+-		if (use_raster_for_octmaps) {
+-			raster_effects.set_flag(RendererRD::CopyEffects::RASTER_EFFECT_OCTMAP);
+-		}
++	// The octmap storage path writes to the preferred color format as a storage image.
++	// WebGPU has no RGB10_A2 storage format in the specification: Chromium accepts it,
++	// conformant backends (e.g. Firefox) reject the bind group layout. This check used
++	// to run only when the device had no storage support at all, so such backends ended
++	// up with invalid octmap pipelines; run it always and use the raster octmap path
++	// when the color format cannot be a storage image.
++	bool use_raster_for_octmaps = false;
++	const BitField<RenderingDevice::TextureUsageBits> octmap_usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
++	// The compute octmap shader family is created eagerly and contains RGB10_A2 storage
++	// variants in addition to the preferred color format, so both formats must be usable
++	// as storage images. Backends that follow the WebGPU spec reject RGB10_A2 storage
++	// images (it is not a spec format) and must use the raster octmap path instead.
++	if (!RD::get_singleton()->texture_is_format_supported_for_usage(_render_buffers_get_preferred_color_format(), octmap_usage) ||
++			!RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_A2B10G10R10_UNORM_PACK32, octmap_usage)) {
++		use_raster_for_octmaps = true;
++	}
++	if (use_raster_for_octmaps) {
++		raster_effects.set_flag(RendererRD::CopyEffects::RASTER_EFFECT_OCTMAP);
+ 	}
+ 
+ 	bokeh_dof = memnew(RendererRD::BokehDOF(!can_use_storage));
 diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.h b/servers/rendering/renderer_rd/renderer_scene_render_rd.h
 index 5c13984313f..ed7208868e8 100644
 --- a/servers/rendering/renderer_rd/renderer_scene_render_rd.h
