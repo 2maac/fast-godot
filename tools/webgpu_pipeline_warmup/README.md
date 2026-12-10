@@ -139,3 +139,38 @@ device creation (fastest Play, slowest page load), `?warmup=0` disables the
 warm-up. Real persistence would need either fewer/smaller pipelines (web
 variant stripping, a lean manifest), a future browser pipeline-cache API, or a
 native build whose Vulkan pipeline cache can be written to disk.
+
+## Final deployed variant (TPS demo, Dec 2026)
+
+Two further changes were applied for the deployed test build:
+
+1. **Variant stripping (web only)** in `menu/settings.gd`: GI -> LightmapGI,
+   SSAO/SSIL/volumetric fog/TAA/MSAA/FXAA off, bilinear upscaling instead of
+   FSR2 (no FSR2 compute pipelines). Pipeline count fell from 669 shaders /
+   650 pipelines (menu+level+in-game prewarm) to 478 shaders / 465 pipelines,
+   and the manifest shrank 44 MB -> 23 MB (3.5 MB gzip).
+2. **Removed the in-game GDScript pre-warm loop** (`menu/menu.gd`
+   `_prewarm_level`, the 16 visual-reveal step loop). Pipeline warm-up is now
+   purely the shell manifest pass; the level is instantiated and handed to
+   `main` directly.
+
+Because the in-game reveal loop is gone, the deployed manifest is the **full**
+set of menu + level pipelines (baked without trimming; `window.__GRIT_TRIM_MARKER`
+defaults to a TPS milestone string that no longer exists, so recording runs to
+the dump point).
+
+Deployed cold-run measurements through the webserver (fresh browser profiles,
+blocking warm-up):
+
+| metric | Windows (Edge/RTX 5060 Ti) | macOS (Chrome/M5) |
+|---|---:|---:|
+| warm-up replay | 30.2 s (465 pipelines) | 4.1 s (467 pipelines) |
+| page -> playable | 60.9 s | 29.5 s |
+| Play -> playable | 12.7 s | 10.7 s |
+| previous deploy (no stripping, in-game prewarm) | 145 s page / 61 s Play | 74.9 s page / 46 s Play |
+| cold baseline (no warm-up, old unstripped build) | 232-254 s Play | 183-233 s Play |
+
+The default loader mode is `background` (page/menu load normally, compilation
+continues behind the menu; `?warmup=block` blocks for the fastest Play,
+`?warmup=0` disables). Note the compile is still paid once per page load: WebGPU
+provides no persistent pipeline cache.
