@@ -253,3 +253,32 @@ page->level ~22 s, Play->playable ~11 s. Windows Firefox gets past the WebGL2
 gate now; WebGPU support itself still depends on Firefox's D3D12 availability.
 Manifests remain per browser+platform (`bake.py` records with warm-up disabled so
 a bake never records its own replay).
+
+### Windows Firefox: "WebGPU adapter not found"
+
+On Windows, Firefox's gfx blocklist can disable WebGPU even on WebGPU-capable
+hardware. One machine that hits this runs Sunshine/Moonlight with a virtual
+display adapter: Firefox's graphics sanity test reports that adapter as the
+primary GPU (`sanity-test.device-id` `0x000e`, next to the real iGPU `0x164e`),
+the `WEBGPU` feature ends up `Blocklisted`, and `navigator.gpu.requestAdapter()`
+resolves `null` instantly for every option (default, high-performance,
+low-power, forceFallbackAdapter). `navigator.gpu` is present, so the shell gets
+all the way to the device request and aborts with **WebGPU adapter not found.
+Your GPU may not support WebGPU.** — the generic message is misleading here.
+
+Fix: force WebGPU past the blocklist in the Firefox profile, e.g. a `user.js`
+next to `prefs.js` in the profile directory:
+
+```js
+user_pref("gfx.webgpu.ignore-blocklist", true);
+```
+
+`dom.webgpu.enabled` is already `true` on Windows release builds; only the
+blocklist override was required. Restart Firefox. Verified on Firefox 162 /
+Windows 11 26300 / RTX 5060 Ti: the deployed TPS demo boots
+`WebGPU 1.0 - Forward+` and loads the level.
+
+For the deployed site, note there is currently no
+`grit_manifest_firefox-win.json.gz` (only `chromium-win`, `firefox-mac`,
+`chromium-mac`), so the loader logs `no manifest found` and skips warm-up on
+Windows Firefox; bake and deploy one once a Windows Firefox bake host is set up.
