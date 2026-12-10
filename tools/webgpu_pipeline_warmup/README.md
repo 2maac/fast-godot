@@ -278,7 +278,38 @@ blocklist override was required. Restart Firefox. Verified on Firefox 162 /
 Windows 11 26300 / RTX 5060 Ti: the deployed TPS demo boots
 `WebGPU 1.0 - Forward+` and loads the level.
 
-For the deployed site, note there is currently no
-`grit_manifest_firefox-win.json.gz` (only `chromium-win`, `firefox-mac`,
-`chromium-mac`), so the loader logs `no manifest found` and skips warm-up on
-Windows Firefox; bake and deploy one once a Windows Firefox bake host is set up.
+For the deployed site the warm-up manifests now cover all four combinations:
+`chromium-mac`, `chromium-win`, `firefox-mac` and (since Dec 2026)
+`firefox-win`. The Windows Firefox manifest was baked on the Windows 11 /
+Firefox 162 box with the browser driven over BiDi:
+
+```bash
+# Windows Firefox already running with --remote-debugging-port 9364; its profile
+# has gfx.webgpu.ignore-blocklist=true and dom.securecontext.allowlist=192.168.2.1
+python3 tools/webgpu_pipeline_warmup/bake.py --browser firefox --no-launch \
+  --browser-port 9364 --serve-dir build/web --port 8125 \
+  --url http://192.168.2.1:8125/index.html \
+  --out res://warmup/grit_manifest_firefox-win.json.gz \
+  --done-marker '[TPS-LOAD] level added'
+# -> 462 shaders, 1182 bgls, 328 layouts, 279 render + 166 compute pipelines,
+#    tag firefox-win, engine '[cfe220f7000]' (3.36 MB gz, 22.2 MB raw)
+```
+
+The bake host serves the export over plain HTTP, so the profile needs
+`dom.securecontext.allowlist` on top of the blocklist pref. Close other Firefox
+windows during the bake so the recorded window is not occlusion-suspended —
+Firefox can otherwise kill its GPU process (`Killing GPU process due to IPC
+reply timeout`) and the bake loses its device mid-play-through.
+
+### Known Windows Firefox pipeline failures (unresolved)
+
+With WebGPU forced on, Windows Firefox 162 still logs 9 WebGPU `GPUInternalError`
+failures during a play-through, on both the old `9ff6fe7b9af` build and the
+latest `cfe220f7000` build: `Device::create_render_pipeline` returns D3D12
+`0x80070057` ("The parameter is incorrect") for `SceneForwardClusteredShaderRD`
+variants 9, 10 (ubershader depth passes) and 19 (separate-specular colour pass).
+Firefox's WGSL→HLSL path (naga + DXC) is the suspect: Chromium/Dawn creates the
+same pipelines with zero errors. The demo still boots and loads the level;
+impact on shadows/specular is unverified. Warm-up manifests are unaffected —
+they only replay the descriptors the engine successfully issued.
+
