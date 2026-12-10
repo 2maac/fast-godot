@@ -313,7 +313,7 @@ same pipelines with zero errors. The demo still boots and loads the level;
 impact on shadows/specular is unverified. Warm-up manifests are unaffected —
 they only replay the descriptors the engine successfully issued.
 
-#### Vulkan backend workaround (measured Dec 2026)
+#### Vulkan backend: fast on paper, but it crashes the GPU process
 
 Firefox's shipped wgpu on Windows also includes the Vulkan backend, selectable
 per profile with a second pref:
@@ -323,27 +323,34 @@ user_pref("gfx.webgpu.ignore-blocklist", true);
 user_pref("dom.webgpu.wgpu-backend", "vulkan"); // "vulkan" or "vk"
 ```
 
-Measured on Firefox 162 / Windows 11 26300 / RTX 5060 Ti, same build
-`cfe220f7000`, same `grit_manifest_firefox-win.json.gz`, served over LAN:
+An adapter does appear (it exposes the Vulkan-only `clip-distances` feature),
+and the numbers look like a huge win on a LAN export: 445 warm-up pipelines are
+submitted in ~0.4 s (vs 112.5 s on D3D12) and none hit the D3D12 shader errors.
+**But it is not usable in Firefox 162 on this setup.** On the deployed site
+(HTTPS, `cfe220f7000`, `firefox-win` manifest) the Vulkan GPU process aborts
+during startup:
 
-| metric | D3D12 | Vulkan |
-|---|---:|---:|
-| warm-up replay (445 pipelines) | 112.5 s (420 cached, 25 rejected) | **0.33 s (445 cached)** |
-| menu ready | 15.0 s | 15.0 s |
-| Play -> level added | 20.1 s | **12.0 s** |
+```
+[GFX1-]: CompositorBridgeChild receives IPC close with reason=AbnormalShutdown
+[Godot] WebGPU device lost (reason: unknown): WebGPUChild destroyed
+[Godot-WebGPU] DEVICE LOST: reason=unknown | WebGPUChild destroyed
+```
 
-The adapter exposes the Vulkan-only `clip-distances` feature, and all 9 D3D12
-shader failures disappear. The Vulkan path hands SPIR-V to the driver, which
-defers/parallelises pipeline compilation, instead of the D3D12 path's
-synchronous naga HLSL → DXC → DXIL compile (DXC is also what rejects those 9
-variants). The blocklist override is still required: with Vulkan but without
-`gfx.webgpu.ignore-blocklist`, `requestAdapter()` still resolves `null` (the gfx
-blocklist disables WebGPU before the backend is chosen).
+The device is lost at ~1 s and the WebGPU child is destroyed again later
+(~19-30 s). This reproduced **with and without** the warm-up replay
+(`?warmup=0`), so it is the backend, not the manifest. On the same site/build,
+D3D12 ran a 150 s menu + Play-through monitor with **zero** device-loss events.
+The blocklist override is also still required: Vulkan without
+`gfx.webgpu.ignore-blocklist` still resolves `requestAdapter()` to `null` (the
+gfx blocklist disables WebGPU before the backend is chosen).
 
-Caveats: `dom.webgpu.wgpu-backend` is a per-profile pref (about:config or an
-enterprise policy) — the page cannot set it — and Mozilla only tests the
-platform's main backend (D3D12 on Windows); their bug tracker even discusses
-removing the pref. Treat Vulkan as a user-side experiment/workaround, not a
-site fix, and validate stability over longer sessions before recommending it.
+So keep D3D12 as the supported Windows Firefox configuration. Vulkan is an
+untested, unsupported wgpu backend there (Mozilla only ships/tests D3D12 on
+Windows and their bug tracker discusses removing `dom.webgpu.wgpu-backend`).
+If you see `WebGPU device lost` in Firefox on Windows, check `about:config` for
+a stray `dom.webgpu.wgpu-backend=vulkan` and remove it; if the GPU process is
+killed with `Killing GPU process due to IPC reply timeout` instead, the page
+window was probably occluded/backgrounded during heavy shader compilation.
+
 
 
