@@ -7414,7 +7414,7 @@ index 00000000000..d84eeabffc5
 +EOF
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..6284b47887e
+index 00000000000..324f019e620
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
 @@ -0,0 +1,161 @@
@@ -7432,7 +7432,7 @@ index 00000000000..6284b47887e
 +set "PROG=%~2"
 +if not defined DEST set "DEST=%USERPROFILE%\patch_stack_toolchain"
 +if not exist "%DEST%" mkdir "%DEST%"
-+set "TMP=%DEST%\.download"
++set "TMP=%DEST%\.download-work"
 +if exist "%TMP%" rmdir /s /q "%TMP%"
 +mkdir "%TMP%"
 +
