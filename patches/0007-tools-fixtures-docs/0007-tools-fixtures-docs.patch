@@ -7414,10 +7414,10 @@ index 00000000000..d84eeabffc5
 +EOF
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..a250d5da303
+index 00000000000..e2d7658dd5a
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,158 @@
 +@echo off
 +setlocal EnableExtensions EnableDelayedExpansion
 +rem Downloads a complete Godot Engine toolchain from the original sources into
@@ -7506,6 +7506,11 @@ index 00000000000..a250d5da303
 +if not exist "%ENGINE_DEST%\SConstruct" goto :fail
 +:engine_ready
 +call :progress 96 "verifying"
++set "EMCC="
++if exist "%DEST%\emsdk\upstream\emscripten\emcc.bat" set "EMCC=%DEST%\emsdk\upstream\emscripten\emcc.bat"
++if not defined EMCC if exist "%DEST%\emsdk\upstream\emscripten\emcc.exe" set "EMCC=%DEST%\emsdk\upstream\emscripten\emcc.exe"
++if not defined EMCC if exist "%DEST%\emsdk\upstream\emscripten\emcc" set "EMCC=%DEST%\emsdk\upstream\emscripten\emcc"
++if not defined EMCC ( echo GRIT_ERROR missing emcc & goto :fail )
 +for %%F in (
 +  "%DEST%\python\python.exe"
 +  "%DEST%\scons\4.11.1\scons-4.11.1\SCons\__init__.py"
@@ -7515,7 +7520,6 @@ index 00000000000..a250d5da303
 +  "%DEST%\mesa-x86_64-gcc\bin\libNIR.windows.x86_64.a"
 +  "%DEST%\agility_sdk\build\native\bin\x64\D3D12Core.dll"
 +  "%DEST%\winrt\winrt\Windows.Foundation.h"
-+  "%DEST%\emsdk\upstream\emscripten\emcc.bat"
 +  "%ENGINE_DEST%\SConstruct"
 +) do (
 +  if not exist %%F ( echo GRIT_ERROR missing %%F & goto :fail )
