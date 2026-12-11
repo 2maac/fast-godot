@@ -50,6 +50,18 @@ regenerates byte-identically. Build the editor with `tools/build-editor.sh` from
 (flags and toolchain requirements are in
 [[0007]](patches/0007-tools-fixtures-docs/README.md)).
 
+## GitHub Actions builds
+
+[`.github/workflows/build-editors.yml`](.github/workflows/build-editors.yml) builds the editor on
+GitHub-hosted macOS arm64, Linux x86_64 (glibc 2.35) and Windows x86_64 (MinGW-w64) runners and
+attaches the macOS `.dmg` and Windows/Linux `.zip` archives to a GitHub Release. It runs when a
+`v*` tag is pushed, or manually with an optional release tag. macOS is arm64-only; Linux is built
+against glibc 2.35.
+
+CI uses the runners' native compilers; it does **not** download the ~11 GB
+`patch_stack_toolchain` bundle. That bundle is still what the editor fetches on the user's machine
+the first time they use **Download Build Tools**.
+
 ## License
 
 The patch stack is MIT-licensed — see [`LICENSE`](LICENSE). It patches Godot Engine, which is also

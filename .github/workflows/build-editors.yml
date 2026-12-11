@@ -1,0 +1,521 @@
+name: Build editors
+
+# Builds the Godot 4.8 editor from this patch stack on GitHub-hosted runners and
+# attaches unofficial zips to a GitHub Release.
+#
+# CI deliberately uses the runners' native compilers (Xcode clang / GCC /
+# MinGW-w64) instead of the ~11 GB `patch_stack_toolchain` bundle. That bundle is
+# what the *editor* downloads on the user's machine the first time they use
+# "Download Build Tools"; it is not needed to compile the editor.
+#
+# Triggers:
+#   - push a v* tag: build and publish/update that tag's release
+#   - workflow_dispatch: build artifacts; optionally publish to a release by
+#     filling in the release_tag input (an existing tag is updated, a missing one
+#     is created at the dispatched commit by the release action)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag to create or update a GitHub Release for (empty = artifacts only)"
+        required: false
+        type: string
+      draft:
+        description: "Create the release as a draft"
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-editors-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GODOT_REPO: https://github.com/godotengine/godot.git
+  SCONS_VERSION: "4.11.1"
+  ZSTANDARD_VERSION: "0.25.0"
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      pin: ${{ steps.pin.outputs.pin }}
+      stack: ${{ steps.pin.outputs.stack }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Normalize line endings
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git reset --hard HEAD
+
+      - name: Resolve upstream pin and stack hash
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN=$(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          TAG=$(sed -n 's/^godot_tag *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          test -n "$PIN"
+          test -n "$TAG"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "stack=$(git -c core.abbrev=11 log -1 --format=%h -- patches)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Godot and apply the patch stack
+        shell: bash
+        env:
+          PIN: ${{ steps.pin.outputs.pin }}
+          TAG: ${{ steps.pin.outputs.tag }}
+        run: |
+          set -euo pipefail
+          GODOT_DIR="${RUNNER_TEMP}/godot"
+          git config core.abbrev 11
+          if git fetch --depth=1 "$GODOT_REPO" "refs/tags/${TAG}"; then
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          else
+            echo "tag ${TAG} not found upstream; fetching ${PIN} directly"
+            git fetch --depth=1 "$GODOT_REPO" "$PIN"
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          fi
+          test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
+          git worktree add --detach "$GODOT_DIR" "$COMMIT"
+          bash tools/apply.sh "$GODOT_DIR"
+          echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SCons
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            "scons==${SCONS_VERSION}" "zstandard==${ZSTANDARD_VERSION}"
+
+      - name: Fetch MoltenVK
+        shell: bash
+        run: |
+          set -euo pipefail
+          TC="${RUNNER_TEMP}/toolchain"
+          mkdir -p "$TC/moltenvk/macOS/lib" "${RUNNER_TEMP}/mv"
+          curl -sSfL --retry 3 -o "${RUNNER_TEMP}/MoltenVK-macos.tar" \
+            https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar
+          echo "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e  ${RUNNER_TEMP}/MoltenVK-macos.tar" \
+            | shasum -a 256 -c -
+          tar -xf "${RUNNER_TEMP}/MoltenVK-macos.tar" -C "${RUNNER_TEMP}/mv" \
+            MoltenVK/MoltenVK/static/MoltenVK.xcframework
+          mv "${RUNNER_TEMP}/mv/MoltenVK/MoltenVK/static/MoltenVK.xcframework" \
+            "$TC/moltenvk/macOS/lib/"
+
+      - name: Build editor
+        shell: bash
+        env:
+          PATCH_STACK_HASH: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          python -m SCons platform=macos target=editor -j"$(sysctl -n hw.ncpu)" \
+            production=yes lto=none vulkan=yes \
+            vulkan_sdk_path="${RUNNER_TEMP}/toolchain/moltenvk" \
+            ccflags="-fmodules-cache-path=${GODOT_DIR}/out/clangmods"
+
+      - name: Smoke test
+        shell: bash
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          VER=$(./bin/godot.macos.editor.arm64 --headless --version 2>&1 | tail -1)
+          echo "$VER"
+          echo "$VER" | grep -F "[${STACK}]"
+          ./bin/godot.macos.editor.arm64 --headless --quit
+
+      - name: Stage and package
+        shell: bash
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          STAGE_DIR="${RUNNER_TEMP}/stage" bash tools/stage_editor.sh
+          PKG="${RUNNER_TEMP}/pkg-macos"
+          rm -rf "$PKG"
+          mkdir -p "$PKG" "$GITHUB_WORKSPACE/dist"
+          ditto "${RUNNER_TEMP}/stage/Godot_4.8_unofficial.app" \
+            "$PKG/Godot_4.8_unofficial.app"
+          cp "$GITHUB_WORKSPACE/DISCLAIMER.txt" \
+            "$GITHUB_WORKSPACE/LICENSE" \
+            "$GITHUB_WORKSPACE/THIRD_PARTY_NOTICES.md" "$PKG/"
+          # Drag-to-install target and a stable volume name.
+          ln -s /Applications "$PKG/Applications"
+          codesign --verify --strict "$PKG/Godot_4.8_unofficial.app"
+          DMG="$GITHUB_WORKSPACE/dist/godot-4.8-perf-patches-${STACK}-macos-arm64-unofficial.dmg"
+          rm -f "$DMG"
+          hdiutil create -volname "Godot 4.8 (unofficial)" -srcfolder "$PKG" \
+            -ov -format UDZO "$DMG"
+          hdiutil verify "$DMG"
+          ls -lh "$DMG"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    outputs:
+      pin: ${{ steps.pin.outputs.pin }}
+      stack: ${{ steps.pin.outputs.stack }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Normalize line endings
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git reset --hard HEAD
+
+      - name: Resolve upstream pin and stack hash
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN=$(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          TAG=$(sed -n 's/^godot_tag *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          test -n "$PIN"
+          test -n "$TAG"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "stack=$(git -c core.abbrev=11 log -1 --format=%h -- patches)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Godot and apply the patch stack
+        shell: bash
+        env:
+          PIN: ${{ steps.pin.outputs.pin }}
+          TAG: ${{ steps.pin.outputs.tag }}
+        run: |
+          set -euo pipefail
+          GODOT_DIR="${RUNNER_TEMP}/godot"
+          git config core.abbrev 11
+          if git fetch --depth=1 "$GODOT_REPO" "refs/tags/${TAG}"; then
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          else
+            echo "tag ${TAG} not found upstream; fetching ${PIN} directly"
+            git fetch --depth=1 "$GODOT_REPO" "$PIN"
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          fi
+          test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
+          git worktree add --detach "$GODOT_DIR" "$COMMIT"
+          bash tools/apply.sh "$GODOT_DIR"
+          echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential zip unzip pkg-config \
+            libffi-dev libssl-dev libvulkan-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev \
+            libxkbcommon-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libegl1-mesa-dev libgles2-mesa-dev \
+            libasound2-dev libpulse-dev libudev-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev \
+            libfontconfig1-dev libfreetype6-dev
+
+      - name: Install SCons
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            "scons==${SCONS_VERSION}" "zstandard==${ZSTANDARD_VERSION}"
+
+      - name: Build editor
+        shell: bash
+        env:
+          PATCH_STACK_HASH: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          python -m SCons platform=linuxbsd target=editor -j"$(nproc)" \
+            production=yes lto=none use_volk=yes
+
+      - name: Smoke test
+        shell: bash
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          VER=$(./bin/godot.linuxbsd.editor.x86_64 --headless --version 2>&1 | tail -1)
+          echo "$VER"
+          echo "$VER" | grep -F "[${STACK}]"
+          ./bin/godot.linuxbsd.editor.x86_64 --headless --quit
+
+      - name: Package
+        shell: bash
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          PKG="${RUNNER_TEMP}/pkg-linux"
+          rm -rf "$PKG"
+          mkdir -p "$PKG" "$GITHUB_WORKSPACE/dist"
+          cp bin/godot.linuxbsd.editor.x86_64 "$PKG/"
+          cp "$GITHUB_WORKSPACE/DISCLAIMER.txt" \
+            "$GITHUB_WORKSPACE/LICENSE" \
+            "$GITHUB_WORKSPACE/THIRD_PARTY_NOTICES.md" "$PKG/"
+          ZIP="$GITHUB_WORKSPACE/dist/godot-4.8-perf-patches-${STACK}-linux-x86_64-unofficial.zip"
+          rm -f "$ZIP"
+          (cd "$PKG" && zip -X -r "$ZIP" .)
+          unzip -l "$ZIP" | tail -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows x86_64
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      pin: ${{ steps.pin.outputs.pin }}
+      stack: ${{ steps.pin.outputs.stack }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Normalize line endings
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git reset --hard HEAD
+
+      - name: Resolve upstream pin and stack hash
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN=$(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          TAG=$(sed -n 's/^godot_tag *= *"\(.*\)"/\1/p' patches/upstream.lock)
+          test -n "$PIN"
+          test -n "$TAG"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "stack=$(git -c core.abbrev=11 log -1 --format=%h -- patches)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Godot and apply the patch stack
+        shell: bash
+        env:
+          PIN: ${{ steps.pin.outputs.pin }}
+          TAG: ${{ steps.pin.outputs.tag }}
+        run: |
+          set -euo pipefail
+          GODOT_DIR="$(cygpath -u "$RUNNER_TEMP")/godot"
+          git config core.abbrev 11
+          if git fetch --depth=1 "$GODOT_REPO" "refs/tags/${TAG}"; then
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          else
+            echo "tag ${TAG} not found upstream; fetching ${PIN} directly"
+            git fetch --depth=1 "$GODOT_REPO" "$PIN"
+            COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
+          fi
+          test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
+          git worktree add --detach "$GODOT_DIR" "$COMMIT"
+          bash tools/apply.sh "$GODOT_DIR"
+          echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: false
+          path-type: inherit
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-libffi
+
+      - name: Add MinGW to PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          MSYS2_ROOT='${{ steps.msys2.outputs.msys2-location }}'
+          if [ -z "$MSYS2_ROOT" ]; then MSYS2_ROOT='C:\msys64'; fi
+          MINGW_BIN="$(cygpath -u "$MSYS2_ROOT")/ucrt64/bin"
+          if [ ! -x "$MINGW_BIN/gcc.exe" ] && [ -x /c/msys64/ucrt64/bin/gcc.exe ]; then
+            MINGW_BIN=/c/msys64/ucrt64/bin
+          fi
+          test -x "$MINGW_BIN/gcc.exe"
+          echo "$MINGW_BIN" >> "$GITHUB_PATH"
+          echo "MinGW bin: $MINGW_BIN"
+
+      - name: Install SCons
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            "scons==${SCONS_VERSION}" "zstandard==${ZSTANDARD_VERSION}"
+
+      - name: Build editor
+        shell: bash
+        env:
+          PATCH_STACK_HASH: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          MINGW_ROOT=$(cd "$(dirname "$(command -v gcc)")/.." && pwd)
+          export MINGW_PREFIX="$(cygpath -m "$MINGW_ROOT")"
+          echo "MINGW_PREFIX=$MINGW_PREFIX" >> "$GITHUB_ENV"
+          echo "Using MinGW: $MINGW_ROOT"
+
+          # cffi needs a static libffi prefix on Windows. Its dl* symbols collide
+          # with SDL's dlmalloc, so rename them exactly like the toolchain does.
+          FFI="$(cygpath -u "$RUNNER_TEMP")/libffi"
+          rm -rf "$FFI"
+          mkdir -p "$FFI/include" "$FFI/lib"
+          cp "$MINGW_ROOT/include/ffi.h" "$MINGW_ROOT/include/ffitarget.h" "$FFI/include/"
+          cp "$MINGW_ROOT/lib/libffi.a" "$FFI/lib/"
+          "$MINGW_ROOT/bin/nm" --defined-only "$FFI/lib/libffi.a" \
+            | awk '$2 ~ /^[A-Za-z]$/ && $3 ~ /^dl/ {print $3, "ffi_"$3}' \
+            > "${RUNNER_TEMP}/redefines.txt" || true
+          if [ -s "${RUNNER_TEMP}/redefines.txt" ]; then
+            "$MINGW_ROOT/bin/objcopy" --redefine-syms="${RUNNER_TEMP}/redefines.txt" \
+              "$FFI/lib/libffi.a"
+          fi
+
+          cd "$GODOT_DIR"
+          python -m SCons platform=windows target=editor -j"${NUMBER_OF_PROCESSORS:-4}" \
+            production=yes lto=none use_mingw=yes use_volk=yes vulkan=yes \
+            accesskit=no winrt=no d3d12=no angle=no \
+            cffi_libffi_path="$(cygpath -m "$FFI")"
+
+      - name: Smoke test
+        shell: bash
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          set -euo pipefail
+          cd "$GODOT_DIR"
+          VER=$(./bin/godot.windows.editor.x86_64.exe --headless --version 2>&1 | tail -1)
+          echo "$VER"
+          echo "$VER" | grep -F "[${STACK}]"
+          ./bin/godot.windows.editor.x86_64.exe --headless --quit
+
+      - name: Package
+        shell: pwsh
+        env:
+          STACK: ${{ steps.pin.outputs.stack }}
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP "pkg-win"
+          Remove-Item -Recurse -Force $pkg -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          $bin = Join-Path $env:RUNNER_TEMP "godot\bin"
+          Copy-Item (Join-Path $bin "godot.windows.editor.x86_64.exe") $pkg
+          $console = Join-Path $bin "godot.windows.editor.x86_64.console.exe"
+          if (Test-Path $console) { Copy-Item $console $pkg }
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "DISCLAIMER.txt") $pkg
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "LICENSE") $pkg
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "THIRD_PARTY_NOTICES.md") $pkg
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $zip = Join-Path $dist "godot-4.8-perf-patches-$env:STACK-windows-x86_64-unofficial.zip"
+          Remove-Item -Force $zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $pkg "*") -DestinationPath $zip -Force
+          Get-ChildItem $zip | Format-List Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    if: >-
+      startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List release assets
+        shell: bash
+        run: ls -lh dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Godot 4.8 performance builds (${{ needs.macos.outputs.stack }})
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+          body: |
+            Unofficial editor builds produced by GitHub Actions from the Godot 4.8
+            performance patch stack.
+
+            - Base: Godot 4.8-stable (`${{ needs.macos.outputs.pin }}`)
+            - Stack: `${{ needs.macos.outputs.stack }}`
+            - Platforms: macOS arm64 (DMG), Linux x86_64 (ZIP, glibc 2.35),
+              Windows x86_64 (ZIP, MinGW-w64)
+
+            The macOS DMG contains the app and an Applications shortcut for
+            drag-to-install. The Linux ZIP preserves the executable bit. These
+            archives contain the editor only. The editor still downloads its
+            build-tools bundle on the user's machine the first time they use
+            "Download Build Tools". Windows builds are Vulkan-only for now (D3D12
+            and ANGLE are disabled in CI).
+
+            Unofficial builds — not affiliated with or endorsed by the Godot
+            Foundation. See `DISCLAIMER.txt` in each archive.
+          files: dist/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
