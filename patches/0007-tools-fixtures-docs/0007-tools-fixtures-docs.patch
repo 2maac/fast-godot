@@ -7574,10 +7574,10 @@ index 00000000000..edcab6c3242
 +exit /b 0
 diff --git a/tools/toolchain/download_toolchain.sh b/tools/toolchain/download_toolchain.sh
 new file mode 100755
-index 00000000000..d9c5090923f
+index 00000000000..f51b39eab7b
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.sh
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,236 @@
 +#!/bin/sh
 +# Downloads a complete Godot Engine toolchain from the original sources into
 +# <dest> (default: ~/patch_stack_toolchain). No Python is used to download or unpack
@@ -7641,15 +7641,24 @@ index 00000000000..d9c5090923f
 +	member=$(ar t "$deb" | grep -E '^data\.tar' | head -n 1)
 +	[ -n "$member" ] || fail "no data.tar member in $deb"
 +	case "$member" in
++		*.xz)
++			(cd "$dest" && ar p "$deb" "$member" | tar -xJf -)
++			;;
++		*.gz)
++			(cd "$dest" && ar p "$deb" "$member" | tar -xzf -)
++			;;
++		*.bz2)
++			(cd "$dest" && ar p "$deb" "$member" | tar -xjf -)
++			;;
 +		*.zst)
 +			if command -v zstd >/dev/null 2>&1; then
 +				(cd "$dest" && ar p "$deb" "$member" | zstd -dc | tar -x)
 +			else
-+				(cd "$dest" && ar p "$deb" "$member" | tar --zstd -x)
++				(cd "$dest" && ar p "$deb" "$member" | tar --zstd -xf -)
 +			fi
 +			;;
 +		*)
-+			(cd "$dest" && ar p "$deb" "$member" | tar -x)
++			(cd "$dest" && ar p "$deb" "$member" | tar -xf -)
 +			;;
 +	esac
 +}
@@ -7963,10 +7972,10 @@ index 00000000000..5d54b6371fe
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..bedf475a9d1
+index 00000000000..d506348aac4
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,145 @@
 +#!/usr/bin/env bash
 +# Bundles a real GCC for Linux: Ubuntu 22.04 (jammy) GCC 11 with its glibc 2.35
 +# sysroot, binutils with LTO plugin support (gcc-ar/gcc-ranlib), and
@@ -8008,15 +8017,24 @@ index 00000000000..bedf475a9d1
 +        exit 1
 +    }
 +    case "$member" in
++        *.xz)
++            (cd "$dest" && ar p "$deb" "$member" | tar -xJf -)
++            ;;
++        *.gz)
++            (cd "$dest" && ar p "$deb" "$member" | tar -xzf -)
++            ;;
++        *.bz2)
++            (cd "$dest" && ar p "$deb" "$member" | tar -xjf -)
++            ;;
 +        *.zst)
 +            if command -v zstd >/dev/null 2>&1; then
 +                (cd "$dest" && ar p "$deb" "$member" | zstd -dc | tar -x)
 +            else
-+                (cd "$dest" && ar p "$deb" "$member" | tar --zstd -x)
++                (cd "$dest" && ar p "$deb" "$member" | tar --zstd -xf -)
 +            fi
 +            ;;
 +        *)
-+            (cd "$dest" && ar p "$deb" "$member" | tar -x)
++            (cd "$dest" && ar p "$deb" "$member" | tar -xf -)
 +            ;;
 +    esac
 +}
