@@ -5687,7 +5687,7 @@ index 00000000000..3c23795045a
 +} // namespace TestEditorExportPresetKey
 diff --git a/tools/build-editor.cmd b/tools/build-editor.cmd
 new file mode 100644
-index 00000000000..ec39df48bb6
+index 00000000000..f1c220fdfaa
 --- /dev/null
 +++ b/tools/build-editor.cmd
 @@ -0,0 +1,136 @@
@@ -7414,7 +7414,7 @@ index 00000000000..d84eeabffc5
 +EOF
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..edcab6c3242
+index 00000000000..a250d5da303
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
 @@ -0,0 +1,154 @@
@@ -7479,13 +7479,13 @@ index 00000000000..edcab6c3242
 +if not exist "%DEST%\winrt" mkdir "%DEST%\winrt"
 +tar.exe -xf "%TMP%\winrt.zip" -C "%DEST%\winrt" || goto :fail
 +
-+call :fetch "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.11.tar.gz" "058f97f3d408e6438c0128de63fc83b085a1a1c8f8e2ef992edee01281af9546" "%TMP%\emsdk.tar.gz" "88" "emsdk" || goto :fail
++call :fetch "https://github.com/emscripten-core/emsdk/archive/refs/tags/6.0.12.tar.gz" "4dd39842a0e2cbe3b829879575fbb3fa702b224a5fd4b898c4768c00354224f9" "%TMP%\emsdk.tar.gz" "88" "emsdk" || goto :fail
 +if exist "%DEST%\emsdk" rmdir /s /q "%DEST%\emsdk"
 +mkdir "%DEST%\emsdk"
 +tar.exe -xzf "%TMP%\emsdk.tar.gz" -C "%DEST%\emsdk" --strip-components=1 || goto :fail
 +pushd "%DEST%\emsdk"
-+"%DEST%\python\python.exe" emsdk.py install 4.0.11 >nul || goto :fail
-+"%DEST%\python\python.exe" emsdk.py activate 4.0.11 >nul || goto :fail
++"%DEST%\python\python.exe" emsdk.py install 6.0.12 >nul || goto :fail
++"%DEST%\python\python.exe" emsdk.py activate 6.0.12 >nul || goto :fail
 +popd
 +
 +call :progress 90 "Engine source"
