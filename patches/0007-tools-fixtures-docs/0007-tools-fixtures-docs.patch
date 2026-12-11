@@ -7995,7 +7995,7 @@ index 00000000000..5d54b6371fe
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..54a05f941d6
+index 00000000000..28d22718a79
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
 @@ -0,0 +1,163 @@
@@ -8154,7 +8154,7 @@ index 00000000000..54a05f941d6
 +root=\$here/../root
 +# jammy wayland-scanner links libxml2/libexpat from Ubuntu; both are in the
 +# sysroot, so point the dynamic loader there (the host may lack those sonames).
-+export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib"
++export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib:\$root/lib/x86_64-linux-gnu:\$root/lib"
 +exec "\$root/usr/bin/wayland-scanner" "\$@"
 +WRAP
 +chmod +x "$B/gcc/bin/wayland-scanner"
