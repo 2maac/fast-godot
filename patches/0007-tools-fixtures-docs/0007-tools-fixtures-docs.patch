@@ -7901,10 +7901,10 @@ index 00000000000..c6f8e57bbf6
 +JSON
 diff --git a/tools/toolchain/linux_gcc_packages.txt b/tools/toolchain/linux_gcc_packages.txt
 new file mode 100644
-index 00000000000..c839c1788ac
+index 00000000000..60df3d4af67
 --- /dev/null
 +++ b/tools/toolchain/linux_gcc_packages.txt
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,30 @@
 +http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils_2.38-3ubuntu1_amd64.deb 0130c483679210d7dcd1095f6757fed4e499ccb23e243717cdc7c54fc39292e5
 +http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.38-3ubuntu1_amd64.deb 721fcaea1cd4f6748cd3c35b6a16391d164df3882ed55347c5322798ca0d7427
 +http://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.38-3ubuntu1_amd64.deb 377418492b8f90a76245200fdede3a72f9e34149cb71028493ed0cb3e298f265
@@ -7931,6 +7931,10 @@ index 00000000000..c839c1788ac
 +http://archive.ubuntu.com/ubuntu/pool/main/libz/libzstd/libzstd1_1.4.8+dfsg-3build1_amd64.deb ae7db00ce8b093e50c994518b90203544e063b4bc574836a048bb142b950b2c9
 +http://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-libc-dev_5.15.0-25.25_amd64.deb 1b2a93020593c9e94a25f750ce442da5a6e8ff48a20f52cec92dfc3fa35336d8
 +http://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu9_amd64.deb 52449467942cc943d651fd16867014e9339f3657935fc09b75b3347aa5a78066
++http://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1_2.4.7-1_amd64.deb 1bfdea56a97926fb0b21690e3e259bb124e3d761aa10f5c4f2b06b165b9b7c60
++http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb 58a154f6307289813da2276f900498ef536ae7c0522d2cf31a3c3c5cf62dfd9a
++http://archive.ubuntu.com/ubuntu/pool/main/x/xz-utils/liblzma5_5.2.5-2ubuntu1_amd64.deb 8f1c46e7d3f5102a5e4fdca7c949728a343ba71c2a7c124118df2c13d4c444f7
++http://archive.ubuntu.com/ubuntu/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1build1_amd64.deb 4831826d0e320f6715722716d9737c7e57a052d20e55dd03ff7444c6e502a3ff
 diff --git a/tools/toolchain/make_bundle_zip.py b/tools/toolchain/make_bundle_zip.py
 new file mode 100644
 index 00000000000..5d54b6371fe
@@ -7991,10 +7995,10 @@ index 00000000000..5d54b6371fe
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..2a69bb6e5a1
+index 00000000000..54a05f941d6
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,163 @@
 +#!/usr/bin/env bash
 +# Bundles a real GCC for Linux: Ubuntu 22.04 (jammy) GCC 11 with its glibc 2.35
 +# sysroot, binutils with LTO plugin support (gcc-ar/gcc-ranlib), and
@@ -8147,7 +8151,11 @@ index 00000000000..2a69bb6e5a1
 +cat > "$B/gcc/bin/wayland-scanner" <<WRAP
 +#!/bin/sh
 +here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
-+exec "\$here/../root/usr/bin/wayland-scanner" "\$@"
++root=\$here/../root
++# jammy wayland-scanner links libxml2/libexpat from Ubuntu; both are in the
++# sysroot, so point the dynamic loader there (the host may lack those sonames).
++export LD_LIBRARY_PATH="\$root/usr/lib/x86_64-linux-gnu:\$root/usr/lib"
++exec "\$root/usr/bin/wayland-scanner" "\$@"
 +WRAP
 +chmod +x "$B/gcc/bin/wayland-scanner"
 +

@@ -184,7 +184,7 @@ the same hash reaches template builds through `stack_version.txt` next to the ge
 | `download_toolchain.cmd` | The same for Windows with `curl.exe`/`tar.exe`/`certutil.exe`: portable Python + `zstandard==0.25.0`, SCons, winlibs MinGW-w64 GCC 16.2.0, libffi 3.8.0 (its `dl*` symbols are renamed to `ffi_dl*` with `nm`/`objcopy` to avoid a clash with SDL dlmalloc), emsdk, engine copy. |
 | `fetch_linux_toolchain.sh` | Fills an existing Linux bundle directory with portable Python + SCons + `toolchain.json` + the engine-source copy (used to build a bundle around a pre-built Linux compiler tree). |
 | `make_linux_gcc.sh` | Builds `gcc/` from pinned Ubuntu jammy packages, fixes absolute symlinks so the sysroot resolves, and writes wrappers (`gcc`, `g++`, `gcc-ar`, `gcc-ranlib`, `wayland-scanner`) that add `--sysroot`/`-B` paths. GCC 11 can do LTO (the Zig wrapper it replaced cannot); 4.8 refuses anything older than GCC 11. |
-| `linux_gcc_packages.txt` | 26 pinned package URLs + SHA-256 (gcc-11/g++-11/cpp-11, libstdc++-11-dev, glibc 2.35 dev/linux-libc-dev, binutils 2.38 with LTO plugin, libmpc/isl/gmp/mpfr/zlib/zstd, wayland-bin). |
+| `linux_gcc_packages.txt` | 30 pinned package URLs + SHA-256 (gcc-11/g++-11/cpp-11, libstdc++-11-dev, glibc 2.35 dev/linux-libc-dev, binutils 2.38 with LTO plugin, libmpc/isl/gmp/mpfr/zlib/zstd, wayland-bin, and libxml2/libexpat1/ICU/liblzma for wayland-scanner). |
 | `make_bundle_zip.py` | Deterministic toolchain zip: sorted entries, fixed 2020-01-01 timestamps, exec bits preserved, and an embedded `DISCLAIMER.txt` at the archive root; prints entry count and size. Manual helper (nothing calls it) for publishing `Patch_Stack_Toolchain_*.zip`. |
 
 ### 2.7 Exact commands
