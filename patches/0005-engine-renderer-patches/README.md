@@ -1,16 +1,16 @@
 # 0005-engine-renderer-patches — engine, renderer, editor and PCK patches
 
 **Layer paths:** `patches/0005-engine-renderer-patches/` (this directory)
-**Files covered:** 171 listed paths, of which 164 currently differ from upstream (21 added,
-134 modified, 9 deleted) and 7 are listed but are byte-identical to upstream (see §3):
+**Files covered:** 169 listed paths, of which 162 currently differ from upstream (20 added,
+133 modified, 9 deleted) and 7 are listed but are byte-identical to upstream (see §3):
 `editor/export/shader_baker/shader_baker_export_plugin.cpp`,
 `...plugin.h`, `editor/shader/shader_baker/SCsub`, `effects/tone_mapper.cpp`,
 `forward_mobile/scene_forward_mobile{,_inc}.glsl`,
 `servers/rendering/storage/render_scene_buffers.cpp`. Authoritative list:
 [`0005-engine-renderer-patches.layer`](0005-engine-renderer-patches.layer).
 **Order:** 5 of 10 — applied after `../0004-webgpu-driver/README.md` and before
-`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (9,893 added /
-2,829 removed lines) and the one most future engine work will touch.
+`../0006-thirdparty-vendored/README.md`. This is the largest "real code" layer (9,574 added /
+2,838 removed lines) and the one most future engine work will touch.
 **Upstream base:** `7c97c297793ce4711679491d34693a5719a79ebe` (see [`../upstream.lock`](../upstream.lock))
 **Related layers:**
 - `../0001-modules-grit/README.md` — per-project template builds, export plugin that drives them.
@@ -106,10 +106,6 @@ native behaviour is unchanged unless the feature is explicitly used.
 **main/**
 `main/main.cpp` (WebGPU settings init, frame profile enable/report, one-shot warm-up hook,
 renderer options).
-
-**misc/dist**
-`misc/dist/html/full-size.html`, `misc/dist/html/webgpu-full-size.html` (HTML5 shells, WebGPU
-detection and status).
 
 **modules/**
 `modules/glslang/config.py` (SPIR-V/glslang build wiring),
@@ -1646,8 +1642,7 @@ feature.
   `modules/glslang/config.py` (SPIR-V/glslang), `platform/{linuxbsd,windows}/SCsub`,
   `platform/linuxbsd/grit_glibc_compat.c`.
 - Platform export cleanups: `platform/linuxbsd/export/{export.cpp,export_plugin_fast.h}`,
-  `platform/windows/{SCsub,display_server_windows.cpp,export/*,godot.ico}`,
-  `misc/dist/html/*` (web shells).
+  `platform/windows/{SCsub,display_server_windows.cpp,export/*,godot.ico}`.
 - Misc engine fixes: `core/io/logger.cpp`, `core/os/secure_memory.*`,
   `core/object/{object.h,worker_thread_pool.cpp}`, `core/variant/variant*.h`,
   `scene/{3d/physics/soft_body_3d.cpp,gui/color_picker.*,gui/file_dialog.*,main/viewport.*,

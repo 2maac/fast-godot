@@ -47,8 +47,6 @@ editor/project_manager/project_dialog.cpp
 editor/shader/shader_baker/SCsub
 main/main.cpp
 methods.py
-misc/dist/html/full-size.html
-misc/dist/html/webgpu-full-size.html
 modules/glslang/config.py
 modules/mono/editor/GodotTools/GodotTools/Build/BuildDiagnostic.cs
 modules/mono/editor/GodotTools/GodotTools/Build/BuildInfo.cs

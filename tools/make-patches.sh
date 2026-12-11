@@ -18,6 +18,15 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=${1:?usage: $0 <godot-source-dir>}
 PATCH_DIR="$ROOT/patches"
+# The editor's Download Build Tools applies this bundle with plain `git apply`
+# on a non-git source tree. That only works if every path is owned by exactly
+# one layer; overlapping layers re-apply the same hunk and fail.
+dups=$(cat "$PATCH_DIR"/*/*.layer | awk 'NF' | sort | uniq -d)
+if [ -n "$dups" ]; then
+	echo "error: paths listed in more than one layer (the bootstrap cannot apply them):" >&2
+	printf '%s\n' "$dups" >&2
+	exit 4
+fi
 PINNED=$(sed -n 's/^godot_commit *= *"\(.*\)"/\1/p' "$ROOT/patches/upstream.lock")
 mkdir -p "$PATCH_DIR"
 # Accept linked worktrees too (their .git is a file, not a directory).

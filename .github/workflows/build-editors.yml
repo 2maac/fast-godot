@@ -95,7 +95,12 @@ jobs:
           fi
           test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
           git worktree add --detach "$GODOT_DIR" "$COMMIT"
-          bash tools/apply.sh "$GODOT_DIR"
+          # Mirror the editor bootstrap: plain `git apply` on the exact base
+          # (the bootstrap applies to a non-git source tarball). This catches
+          # layer overlaps that 3-way apply would silently tolerate.
+          for p in patches/*/*.patch; do
+            git -C "$GODOT_DIR" apply --whitespace=nowarn "$PWD/$p"
+          done
           echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
@@ -247,7 +252,12 @@ jobs:
           fi
           test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
           git worktree add --detach "$GODOT_DIR" "$COMMIT"
-          bash tools/apply.sh "$GODOT_DIR"
+          # Mirror the editor bootstrap: plain `git apply` on the exact base
+          # (the bootstrap applies to a non-git source tarball). This catches
+          # layer overlaps that 3-way apply would silently tolerate.
+          for p in patches/*/*.patch; do
+            git -C "$GODOT_DIR" apply --whitespace=nowarn "$PWD/$p"
+          done
           echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
@@ -376,7 +386,12 @@ jobs:
           fi
           test "$COMMIT" = "$PIN" || { echo "upstream commit ${COMMIT} != pinned ${PIN}" >&2; exit 1; }
           git worktree add --detach "$GODOT_DIR" "$COMMIT"
-          bash tools/apply.sh "$GODOT_DIR"
+          # Mirror the editor bootstrap: plain `git apply` on the exact base
+          # (the bootstrap applies to a non-git source tarball). This catches
+          # layer overlaps that 3-way apply would silently tolerate.
+          for p in patches/*/*.patch; do
+            git -C "$GODOT_DIR" apply --whitespace=nowarn "$PWD/$p"
+          done
           echo "GODOT_DIR=$GODOT_DIR" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5

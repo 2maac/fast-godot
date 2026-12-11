@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | Layer paths | `patches/0099-misc/` — [`0099-misc.patch`](0099-misc.patch), [`0099-misc.layer`](0099-misc.layer), this README |
-| Files covered | **35 engine-tree paths** (10 added, 23 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
+| Files covered | **37 engine-tree paths** (11 added, 24 modified, 2 deleted), all present in the diff; authoritative list [`0099-misc.layer`](0099-misc.layer) |
 | Order | **10 of 10**, applied last (`0001` … `0099` by name order). The number is deliberately high: real layers can be inserted as `0010`–`0098` without renumbering; keep this layer last and never renumber it |
 | Upstream base | Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in [`../upstream.lock`](../upstream.lock) |
 | Related layers | [`../0001-modules-grit/README.md`](../0001-modules-grit/README.md) — consumes the GDScript hooks, writes `stack_version.txt` for templates. [`../0005-engine-renderer-patches/README.md`](../0005-engine-renderer-patches/README.md) — `main/main.cpp` (`--version`, banner), `editor/editor_node.cpp` (system info), shared export-platform base. [`../0007-tools-fixtures-docs/README.md`](../0007-tools-fixtures-docs/README.md) — `stack_version_hash()`, build tooling |
@@ -241,7 +241,7 @@ still drive the dock. Windows keeps its per-window taskbar support because that 
 it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, both print
 `SUBWINDOW_PROGRESS_ATTEMPTED`; the official 4.8-rc1 binary keeps printing the upstream error.
 
-## 5. File map — all 35 paths
+## 5. File map — all 37 paths
 
 | group | path | one-liner |
 |---|---|---|
@@ -258,6 +258,8 @@ it. Verified with the minimal project: pre-fix editor 1 error, fixed editor 0, b
 | gdscript | `modules/gdscript/gdscript_editor.cpp` | guard stack-locals lookup for VM-less frames |
 | gdscript | `modules/gdscript/gdscript_function.h` | `NativeCall`, `native_call`, `native_constants`, shared `call_depth`, friends |
 | gdscript | `modules/gdscript/gdscript_vm.cpp` | define `call_depth`, dispatch `native_call` |
+| gdscript | `modules/gdscript/register_types.cpp` | export-source override storage and the `GDScriptExportPlugin` hook |
+| gdscript | `patches/0002-gdscript-export-source-override.patch` | new; engine-tree standalone copy of the export-source override diff |
 | gdscript | `modules/gdscript/tests/scripts/runtime/features/packed_array_temporary_reuse.gd` | new regression script |
 | gdscript | `modules/gdscript/tests/scripts/runtime/features/packed_array_temporary_reuse.out` | expected output |
 | gdscript | `patches/0001-gdscript-native-call-hooks.patch` | new; engine-tree standalone copy of the hook diff (not this repo's bundle) |
