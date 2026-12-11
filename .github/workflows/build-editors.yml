@@ -168,9 +168,23 @@ jobs:
           ln -s /Applications "$PKG/Applications"
           codesign --verify --strict "$PKG/Godot_4.8_unofficial.app"
           DMG="$GITHUB_WORKSPACE/dist/godot-4.8-perf-patches-${STACK}-macos-arm64-unofficial.dmg"
-          rm -f "$DMG"
-          hdiutil create -volname "Godot 4.8 (unofficial)" -srcfolder "$PKG" \
-            -ov -format UDZO "$DMG"
+          # hdiutil intermittently reports "Resource busy" on hosted runners
+          # (diskimages-helper/Spotlight); no-Spotlight plus retries is reliable.
+          created=0
+          for attempt in 1 2 3 4 5; do
+            rm -f "$DMG"
+            if hdiutil create -volname "Godot 4.8 (unofficial)" -srcfolder "$PKG" \
+              -ov -format UDZO -nospotlight -quiet "$DMG"; then
+              created=1
+              break
+            fi
+            echo "hdiutil create attempt ${attempt} failed; retrying in 10s" >&2
+            sleep 10
+          done
+          if [ "$created" -ne 1 ]; then
+            echo "hdiutil create failed after 5 attempts" >&2
+            exit 1
+          fi
           hdiutil verify "$DMG"
           ls -lh "$DMG"
 
