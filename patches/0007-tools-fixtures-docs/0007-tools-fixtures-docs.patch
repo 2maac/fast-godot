@@ -7414,10 +7414,10 @@ index 00000000000..d84eeabffc5
 +EOF
 diff --git a/tools/toolchain/download_toolchain.cmd b/tools/toolchain/download_toolchain.cmd
 new file mode 100755
-index 00000000000..e2d7658dd5a
+index 00000000000..6284b47887e
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.cmd
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,161 @@
 +@echo off
 +setlocal EnableExtensions EnableDelayedExpansion
 +rem Downloads a complete Godot Engine toolchain from the original sources into
@@ -7549,6 +7549,9 @@ index 00000000000..e2d7658dd5a
 +call :progress 100 "toolchain ready"
 +echo GRIT_DONE %DEST%
 +if defined PROG echo GRIT_DONE %DEST%>>"%PROG%"
++rem The editor polls the progress file every 200 ms; do not exit before it
++rem can observe the final line.
++ping -n 2 127.0.0.1 >nul
 +endlocal & exit /b 0
 +
 +:fetch
@@ -7578,10 +7581,10 @@ index 00000000000..e2d7658dd5a
 +exit /b 0
 diff --git a/tools/toolchain/download_toolchain.sh b/tools/toolchain/download_toolchain.sh
 new file mode 100755
-index 00000000000..4530cc54158
+index 00000000000..3480269470e
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.sh
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,259 @@
 +#!/bin/sh
 +# Downloads a complete Godot Engine toolchain from the original sources into
 +# <dest> (default: ~/patch_stack_toolchain). No Python is used to download or unpack
@@ -7837,6 +7840,10 @@ index 00000000000..4530cc54158
 +if [ -n "$prog" ]; then
 +	printf 'GRIT_DONE %s\n' "$dest" >> "$prog"
 +fi
++
++# The editor polls the progress file every 200 ms; do not exit before it can
++# observe the final line.
++sleep 1
 diff --git a/tools/toolchain/fetch_linux_toolchain.sh b/tools/toolchain/fetch_linux_toolchain.sh
 new file mode 100755
 index 00000000000..c6f8e57bbf6
