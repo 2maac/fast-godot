@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | Layer paths | engine-tree `tools/` (14 files), `tests/` (8), `test_project/` (16), `docs/` (13), `webgpu/` (198), engine-tree `.gitignore` + `.gitattributes` |
-| Files covered | **252 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
+| Files covered | **251 listed paths**; the authoritative list is [`0007-tools-fixtures-docs.layer`](0007-tools-fixtures-docs.layer) (sorted, engine-root-relative; the diff is [`0007-tools-fixtures-docs.patch`](0007-tools-fixtures-docs.patch)) |
 | Order | **7 of 10** — applied after `0006-thirdparty-vendored`, before `0099-misc` |
 | Upstream base | upstream Godot master `7c97c297793ce4711679491d34693a5719a79ebe` ("Bump version to 4.8-rc"), pinned in `../upstream.lock` |
 | Related layers | [`0001-modules-grit`](../0001-modules-grit/README.md) (Grit export plugin: the consumer of `grit_build.py`), [`0003-web-html5-fast-export`](../0003-web-html5-fast-export/README.md), [`0004-webgpu-driver`](../0004-webgpu-driver/README.md), [`0005-engine-renderer-patches`](../0005-engine-renderer-patches/README.md) (PCK-encryption implementation), [root README](../../README.md) |
@@ -182,7 +182,6 @@ the same hash reaches template builds through `stack_version.txt` next to the ge
 |---|---|
 | `download_toolchain.sh` | Bare `sh`/`curl`/`tar` downloader of a complete bundle (default `~/patch_stack_toolchain`, ~11 GB): standalone CPython 3.12.16 + `zstandard==0.25.0`, SCons 4.11.1, Linux libffi 3.3 + jammy GCC 11/glibc 2.35 sysroot (`make_linux_gcc.sh`), macOS MoltenVK 1.4.2, Emscripten 6.0.12 via emsdk, and the engine source copied to `<toolchain>/engine/source` (skipping `.git`, `bin`, `out`, `.godot`, SCons state). Every URL is SHA-256 pinned; progress protocol `GRIT_PROGRESS <pct> <label>` / `GRIT_ERROR` / `GRIT_DONE <path>` (the editor reads those lines). Writes `toolchain.json`. |
 | `download_toolchain.cmd` | The same for Windows with `curl.exe`/`tar.exe`/`certutil.exe`: portable Python + `zstandard==0.25.0`, SCons, winlibs MinGW-w64 GCC 16.2.0, libffi 3.8.0 (its `dl*` symbols are renamed to `ffi_dl*` with `nm`/`objcopy` to avoid a clash with SDL dlmalloc), emsdk, engine copy. |
-| `extract_deb.py` | Extracts a `.deb` `data.tar.{xz,gz,bz2,zst}` with the bundled Python (stdlib + pinned `zstandard`), so Debian/Fedora/Arch hosts need no `ar`, `dpkg-deb`, `tar` compression support or `zstd`. The shell scripts keep `dpkg-deb`/`ar` only as a fallback. |
 | `fetch_linux_toolchain.sh` | Fills an existing Linux bundle directory with portable Python + SCons + `toolchain.json` + the engine-source copy (used to build a bundle around a pre-built Linux compiler tree). |
 | `make_linux_gcc.sh` | Builds `gcc/` from pinned Ubuntu jammy packages, fixes absolute symlinks so the sysroot resolves, and writes wrappers (`gcc`, `g++`, `gcc-ar`, `gcc-ranlib`, `wayland-scanner`) that add `--sysroot`/`-B` paths. GCC 11 can do LTO (the Zig wrapper it replaced cannot); 4.8 refuses anything older than GCC 11. |
 | `linux_gcc_packages.txt` | 26 pinned package URLs + SHA-256 (gcc-11/g++-11/cpp-11, libstdc++-11-dev, glibc 2.35 dev/linux-libc-dev, binutils 2.38 with LTO plugin, libmpc/isl/gmp/mpfr/zlib/zstd, wayland-bin). |

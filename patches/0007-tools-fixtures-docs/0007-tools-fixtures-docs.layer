@@ -47,7 +47,6 @@ tools/smoke_webgpu.js
 tools/stage_editor.sh
 tools/toolchain/download_toolchain.cmd
 tools/toolchain/download_toolchain.sh
-tools/toolchain/extract_deb.py
 tools/toolchain/fetch_linux_toolchain.sh
 tools/toolchain/linux_gcc_packages.txt
 tools/toolchain/make_bundle_zip.py
