@@ -401,6 +401,46 @@ jobs:
           python -m pip install --disable-pip-version-check \
             "scons==${SCONS_VERSION}" "zstandard==${ZSTANDARD_VERSION}"
 
+      - name: Fetch D3D12 and ANGLE dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $deps = Join-Path $env:RUNNER_TEMP "win-deps"
+          Remove-Item -Recurse -Force $deps -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $deps | Out-Null
+
+          function Fetch([string]$url, [string]$sha, [string]$out) {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out
+            $got = (Get-FileHash -Algorithm SHA256 $out).Hash.ToLower()
+            if ($got -ne $sha) { throw "sha256 mismatch for $url" }
+          }
+          function ExpandZip([string]$zip, [string]$dest) {
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          }
+
+          # Pinned to the versions the validated Windows build used.
+          Fetch "https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-gcc-release.zip" `
+            "ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd" (Join-Path $deps "angle.zip")
+          ExpandZip (Join-Path $deps "angle.zip") (Join-Path $deps "angle")
+
+          Fetch "https://github.com/godotengine/godot-nir-static/releases/download/25.3.1-3/godot-nir-static-x86_64-gcc-release.zip" `
+            "dc98a962ac90613a4fccf29082d34b12fcb97bf3819517125bc3d1c86ed31afc" (Join-Path $deps "mesa.zip")
+          ExpandZip (Join-Path $deps "mesa.zip") (Join-Path $deps "mesa-x86_64-gcc")
+
+          Fetch "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12/1.618.5" `
+            "0027fc24f947c48dbded13ada7d280be221eb651644e23a8a476f0f1f0a079dd" (Join-Path $deps "agility.zip")
+          ExpandZip (Join-Path $deps "agility.zip") (Join-Path $deps "agility_sdk")
+
+          foreach ($required in @(
+            "angle\libANGLE.windows.x86_64.a",
+            "mesa-x86_64-gcc\bin\libNIR.windows.x86_64.a",
+            "agility_sdk\build\native\bin\x64\D3D12Core.dll"
+          )) {
+            if (-not (Test-Path (Join-Path $deps $required))) { throw "missing $required" }
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "WIN_DEPS=$deps"
+
       - name: Build editor
         shell: bash
         env:
@@ -411,6 +451,11 @@ jobs:
           export MINGW_PREFIX="$(cygpath -m "$MINGW_ROOT")"
           echo "MINGW_PREFIX=$MINGW_PREFIX" >> "$GITHUB_ENV"
           echo "Using MinGW: $MINGW_ROOT"
+
+          DEPS="$(cygpath -u "$WIN_DEPS")"
+          test -f "$DEPS/angle/libANGLE.windows.x86_64.a"
+          test -f "$DEPS/mesa-x86_64-gcc/bin/libNIR.windows.x86_64.a"
+          test -f "$DEPS/agility_sdk/build/native/bin/x64/D3D12Core.dll"
 
           # cffi needs a static libffi prefix on Windows. Its dl* symbols collide
           # with SDL's dlmalloc, so rename them exactly like the toolchain does.
@@ -430,7 +475,10 @@ jobs:
           cd "$GODOT_DIR"
           python -m SCons platform=windows target=editor -j"${NUMBER_OF_PROCESSORS:-4}" \
             production=yes lto=none use_mingw=yes use_volk=yes vulkan=yes \
-            accesskit=no winrt=no d3d12=no angle=no \
+            accesskit=no winrt=no d3d12=yes angle=yes \
+            mesa_libs="$(cygpath -m "$DEPS/mesa-x86_64-gcc")" \
+            angle_libs="$(cygpath -m "$DEPS/angle")" \
+            agility_sdk_path="$(cygpath -m "$DEPS/agility_sdk")" \
             cffi_libffi_path="$(cygpath -m "$FFI")"
 
       - name: Smoke test
@@ -510,8 +558,8 @@ jobs:
             drag-to-install. The Linux ZIP preserves the executable bit. These
             archives contain the editor only. The editor still downloads its
             build-tools bundle on the user's machine the first time they use
-            "Download Build Tools". Windows builds are Vulkan-only for now (D3D12
-            and ANGLE are disabled in CI).
+            "Download Build Tools". Windows builds include Vulkan, D3D12 and ANGLE.
+            Linux links the system libffi and Vulkan loader.
 
             Unofficial builds — not affiliated with or endorsed by the Godot
             Foundation. See `DISCLAIMER.txt` in each archive.
