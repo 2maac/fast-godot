@@ -498,7 +498,7 @@ listed in full). Descriptions below are the contract of each file.
 | `grit_export_plugin.h` | `GritExportPlugin` class, export modes, state, preset-option/setting constants, platform hooks. |
 | `grit_export_plugin.cpp` | Export integration: preset options, eager/final template builds, helper invocation and log tailing/cancel, key/profile/fg files, PCK encryption white-box handling, mode markers, stripped-script/customization export, preset creation/cleanup, Fast-platform validations. |
 | `grit_provisioner.h` | `GritProvisioner` API: settings, engine/toolchain resolution, bootstrap download, python/build-env, probes. |
-| `grit_provisioner.cpp` | Toolchain discovery/probing/migration, per-platform completeness, `.download` bootstrap (repo branch archive + Godot archive + `git apply`), downloader process with progress parsing, `write_build_env`, startup probes. |
+| `grit_provisioner.cpp` | Toolchain discovery/probing/migration, per-platform completeness, downloads and runs the patch repo's `bootstrap.{sh,cmd}` (which owns source/Git/patch/toolchain), progress parsing, `write_build_env`, startup probes. |
 | `grit_script_stripper.h` | Stripper interface and `function_id()` helper. |
 | `grit_script_stripper.cpp` | Parser/analyzer-based body replacement with typed stubs for strippable functions (classes/inner classes, inline accessors). |
 | `grit_settings_editor.h` | `GritPathEditor`, `GritBuildProfileEditor`, `GritSettingsPlugin` declarations. |
@@ -697,11 +697,12 @@ scripts that used to exercise exported Fast builds.
   downloads and has no checkout fallback at export time, despite stale comments in
   `grit_provisioner.h` and `_resolve_engine_root()` that mention one — trust the code. The only
   download is the toolchain bootstrap (`GRIT_DOWNLOAD_NOW` / the dialog's **Download Build
-  Tools** button, via `tools/toolchain/download_toolchain.{sh,cmd}`), and the bootstrap needs
-  `curl`, `tar` and Git. A system `git` is used when present; on Windows without Git the bootstrap
-  fetches the pinned portable MinGit and runs its `cmd/git.exe`. It fetches the `4.8-stable` branch
-  archive of this repo, reads `patches/upstream.lock`, downloads Godot at that commit and applies
-  every `patches/*/*.patch` found recursively, in layer order.
+  Tools** button). The editor only downloads and runs `tools/toolchain/bootstrap.{sh,cmd}` from
+  this repository; that script needs `curl`, `tar` and Git, downloads the `4.8-stable` branch
+  archive, reads `patches/upstream.lock`, downloads Godot at that commit, applies every
+  `patches/*/*.patch` in layer order, then runs the patched tree's downloader for compilers/SDKs.
+  A system `git` is used when present; without one, the script fetches a pinned static Git on
+  Linux x86_64 or portable MinGit on Windows.
 * Engine source and toolchain folder must both live **outside the project**; the plugin refuses
   the export otherwise (it would be scanned/compiled/packed). A leftover engine checkout inside
   `res://` (has `SConstruct` + `tools/grit_build.py`) is named explicitly.

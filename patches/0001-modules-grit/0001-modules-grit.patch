@@ -7818,10 +7818,10 @@ index 00000000000..72e068203e9
 +};
 diff --git a/modules/grit/editor/grit_provisioner.cpp b/modules/grit/editor/grit_provisioner.cpp
 new file mode 100644
-index 00000000000..fa6dfdef160
+index 00000000000..6fe795d34f8
 --- /dev/null
 +++ b/modules/grit/editor/grit_provisioner.cpp
-@@ -0,0 +1,883 @@
+@@ -0,0 +1,885 @@
 +#include "grit_provisioner.h"
 +
 +#include "core/config/project_settings.h"
@@ -7931,6 +7931,11 @@ index 00000000000..fa6dfdef160
 +// bootstrap fetches this pinned MinGit only when `git` is not on PATH.
 +static constexpr const char *MINGIT_URL = "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip";
 +static constexpr const char *MINGIT_SHA256 = "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28";
++// The bootstrap scripts live in the patch repository (not the engine tree), so
++// they exist before any patch has been applied. They own the Godot source,
++// portable Git, patch application and the actual toolchain download.
++static constexpr const char *BOOTSTRAP_SH_URL = "https://raw.githubusercontent.com/2maac/godot-performance-patches/4.8-stable/tools/toolchain/bootstrap.sh";
++static constexpr const char *BOOTSTRAP_CMD_URL = "https://raw.githubusercontent.com/2maac/godot-performance-patches/4.8-stable/tools/toolchain/bootstrap.cmd";
 +
 +static String _godot_archive_url(const String &p_commit) {
 +	return vformat("https://github.com/godotengine/godot/archive/%s.tar.gz", p_commit);
@@ -8298,13 +8303,10 @@ index 00000000000..fa6dfdef160
 +	String &error = r_error ? *r_error : local_error;
 +
 +	print_line("Grit: downloading the toolchain into " + p_dest + ".");
-+	const String engine = ensure_engine_for_toolchain(p_dest, &error);
-+	if (engine.is_empty()) {
-+		return false;
-+	}
-+	// The only scratch is <toolchain>/.download: it holds the progress file while
-+	// the downloader runs and is removed on every exit path, so a finished
-+	// toolchain folder contains nothing but the toolchain.
++	// The editor only fetches and runs the bootstrap script from the patch
++	// repository. The script downloads the patch stack and Godot source, obtains
++	// a Git (a pinned portable build when needed), applies the patches and then
++	// installs the compilers/SDKs. No engine-source work happens in the editor.
 +	const String scratch = p_dest.path_join(".download");
 +	DirAccess::make_dir_recursive_absolute(scratch);
 +	const String progress_path = scratch.path_join("progress.txt");
@@ -8313,9 +8315,9 @@ index 00000000000..fa6dfdef160
 +		_remove_tree(scratch);
 +	};
 +	const bool windows = OS::get_singleton()->get_name() == "Windows";
-+	const String script = engine.path_join("tools").path_join("toolchain").path_join(windows ? "download_toolchain.cmd" : "download_toolchain.sh");
-+	if (!FileAccess::exists(script)) {
-+		error = vformat("the toolchain downloader is missing from \"%s\".", engine);
++	const String script = scratch.path_join(windows ? "bootstrap.cmd" : "bootstrap.sh");
++	const String bootstrap_url = windows ? BOOTSTRAP_CMD_URL : BOOTSTRAP_SH_URL;
++	if (!_download_engine_archive(bootstrap_url, script, TTR("Downloading the bootstrap script"), error)) {
 +		cleanup_scratch();
 +		return false;
 +	}
