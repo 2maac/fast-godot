@@ -50,20 +50,6 @@ regenerates byte-identically. Build the editor with `tools/build-editor.sh` from
 (flags and toolchain requirements are in
 [[0007]](patches/0007-tools-fixtures-docs/README.md)).
 
-## Distributing builds (unofficial)
-
-These conventions keep a distributed build clearly unofficial:
-
-- **Name**: "Performance builds for Godot 4.x — unofficial". Never present the build as "Godot",
-  "Godot Engine", an official release, or "the fast version of Godot".
-- **Artifacts**: `*-unofficial.zip` filenames, e.g. `godot-4.8-perf-patches-<stack>-macos-unofficial.zip`.
-- **Identity**: keep the `custom_build [<stack>]` version string; do not rebrand the engine.
-- **Disclaimer**: [`DISCLAIMER.txt`](DISCLAIMER.txt) is written into the root of every archive the
-  build tooling produces — `stage_editor.sh` stages it next to the app bundle, and
-  `make_bundle_zip.py` embeds it in bundle zips. Put the same statement on the download page.
-- **Transparency**: the patches in this repository are the complete source of the modifications;
-  link them from every release.
-
 ## License
 
 The patch stack is MIT-licensed — see [`LICENSE`](LICENSE). It patches Godot Engine, which is also
