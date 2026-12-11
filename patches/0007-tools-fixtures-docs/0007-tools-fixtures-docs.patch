@@ -7995,10 +7995,10 @@ index 00000000000..5d54b6371fe
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..a6633111c12
+index 00000000000..8c4af65cb95
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,177 @@
 +#!/usr/bin/env bash
 +# Bundles a real GCC for Linux: Ubuntu 22.04 (jammy) GCC 11 with its glibc 2.35
 +# sysroot, binutils with LTO plugin support (gcc-ar/gcc-ranlib), and
@@ -8120,8 +8120,10 @@ index 00000000000..a6633111c12
 +# Stage only the non-glibc runtime libraries in a dedicated directory.
 +WAYLAND_RUNTIME="$B/gcc/root/usr/lib/wayland-runtime"
 +mkdir -p "$WAYLAND_RUNTIME"
-+for name in libexpat.so.1 liblzma.so.5 libz.so.1 libgcc_s.so.1; do
-+    for src in "$B/gcc/root/lib/x86_64-linux-gnu/$name"* "$B/gcc/root/usr/lib/x86_64-linux-gnu/$name"*; do
++for pattern in 'libxml2.so.2*' 'libicu*.so.70*' 'libstdc++.so.6*' \
++    'libgcc_s.so.1*' 'libexpat.so.1*' 'liblzma.so.5*' 'libz.so.1*'; do
++    for src in "$B/gcc/root/usr/lib/x86_64-linux-gnu/"$pattern \
++        "$B/gcc/root/lib/x86_64-linux-gnu/"$pattern; do
 +        [ -e "$src" ] && cp -a "$src" "$WAYLAND_RUNTIME/"
 +    done
 +done
@@ -8166,7 +8168,7 @@ index 00000000000..a6633111c12
 +root=\$here/../root
 +# jammy wayland-scanner links libxml2/libexpat from Ubuntu; both are in the
 +# sysroot, so point the dynamic loader there (the host may lack those sonames).
-+export LD_LIBRARY_PATH="\$root/usr/lib/wayland-runtime:\$root/usr/lib"
++export LD_LIBRARY_PATH="\$root/usr/lib/wayland-runtime"
 +exec "\$root/usr/bin/wayland-scanner" "\$@"
 +WRAP
 +chmod +x "$B/gcc/bin/wayland-scanner"
