@@ -519,6 +519,12 @@ jobs:
           Copy-Item (Join-Path $bin "godot.windows.editor.x86_64.exe") $pkg
           $console = Join-Path $bin "godot.windows.editor.x86_64.console.exe"
           if (Test-Path $console) { Copy-Item $console $pkg }
+          # D3D12 uses the Agility SDK runtime loaded from beside the executable.
+          $dlls = @(Get-ChildItem (Join-Path $bin "*.dll") -ErrorAction SilentlyContinue)
+          if (($dlls | Where-Object { $_.Name -eq "D3D12Core.dll" }).Count -eq 0) {
+            throw "D3D12Core.dll was not produced in bin"
+          }
+          $dlls | ForEach-Object { Copy-Item $_.FullName $pkg }
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "DISCLAIMER.txt") $pkg
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "LICENSE") $pkg
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "THIRD_PARTY_NOTICES.md") $pkg
