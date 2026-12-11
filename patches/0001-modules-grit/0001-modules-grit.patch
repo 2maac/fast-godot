@@ -7818,7 +7818,7 @@ index 00000000000..72e068203e9
 +};
 diff --git a/modules/grit/editor/grit_provisioner.cpp b/modules/grit/editor/grit_provisioner.cpp
 new file mode 100644
-index 00000000000..fe15165b02a
+index 00000000000..8fd1db9b0d0
 --- /dev/null
 +++ b/modules/grit/editor/grit_provisioner.cpp
 @@ -0,0 +1,822 @@
@@ -7919,14 +7919,14 @@ index 00000000000..fe15165b02a
 +// exactly this revision so the downloader runs against a matching tree.
 +// The engine source for creating a toolchain is built the same way this editor
 +// was: Godot's repository at the commit pinned by the patch stack's upstream.lock,
-+// plus the 4.8-rc3 patch stack. Both archives come straight from the public
++// plus the 4.8-stable patch stack. Both archives come straight from the public
 +// GitHub repositories, so the bootstrap no longer depends on a published source
-+// archive. The patch stack is fetched from the 4.8-rc3 *branch* (refs/heads):
++// archive. The patch stack is fetched from the 4.8-stable *branch* (refs/heads):
 +// the repository is tag-free, so there is no tag ref to depend on.
 +// (An older Godot line would bootstrap an Emscripten 4.0.11 toolchain, which
 +// the 4.8 engine cannot use - it requires Emscripten 6.0.1+.)
-+static constexpr const char *PATCH_STACK_REF = "4.8-rc3";
-+static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/godot-performance-patches/archive/refs/heads/4.8-rc3.tar.gz";
++static constexpr const char *PATCH_STACK_REF = "4.8-stable";
++static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/godot-performance-patches/archive/refs/heads/4.8-stable.tar.gz";
 +
 +static String _godot_archive_url(const String &p_commit) {
 +	return vformat("https://github.com/godotengine/godot/archive/%s.tar.gz", p_commit);

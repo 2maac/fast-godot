@@ -339,7 +339,7 @@ These commands need only a built binary. Machine-local paths such as `/tmp/fg-ve
 
 - **Build record is state, not source.** `out/editor-staging/Godot_4.8_BUILD.txt` is gitignored
   and exists only on the build machine; never copy its current hashes into docs.
-- **No tags, by design** (one branch, `4.8-rc1`; Grit's bootstrap downloads the branch archive). The
+- **No tags, by design** (one branch per Godot line, currently `4.8-stable`; Grit's bootstrap downloads the branch archive). The
   identity is a commit hash, and it is only baked when `stack_version_hash()` can see the patch repo:
   in practice the engine tree must be a worktree of this repo at the pinned commit; a standalone
   Godot clone with the stack applied has no commit that changed `patches/`, so the hash is empty.

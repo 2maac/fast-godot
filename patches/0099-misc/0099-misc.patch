@@ -269,7 +269,7 @@ index 9fd3528aaa0..61ed976d8fd 100644
 -	}
  };
 diff --git a/editor/gui/editor_version_button.cpp b/editor/gui/editor_version_button.cpp
-index 1e72106ebb4..d72d104359f 100644
+index 1e72106ebb4..ee301971753 100644
 --- a/editor/gui/editor_version_button.cpp
 +++ b/editor/gui/editor_version_button.cpp
 @@ -32,14 +32,29 @@
@@ -280,7 +280,7 @@ index 1e72106ebb4..d72d104359f 100644
  #include "editor/gui/editor_toaster.h"
  #include "servers/display/display_server.h"
  
-+// The upstream commit the patch stack is applied to: "3977c58c2, 2026-12-08 03:37:55 UTC".
++// The upstream commit the patch stack is applied to: "6b1d9928d, 2026-12-10 10:22:37 UTC".
 +// The version label itself names our patch revision (patch_stack_version_tag()), so this
 +// only appears in the tooltip.
 +String _get_upstream_base_string() {
@@ -949,7 +949,7 @@ index 4864112d7af..22a1151eb32 100644
  	GDScriptFunction::CallState state;
  
 diff --git a/modules/gdscript/gdscript_vm.cpp b/modules/gdscript/gdscript_vm.cpp
-index da78d9a56c5..5d0deae89ac 100644
+index d765ef590b1..c87ffbc9786 100644
 --- a/modules/gdscript/gdscript_vm.cpp
 +++ b/modules/gdscript/gdscript_vm.cpp
 @@ -462,6 +462,8 @@ void (*type_init_function_table[])(Variant *) = {
@@ -1672,35 +1672,27 @@ index e91532939c5..0861c3e9798 100644
  	virtual bool is_executable(const String &p_path) const override;
  
 diff --git a/platform/macos/display_server_macos.mm b/platform/macos/display_server_macos.mm
-index 107904b1241..ce22240f4e6 100644
+index 5bf838658d8..ce22240f4e6 100644
 --- a/platform/macos/display_server_macos.mm
 +++ b/platform/macos/display_server_macos.mm
-@@ -2770,7 +2770,12 @@
+@@ -2770,6 +2770,9 @@
  }
  
  void DisplayServerMacOS::window_set_taskbar_progress_value(float p_value, DisplayServerEnums::WindowID p_window) {
--	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
 +	// Dock progress is app-global: sub-windows have no dock tile of their own. This is not
 +	// misuse - the editor's progress dialog can be reparented into a tool dialog (e.g. the
 +	// build profile manager), so ignore non-main windows instead of spamming errors.
-+	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
-+		return;
-+	}
- 
- 	if (!dock_progress) {
- 		dock_progress = [[GodotProgressView alloc] init];
-@@ -2781,7 +2786,10 @@
+ 	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
+ 		return;
+ 	}
+@@ -2783,6 +2786,7 @@
  }
  
  void DisplayServerMacOS::window_set_taskbar_progress_state(DisplayServerEnums::ProgressState p_state, DisplayServerEnums::WindowID p_window) {
--	ERR_FAIL_COND(p_window != DisplayServerEnums::MAIN_WINDOW_ID);
 +	// App-global dock state; see window_set_taskbar_progress_value().
-+	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
-+		return;
-+	}
- 
- 	if (!dock_progress) {
- 		dock_progress = [[GodotProgressView alloc] init];
+ 	if (p_window != DisplayServerEnums::MAIN_WINDOW_ID) {
+ 		return;
+ 	}
 diff --git a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml b/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
 index 076f7070886..0d3dcbd81e8 100644
 --- a/platform/macos/doc_classes/EditorExportPlatformMacOS.xml
@@ -1760,7 +1752,7 @@ index 392385159a0..d06b0b39d0c 100644
  }
 +
 diff --git a/platform/macos/export/export_plugin.cpp b/platform/macos/export/export_plugin.cpp
-index 8ef591389fb..07e93eb974b 100644
+index 1c263823e38..07e93eb974b 100644
 --- a/platform/macos/export/export_plugin.cpp
 +++ b/platform/macos/export/export_plugin.cpp
 @@ -357,8 +357,6 @@ bool EditorExportPlatformMacOS::get_export_option_visibility(const EditorExportP
@@ -1780,7 +1772,7 @@ index 8ef591389fb..07e93eb974b 100644
 -	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
  
  	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "debug/export_console_wrapper", PROPERTY_HINT_ENUM, "No,Debug Only,Debug and Release"), 1));
--	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "debug/export_debug_symbols", PROPERTY_HINT_ENUM, "No,Debug Only,Debug and Release"), 1));
+-	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "debug/export_debug_symbols", PROPERTY_HINT_ENUM, "No,Debug Only,Debug and Release"), 0));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/liquid_glass_icon", PROPERTY_HINT_FILE, "*.icon"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/icon", PROPERTY_HINT_FILE, "*.icns,*.png,*.webp,*.svg"), ""));
  	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/icon_interpolation", PROPERTY_HINT_ENUM, "Nearest neighbor,Bilinear,Cubic,Trilinear,Lanczos"), 4));

@@ -1,4 +1,4 @@
 # Godot source this patch stack applies to.
 godot_repo   = "https://github.com/godotengine/godot"
-godot_tag    = "master (4.8.0-rc3)"
-godot_commit = "3977c58c202fc13f62a41b0899656714d87844d7"
+godot_tag    = "4.8-stable"
+godot_commit = "6b1d9928daae3867beddb1110a99468b4b09cf34"
