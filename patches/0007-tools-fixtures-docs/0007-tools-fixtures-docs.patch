@@ -7574,10 +7574,10 @@ index 00000000000..edcab6c3242
 +exit /b 0
 diff --git a/tools/toolchain/download_toolchain.sh b/tools/toolchain/download_toolchain.sh
 new file mode 100755
-index 00000000000..4d46f77da3c
+index 00000000000..d9c5090923f
 --- /dev/null
 +++ b/tools/toolchain/download_toolchain.sh
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,227 @@
 +#!/bin/sh
 +# Downloads a complete Godot Engine toolchain from the original sources into
 +# <dest> (default: ~/patch_stack_toolchain). No Python is used to download or unpack
@@ -7626,6 +7626,34 @@ index 00000000000..4d46f77da3c
 +	[ "$got" = "$sum" ] || fail "checksum mismatch for $url"
 +}
 +
++# Unpack a .deb without dpkg-deb (non-Debian hosts): pick the real data.tar
++# member and decompress it according to its suffix. `ar p archive data.tar.*`
++# does not expand the glob and fails on every distro without dpkg-deb.
++extract_deb() {
++	deb=$1
++	dest=$2
++	mkdir -p "$dest"
++	if command -v dpkg-deb >/dev/null 2>&1; then
++		dpkg-deb -x "$deb" "$dest"
++		return 0
++	fi
++	command -v ar >/dev/null 2>&1 || fail "ar (binutils) is required to unpack .deb packages; install binutils"
++	member=$(ar t "$deb" | grep -E '^data\.tar' | head -n 1)
++	[ -n "$member" ] || fail "no data.tar member in $deb"
++	case "$member" in
++		*.zst)
++			if command -v zstd >/dev/null 2>&1; then
++				(cd "$dest" && ar p "$deb" "$member" | zstd -dc | tar -x)
++			else
++				(cd "$dest" && ar p "$deb" "$member" | tar --zstd -x)
++			fi
++			;;
++		*)
++			(cd "$dest" && ar p "$deb" "$member" | tar -x)
++			;;
++	esac
++}
++
 +tmp=$(mktemp -d)
 +trap 'rm -rf "$tmp"' EXIT
 +mkdir -p "$dest"
@@ -7664,12 +7692,7 @@ index 00000000000..4d46f77da3c
 +	LIBFFI_URL="http://archive.ubuntu.com/ubuntu/pool/main/libf/libffi/libffi-dev_3.3-4_amd64.deb"
 +	LIBFFI_SHA="8c83e874ec75c223774eb0aa083022496a8199f88471f1cb46f5de473d748f71"
 +	fetch "$LIBFFI_URL" "$LIBFFI_SHA" "$tmp/libffi.deb"
-+	mkdir -p "$tmp/ffi"
-+	if command -v dpkg-deb >/dev/null 2>&1; then
-+		dpkg-deb -x "$tmp/libffi.deb" "$tmp/ffi"
-+	else
-+		(cd "$tmp/ffi" && ar p "$tmp/libffi.deb" data.tar.* | tar -x)
-+	fi
++	extract_deb "$tmp/libffi.deb" "$tmp/ffi"
 +	mkdir -p "$dest/libffi/linux-x86_64/include" "$dest/libffi/linux-x86_64/lib"
 +	for inc in "$tmp/ffi/usr/include" "$tmp/ffi/usr/include/x86_64-linux-gnu"; do
 +		[ -d "$inc" ] || continue
@@ -7940,10 +7963,10 @@ index 00000000000..5d54b6371fe
 +    sys.exit(main(sys.argv))
 diff --git a/tools/toolchain/make_linux_gcc.sh b/tools/toolchain/make_linux_gcc.sh
 new file mode 100755
-index 00000000000..9c0fd369b8f
+index 00000000000..bedf475a9d1
 --- /dev/null
 +++ b/tools/toolchain/make_linux_gcc.sh
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,136 @@
 +#!/usr/bin/env bash
 +# Bundles a real GCC for Linux: Ubuntu 22.04 (jammy) GCC 11 with its glibc 2.35
 +# sysroot, binutils with LTO plugin support (gcc-ar/gcc-ranlib), and
@@ -7966,6 +7989,38 @@ index 00000000000..9c0fd369b8f
 +here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 +list="$here/linux_gcc_packages.txt"
 +
++# Unpack a .deb without dpkg-deb: `ar p archive data.tar.*` does not expand the
++# glob, so select the real member and decompress it by suffix.
++extract_deb() {
++    local deb=$1 dest=$2 member
++    mkdir -p "$dest"
++    if command -v dpkg-deb >/dev/null 2>&1; then
++        dpkg-deb -x "$deb" "$dest"
++        return 0
++    fi
++    command -v ar >/dev/null 2>&1 || {
++        echo "error: ar (binutils) is required to unpack .deb packages; install binutils" >&2
++        exit 1
++    }
++    member=$(ar t "$deb" | grep -E '^data\.tar' | head -n 1)
++    [ -n "$member" ] || {
++        echo "error: no data.tar member in $deb" >&2
++        exit 1
++    }
++    case "$member" in
++        *.zst)
++            if command -v zstd >/dev/null 2>&1; then
++                (cd "$dest" && ar p "$deb" "$member" | zstd -dc | tar -x)
++            else
++                (cd "$dest" && ar p "$deb" "$member" | tar --zstd -x)
++            fi
++            ;;
++        *)
++            (cd "$dest" && ar p "$deb" "$member" | tar -x)
++            ;;
++    esac
++}
++
 +mkdir -p "$B/gcc/root" "$B/gcc/bin" "$B/gcc/tmp"
 +cd "$B/gcc/tmp"
 +while read -r url sha _name; do
@@ -7975,11 +8030,7 @@ index 00000000000..9c0fd369b8f
 +        curl -sSfL --retry 3 -o "$file" "$url"
 +    fi
 +    echo "$sha  $file" | sha256sum -c - >/dev/null
-+    if command -v dpkg-deb >/dev/null 2>&1; then
-+        dpkg-deb -x "$file" "$B/gcc/root"
-+    else
-+        (cd "$B/gcc/root" && ar p "$file" data.tar.* | tar -x)
-+    fi
++    extract_deb "$file" "$B/gcc/root"
 +done < "$list"
 +rm -rf "$B/gcc/tmp"
 +
