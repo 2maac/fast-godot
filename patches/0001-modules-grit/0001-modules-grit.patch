@@ -7818,10 +7818,10 @@ index 00000000000..72e068203e9
 +};
 diff --git a/modules/grit/editor/grit_provisioner.cpp b/modules/grit/editor/grit_provisioner.cpp
 new file mode 100644
-index 00000000000..8fd1db9b0d0
+index 00000000000..fa6dfdef160
 --- /dev/null
 +++ b/modules/grit/editor/grit_provisioner.cpp
-@@ -0,0 +1,822 @@
+@@ -0,0 +1,883 @@
 +#include "grit_provisioner.h"
 +
 +#include "core/config/project_settings.h"
@@ -7927,6 +7927,10 @@ index 00000000000..8fd1db9b0d0
 +// the 4.8 engine cannot use - it requires Emscripten 6.0.1+.)
 +static constexpr const char *PATCH_STACK_REF = "4.8-stable";
 +static constexpr const char *PATCH_STACK_ARCHIVE_URL = "https://github.com/2maac/godot-performance-patches/archive/refs/heads/4.8-stable.tar.gz";
++// Windows has no Git by default. Rather than requiring a system install, the
++// bootstrap fetches this pinned MinGit only when `git` is not on PATH.
++static constexpr const char *MINGIT_URL = "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip";
++static constexpr const char *MINGIT_SHA256 = "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28";
 +
 +static String _godot_archive_url(const String &p_commit) {
 +	return vformat("https://github.com/godotengine/godot/archive/%s.tar.gz", p_commit);
@@ -8142,18 +8146,69 @@ index 00000000000..8fd1db9b0d0
 +	}
 +}
 +
-+// Applies the stack's patch layers in order with the system git. The tree is a
-+// plain directory (no .git), which git apply supports; the patches are generated
-+// against exactly the pinned Godot commit, so a straight apply is enough.
-+static bool _git_apply_all(const String &p_tree, const String &p_patches_dir, String &r_error) {
++// Returns "git" when a system Git works, otherwise (on Windows) downloads and
++// unpacks the pinned MinGit and returns its cmd/git.exe. The caller removes the
++// scratch directory afterwards.
++static String _portable_git(const String &p_scratch, String &r_error) {
 +	{
 +		List<String> probe;
 +		probe.push_back("--version");
 +		String output;
 +		int code = -1;
 +		OS::get_singleton()->execute("git", probe, &output, &code, true);
++		if (code == 0) {
++			return "git";
++		}
++	}
++	if (OS::get_singleton()->get_name() != "Windows") {
++		r_error = "git is required to build the engine source from Godot's repository; install Git and press Download Build Tools again.";
++		return String();
++	}
++	print_line("Grit: Git is not installed; fetching a portable MinGit.");
++	const String archive = p_scratch.path_join("mingit.zip");
++	const String unpacked = p_scratch.path_join("mingit");
++	String download_error;
++	if (!_download_engine_archive(MINGIT_URL, archive, TTR("Downloading a portable Git"), download_error)) {
++		r_error = "could not download the portable Git: " + download_error;
++		return String();
++	}
++	const String digest = FileAccess::get_sha256(archive).to_lower();
++	if (digest != MINGIT_SHA256) {
++		r_error = vformat("portable Git checksum mismatch (got %s).", digest);
++		return String();
++	}
++	if (!_extract(archive, unpacked, download_error)) {
++		r_error = "could not unpack the portable Git: " + download_error;
++		return String();
++	}
++	const String git = unpacked.path_join("cmd").path_join("git.exe");
++	if (!FileAccess::exists(git)) {
++		r_error = "the portable Git archive has no cmd/git.exe.";
++		return String();
++	}
++	List<String> version;
++	version.push_back("--version");
++	String output;
++	int code = -1;
++	OS::get_singleton()->execute(git, version, &output, &code, true);
++	if (code != 0) {
++		r_error = vformat("the portable Git could not run: %s", output.strip_edges());
++		return String();
++	}
++	print_line("Grit: portable Git ready (" + output.strip_edges() + ").");
++	return git;
++}
++
++// Applies the stack's patch layers in order with the provided git executable.
++static bool _git_apply_all(const String &p_tree, const String &p_patches_dir, const String &p_git, String &r_error) {
++	{
++		List<String> probe;
++		probe.push_back("--version");
++		String output;
++		int code = -1;
++		OS::get_singleton()->execute(p_git, probe, &output, &code, true);
 +		if (code != 0) {
-+			r_error = "git is required to build the engine source from Godot's repository; install Git (git-scm.com) and press Download Build Tools again.";
++			r_error = vformat("the Git executable %s cannot run: %s", p_git, output.strip_edges());
 +			return false;
 +		}
 +	}
@@ -8184,7 +8239,7 @@ index 00000000000..8fd1db9b0d0
 +		args.push_back(p_patches_dir.path_join(patches[i]));
 +		String output;
 +		int code = -1;
-+		OS::get_singleton()->execute("git", args, &output, &code, true);
++		OS::get_singleton()->execute(p_git, args, &output, &code, true);
 +		if (code != 0) {
 +			r_error = vformat("applying %s failed (exit %d): %s", patches[i], code, output.strip_edges().right(300));
 +			return false;
@@ -8493,8 +8548,14 @@ index 00000000000..8fd1db9b0d0
 +		return String();
 +	}
 +
-+	// 3. Apply the patch stack to it.
-+	if (!_git_apply_all(tree, stack_dir, error)) {
++	// 3. Apply the patch stack to it. Windows gets a portable MinGit when no
++	// system Git is installed.
++	const String git = _portable_git(scratch, error);
++	if (git.is_empty()) {
++		_remove_tree(scratch);
++		return String();
++	}
++	if (!_git_apply_all(tree, stack_dir, git, error)) {
 +		_remove_tree(scratch);
 +		return String();
 +	}
